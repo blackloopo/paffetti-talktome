@@ -363,8 +363,13 @@ void WaveView::paint (juce::Graphics& g)
         for (int i = 0; i < count && i < 92; ++i)
         {
             const float x0 = xOf (byPhrase ? take->phrases[(size_t) i].start : take->words[(size_t) i].start);
-            if (x0 < lastX + 26.0f) continue;
-            g.drawText (juce::MidiMessage::getMidiNoteName (Engine::baseNote + i, true, true, 3), juce::Rectangle<float> (x0 + 2.0f, 3.0f, 30.0f, 11.0f), juce::Justification::centredLeft, false);
+            // il numero d'ottava solo sui DO: così c'è posto per il nome di ogni tasto
+            const int note = Engine::baseNote + i;
+            const auto name = juce::MidiMessage::getMidiNoteName (note, true, note % 12 == 0, 3);
+            const float need = note % 12 == 0 ? 18.0f : 15.0f;
+            if (x0 < lastX + need) continue;
+            g.setColour (note % 12 == 0 ? col::cream : col::aqua);
+            g.drawText (name, juce::Rectangle<float> (x0 + 2.0f, 3.0f, 24.0f, 11.0f), juce::Justification::centredLeft, false);
             lastX = x0;
         }
     }
@@ -659,7 +664,7 @@ void VoiceBrowser::resized()
     if (library)
     {
         // a sinistra i tipi di voce, a destra la ricerca e i risultati
-        auto left = r.removeFromLeft (214);
+        auto left = r.removeFromLeft (226);
         r.removeFromLeft (10);
         typeList.setBounds (left.withTrimmedBottom (36));
         auto row = r.removeFromTop (28);
@@ -1151,7 +1156,7 @@ void TalkEditor::resized()
         breathSeg.setBounds (550, y + 12, 130, 24);
         rateSeg.setBounds (728, y + 12, 96, 24);
         loopBtn.setBounds (550, y + 46, 62, 24);
-        fitBtn.setBounds (618, y + 46, 206, 24);
+        fitBtn.setBounds (618, y + 46, 110, 24);
         int x = 842;
         for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) { k->setBounds (x, y + 8, 56, 68); x += 62; }
     }
@@ -1167,7 +1172,7 @@ void TalkEditor::resized()
         echoStep.setBounds (x, y + 30, 70, 24); x += 74;
         place (spaceKnob); place (sizeKnob); place (outKnob);
     }
-    browser.setBounds (150, 84, 760, 524);
+    browser.setBounds (110, 58, 840, 636);
     setup.setBounds (170, 60, 720, 630);
 }
 
