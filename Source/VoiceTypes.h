@@ -25,7 +25,7 @@ inline const VoiceType* voiceTypeTable (int& count)
         { nullptr,                 "DEEP",                 "african american deep",  "male",   "",     "en", "deep" },
         { nullptr,                 "RASPY",                "african american raspy", "",       "",     "en", "raspy" },
         { nullptr,                 "ELDER  M",             "african american",       "male",   "old",  "en", "wise" },
-        { nullptr,                 "CHURCH MOTHER",        "african american",       "female", "old",  "en", "soulful" },
+        { nullptr,                 "CHURCH MOTHER",        "african american",       "female", "old",  "en", "wise" },
         { nullptr,                 "PASTOR",               "pastor",                 "male",   "",     "en", "preacher" },
         { nullptr,                 "SERMON",               "sermon",                 "",       "",     "en", "preacher" },
         { nullptr,                 "STREETWISE",           "streetwise",             "",       "",     "en", "street" },
