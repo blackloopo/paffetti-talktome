@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Finto server ElevenLabs/Anthropic per provare TALKTOME senza rete e senza chiave.
+Risponde con le stesse forme della documentazione ufficiale. Uso: mock_server.py [porta]"""
+import base64, json, re, subprocess, sys, tempfile, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+import numpy as np
+
+SR = 44100
+LOG = []
+
+def synth(text):
+    """Un colpo di 'voce' per ogni parola; restituisce (audio, allineamento per carattere)."""
+    chars, starts, ends = [], [], []
+    audio = [np.zeros(int(0.08 * SR))]
+    t = 0.08
+    depth = 0
+    i = 0
+    rng = np.random.default_rng(len(text))
+    while i < len(text):
+        c = text[i]
+        if c == '[': depth += 1
+        if depth > 0 or c in ' \n\t':
+            chars.append(c); starts.append(t); ends.append(t)
+            if c == ']': depth -= 1
+            i += 1
+            continue
+        if not (c.isalnum() or c in "'’"):
+            pause = 0.32 if c in '.!?' else (0.16 if c in ',;:' else 0.0)
+            chars.append(c); starts.append(t); ends.append(t)
+            if pause:
+                audio.append(np.zeros(int(pause * SR))); t += pause
+            i += 1
+            continue
+        j = i
+        while j < len(text) and (text[j].isalnum() or text[j] in "'’-"): j += 1
+        word = text[i:j]
+        dur = max(0.13, 0.062 * len(word))
+        n = int(dur * SR)
+        x = np.arange(n) / SR
+        f0 = 110 + rng.integers(0, 60)
+        sig = sum(np.sin(2 * np.pi * f0 * k * x) / k for k in range(1, 12))
+        sig += 0.4 * np.sin(2 * np.pi * (700 + rng.integers(0, 900)) * x)
+        env = np.minimum(1, x / 0.012) * np.minimum(1, (dur - x) / 0.04)
+        audio.append(0.22 * sig * env)
+        for k, ch in enumerate(word):
+            chars.append(ch); starts.append(t + dur * k / len(word)); ends.append(t + dur * (k + 1) / len(word))
+        t += dur
+        gap = 0.035
+        audio.append(np.zeros(int(gap * SR))); t += gap
+        i = j
+    audio.append(np.zeros(int(0.25 * SR)))
+    return np.concatenate(audio), {"characters": chars, "character_start_times_seconds": starts, "character_end_times_seconds": ends}
+
+def encode(audio, fmt):
+    pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2').tobytes()
+    if fmt.startswith('pcm_'):
+        return pcm
+    with tempfile.TemporaryDirectory() as d:
+        raw = os.path.join(d, 'a.raw'); out = os.path.join(d, 'a.mp3')
+        open(raw, 'wb').write(pcm)
+        br = '192k' if fmt.endswith('192') else '128k'
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 's16le', '-ar', str(SR), '-ac', '1', '-i', raw,
+                        '-codec:a', 'libmp3lame', '-b:a', br, out], check=True)
+        return open(out, 'rb').read()
+
+VOICES = [
+    {"voice_id": "v_deacon", "name": "Deacon", "category": "premade", "preview_url": "http://127.0.0.1:%PORT%/preview.mp3",
+     "labels": {"gender": "male", "age": "middle_aged", "accent": "american", "description": "deep, warm", "use_case": "narration"}},
+    {"voice_id": "v_odessa", "name": "Odessa", "category": "premade", "preview_url": "http://127.0.0.1:%PORT%/preview.mp3",
+     "labels": {"gender": "female", "age": "old", "accent": "american", "description": "smoky", "use_case": "characters"}},
+    {"voice_id": "v_notime", "name": "No Timing", "category": "premade", "preview_url": "",
+     "labels": {"gender": "male", "age": "young", "accent": "british"}},
+    {"voice_id": "v_nov4", "name": "Old Plan", "category": "premade", "preview_url": "", "labels": {"gender": "male"}},
+]
+SHARED = [
+    {"public_owner_id": "owner1", "voice_id": "lib_reverend", "name": "The Reverend", "accent": "american", "gender": "male", "age": "old",
+     "descriptive": "gravelly", "use_case": "narrative_story", "category": "professional", "language": "en",
+     "description": "A deep, gravelly Southern voice with the patience of a Sunday morning.", "preview_url": "http://127.0.0.1:%PORT%/preview.mp3",
+     "free_users_allowed": False},
+    {"public_owner_id": "owner2", "voice_id": "lib_nightshift", "name": "Night Shift", "accent": "american", "gender": "female", "age": "middle_aged",
+     "descriptive": "calm", "use_case": "radio", "category": "professional", "language": "en",
+     "description": "Late night radio host, close to the microphone.", "preview_url": "", "free_users_allowed": True},
+]
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def send(self, code, obj=None, raw=None, ctype='application/json'):
+        body = raw if raw is not None else json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def err(self, code, status, message): self.send(code, {"detail": {"status": status, "message": message}})
+
+    def auth(self):
+        k = self.headers.get('xi-api-key', '')
+        if k == 'bad' or k == '':
+            self.err(401, "invalid_api_key", "Invalid API key"); return False
+        return True
+
+    def do_GET(self):
+        u = urlparse(self.path); q = parse_qs(u.query)
+        LOG.append(('GET', self.path))
+        port = self.server.server_address[1]
+        fix = lambda o: json.loads(json.dumps(o).replace('%PORT%', str(port)))
+        if u.path == '/preview.mp3':
+            a, _ = synth("this is how I sound"); return self.send(200, raw=encode(a, 'mp3_44100_128'), ctype='audio/mpeg')
+        if u.path == '/log': return self.send(200, LOG)
+        if not self.auth(): return
+        if u.path == '/v1/user/subscription':
+            tier = 'creator' if self.headers.get('xi-api-key') == 'creator' else 'starter'
+            return self.send(200, {"tier": tier, "character_count": 1200, "character_limit": 30000, "status": "active"})
+        if u.path == '/v2/voices':
+            return self.send(200, {"voices": fix(VOICES), "has_more": False, "total_count": len(VOICES), "next_page_token": None})
+        if u.path == '/v1/shared-voices':
+            s = q.get('search', [''])[0].lower()
+            res = [v for v in fix(SHARED) if not s or any(w in json.dumps(v).lower() for w in s.split())]
+            return self.send(200, {"voices": res, "has_more": False, "total_count": len(res)})
+        self.send(404, {"detail": "Not Found"})
+
+    def do_POST(self):
+        u = urlparse(self.path); q = parse_qs(u.query)
+        n = int(self.headers.get('Content-Length', '0'))
+        raw = self.rfile.read(n) if n else b''
+        try: body = json.loads(raw.decode() or '{}')
+        except Exception: body = {}
+        LOG.append(('POST', self.path, body))
+        fmt = q.get('output_format', ['mp3_44100_128'])[0]
+
+        if u.path == '/v1/messages':
+            if self.headers.get('x-api-key', '') in ('', 'bad'):
+                return self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+            user = body.get('messages', [{}])[0].get('content', '')
+            m = re.search(r'Word: (.*)', user); w = m.group(1).strip() if m else 'it'
+            return self.send(200, {"content": [{"type": "text", "text": f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave the light on.\""}]})
+
+        if not self.auth(): return
+        m = re.match(r'^/v1/voices/add/([^/]+)/([^/]+)$', u.path)
+        if m:
+            return self.send(200, {"voice_id": "added_" + m.group(2)})
+
+        m = re.match(r'^/v1/text-to-speech/([^/]+)(/with-timestamps)?$', u.path)
+        dm = re.match(r'^/v1/text-to-dialogue(/with-timestamps)?$', u.path)
+        if not m and not dm: return self.send(404, {"detail": "Not Found"})
+        model = body.get('model_id', '')
+        timed = bool((m and m.group(2)) or (dm and dm.group(1)))
+        if fmt == 'mp3_44100_192' and self.headers.get('xi-api-key') != 'creator':
+            return self.err(403, "output_format_not_allowed", "The output_format mp3_44100_192 requires the Creator tier or above.")
+        if m:
+            voice = m.group(1); text = body.get('text', '')
+            st = (body.get('voice_settings') or {}).get('stability')
+            voices = [voice]
+        else:
+            inputs = body.get('inputs', [])
+            if not inputs: return self.send(422, {"detail": [{"loc": ["body", "inputs"], "msg": "field required", "type": "missing"}]})
+            voices = [i.get('voice_id', '') for i in inputs]
+            text = "\n".join(i.get('text', '') for i in inputs)
+            st = (body.get('settings') or {}).get('stability')
+            if model not in ('eleven_v3', 'eleven_v4'):
+                return self.err(400, "invalid_model", "The model is not supported for dialogue.")
+        for v in voices:
+            if v.startswith('lib_'):
+                return self.err(404, "voice_not_found", f"A voice with the voice_id {v} was not found.")
+            if 'nov4' in v and model == 'eleven_v4':
+                return self.err(403, "model_access_denied", "The model eleven_v4 is not available on your plan.")
+            if 'notime' in v and timed:
+                return self.err(400, "bad_request", "Timestamps are not supported for this request.")
+            if 'quota' in v:
+                return self.err(401, "quota_exceeded", "This request exceeds your quota. You have 12 credits remaining, while 480 credits are required.")
+        if model == 'eleven_v3' and st is not None and st not in (0, 0.5, 1, 0.0, 1.0):
+            return self.err(400, "invalid_stability", "Invalid stability value for v3: must be one of 0.0, 0.5, 1.0")
+        if not text.strip():
+            return self.send(422, {"detail": [{"loc": ["body", "text"], "msg": "text must not be empty", "type": "value_error"}]})
+        audio, al = synth(text)
+        data = encode(audio, fmt)
+        if timed:
+            return self.send(200, {"audio_base64": base64.b64encode(data).decode(), "alignment": al, "normalized_alignment": al})
+        return self.send(200, raw=data, ctype='audio/mpeg')
+
+if __name__ == '__main__':
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    srv = ThreadingHTTPServer(('127.0.0.1', port), H)
+    print('mock on', port, flush=True)
+    srv.serve_forever()

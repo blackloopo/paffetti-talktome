@@ -1,0 +1,701 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using namespace ttm;
+
+//======================================================================================
+juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
+{
+    using namespace juce;
+    std::vector<std::unique_ptr<RangedAudioParameter>> p;
+    auto F = [&] (const char* pid, const char* name, NormalisableRange<float> r, float def)
+    { p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { pid, 1 }, name, r, def)); };
+    auto C = [&] (const char* pid, const char* name, const StringArray& ch, int def)
+    { p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { pid, 1 }, name, ch, def)); };
+    auto B = [&] (const char* pid, const char* name, bool def)
+    { p.push_back (std::make_unique<AudioParameterBool> (ParameterID { pid, 1 }, name, def)); };
+    auto logRange = [] (float a, float b, float centre) { NormalisableRange<float> r (a, b); r.setSkewForCentre (centre); return r; };
+
+    C (id::mode, "Mode", modeNames(), 0);
+    F (id::pitch, "Pitch", { -24.0f, 24.0f, 1.0f }, 0.0f);
+    F (id::start, "Start", { 0.0f, 1.0f }, 0.0f);
+    F (id::end, "End", { 0.0f, 1.0f }, 1.0f);
+    B (id::reverse, "Reverse", false);
+    B (id::oneshot, "One Shot", true);
+    F (id::attack, "Attack", logRange (0.5f, 200.0f, 12.0f), 1.5f);
+    F (id::release, "Release", logRange (5.0f, 3000.0f, 250.0f), 80.0f);
+
+    C (id::pattern, "Flow Pattern", ttm::patternNames(), 0);
+    C (id::rate, "Flow Rate", rateNames(), 1);
+    F (id::swing, "Flow Swing", { 0.0f, 1.0f }, 0.0f);
+    F (id::gate, "Flow Gate", { 0.1f, 2.0f }, 1.0f);
+    C (id::breath, "Flow Breath", breathNames(), 0);
+    F (id::accent, "Flow Accent", { 0.0f, 1.0f }, 0.35f);
+    B (id::flowLoop, "Flow Loop", false);
+    C (id::unit, "Flow Unit", unitNames(), 0);
+
+    F (id::loCut, "Low Cut", logRange (20.0f, 2000.0f, 250.0f), 45.0f);
+    F (id::hiCut, "High Cut", logRange (800.0f, 20000.0f, 5000.0f), 11000.0f);
+    F (id::grit, "Grit", { 0.0f, 1.0f }, 0.0f);
+    F (id::drive, "Drive", { 0.0f, 1.0f }, 0.22f);
+    F (id::wobble, "Wobble", { 0.0f, 1.0f }, 0.16f);
+    F (id::squash, "Squash", { 0.0f, 1.0f }, 0.25f);
+    F (id::noise, "Noise", { 0.0f, 1.0f }, 0.22f);
+    C (id::noiseType, "Noise Type", noiseNames(), 0);
+    F (id::echo, "Echo", { 0.0f, 1.0f }, 0.0f);
+    C (id::echoDiv, "Echo Time", echoDivNames(), 3);
+    F (id::echoFb, "Echo Feedback", { 0.0f, 0.92f }, 0.35f);
+    F (id::space, "Space", { 0.0f, 1.0f }, 0.06f);
+    F (id::size, "Space Size", { 0.0f, 1.0f }, 0.35f);
+    F (id::out, "Output", { -24.0f, 12.0f, 0.1f }, 0.0f);
+    return { p.begin(), p.end() };
+}
+
+const Character* ttm::characterTable (int& count)
+{
+    //   name                 lo    hi      grit  drive wob   squash noise type  echo  div  fb    space size
+    static const Character c[] = {
+        { "CLEAN",            20,   20000,  0.00f,0.00f,0.00f,0.00f, 0.00f, 0,   0.00f, 3, 0.35f,0.00f,0.50f },
+        { "TAPE",             45,   11000,  0.00f,0.22f,0.16f,0.25f, 0.22f, 0,   0.00f, 3, 0.35f,0.06f,0.35f },
+        { "CASSETTE",         90,   7000,   0.05f,0.32f,0.38f,0.35f, 0.40f, 0,   0.00f, 3, 0.35f,0.00f,0.40f },
+        { "PIRATE FM",        160,  6500,   0.00f,0.45f,0.08f,0.75f, 0.35f, 2,   0.00f, 3, 0.30f,0.05f,0.30f },
+        { "AM RADIO",         320,  3400,   0.08f,0.55f,0.12f,0.80f, 0.55f, 2,   0.00f, 3, 0.30f,0.00f,0.30f },
+        { "TELEPHONE",        420,  3000,   0.15f,0.40f,0.00f,0.60f, 0.15f, 0,   0.00f, 3, 0.30f,0.00f,0.30f },
+        { "ANSWERING MACHINE",300,  3600,   0.30f,0.35f,0.30f,0.50f, 0.40f, 0,   0.00f, 3, 0.30f,0.10f,0.25f },
+        { "MEGAPHONE",        500,  4200,   0.00f,0.80f,0.00f,0.70f, 0.10f, 0,   0.12f, 0, 0.20f,0.12f,0.45f },
+        { "CHURCH",           80,   9000,   0.00f,0.15f,0.05f,0.30f, 0.12f, 0,   0.00f, 3, 0.30f,0.42f,0.85f },
+        { "BASEMENT",         60,   7500,   0.00f,0.30f,0.08f,0.45f, 0.18f, 0,   0.10f, 2, 0.25f,0.28f,0.40f },
+        { "DUSTY 12\"",       55,   9500,   0.10f,0.28f,0.14f,0.40f, 0.50f, 1,   0.00f, 3, 0.30f,0.08f,0.40f },
+        { "SP-12",            40,   12000,  0.18f,0.25f,0.00f,0.35f, 0.10f, 1,   0.00f, 3, 0.30f,0.00f,0.40f },
+        { "VHS",              110,  5500,   0.06f,0.38f,0.48f,0.45f, 0.45f, 0,   0.00f, 3, 0.30f,0.10f,0.35f },
+        { "DUB PLATE",        70,   6000,   0.05f,0.40f,0.12f,0.50f, 0.30f, 1,   0.38f, 3, 0.62f,0.22f,0.60f },
+        { "NIGHT BUS",        200,  4800,   0.00f,0.30f,0.20f,0.55f, 0.30f, 2,   0.18f, 4, 0.45f,0.30f,0.70f },
+    };
+    count = (int) (sizeof (c) / sizeof (c[0]));
+    return c;
+}
+
+//======================================================================================
+TalkProcessor::TalkProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "PARAMS", ttm::createLayout())
+{
+    eleven.log = [this] (const juce::String& s) { addLog (s); };
+    loadSettings();
+    if (elevenKey.isNotEmpty()) { refreshAccount(); refreshVoices(); }
+}
+
+TalkProcessor::~TalkProcessor()
+{
+    eleven.cancel();
+    pool.removeAllJobs (true, 10000);
+    masterReference.clear();
+    engine.setTake (nullptr);
+    previewEngine.setTake (nullptr);
+}
+
+//======================================================================================
+void TalkProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    engine.prepare (sampleRate);
+    previewEngine.prepare (sampleRate);
+    fx.prepare (sampleRate, samplesPerBlock);
+    previewBuf.setSize (2, juce::jmax (64, samplesPerBlock));
+}
+
+PlaySettings TalkProcessor::readPlaySettings() const
+{
+    PlaySettings s;
+    s.mode     = (int) pv (id::mode)->load();
+    s.pitch    = pv (id::pitch)->load();
+    s.start    = pv (id::start)->load();
+    s.end      = pv (id::end)->load();
+    if (s.end < s.start + 0.005f) { s.start = 0.0f; s.end = 1.0f; }
+    s.reverse  = pv (id::reverse)->load() > 0.5f;
+    s.oneshot  = pv (id::oneshot)->load() > 0.5f;
+    s.attackMs = pv (id::attack)->load();
+    s.releaseMs= pv (id::release)->load();
+    s.pattern  = (int) pv (id::pattern)->load();
+    s.rate     = (int) pv (id::rate)->load();
+    s.swing    = pv (id::swing)->load();
+    s.gate     = pv (id::gate)->load();
+    s.breath   = (int) pv (id::breath)->load();
+    s.accent   = pv (id::accent)->load();
+    s.loop     = pv (id::flowLoop)->load() > 0.5f;
+    s.unit     = (int) pv (id::unit)->load();
+    return s;
+}
+
+FxParams TalkProcessor::readFxParams() const
+{
+    FxParams f;
+    f.loCut = pv (id::loCut)->load();   f.hiCut = pv (id::hiCut)->load();
+    f.grit = pv (id::grit)->load();     f.drive = pv (id::drive)->load();
+    f.wobble = pv (id::wobble)->load(); f.squash = pv (id::squash)->load();
+    f.noise = pv (id::noise)->load();   f.noiseType = (int) pv (id::noiseType)->load();
+    f.echo = pv (id::echo)->load();     f.echoDiv = (int) pv (id::echoDiv)->load();
+    f.echoFb = pv (id::echoFb)->load(); f.space = pv (id::space)->load();
+    f.size = pv (id::size)->load();     f.outDb = pv (id::out)->load();
+    f.bpm = hostBpm.load();
+    return f;
+}
+
+void TalkProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+    const int n = buffer.getNumSamples();
+    if (buffer.getNumChannels() < 2 || n == 0) return;
+
+    Transport tr;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto b = pos->getBpm())          tr.bpm = *b;
+            if (auto q = pos->getPpqPosition())  tr.ppq = *q;
+            tr.playing = pos->getIsPlaying();
+            if (auto ts = pos->getTimeSignature())
+                tr.barBeats = juce::jlimit (1.0, 16.0, (double) ts->numerator * 4.0 / (double) juce::jmax (1, ts->denominator));
+        }
+    hostBpm.store (tr.bpm);
+
+    const auto ps = readPlaySettings();
+    auto fp = readFxParams();
+    fp.bpm = tr.bpm;
+
+    engine.process (buffer, midi, tr, ps);
+    fx.process (buffer, fp);
+
+    // anteprima delle voci: passa pulita, fuori dal carattere
+    if (n <= previewBuf.getNumSamples())
+    {
+        juce::AudioBuffer<float> view (previewBuf.getArrayOfWritePointers(), 2, n);
+        view.clear();
+        PlaySettings pp; pp.mode = modeTake;
+        juce::MidiBuffer none;
+        Transport still;
+        previewEngine.process (view, none, still, pp);
+        buffer.addFrom (0, 0, view, 0, 0, n, 0.8f);
+        buffer.addFrom (1, 0, view, 1, 0, n, 0.8f);
+    }
+
+    const float pk = juce::jmax (buffer.getMagnitude (0, 0, n), buffer.getMagnitude (1, 0, n));
+    outLevel.store (juce::jmax (pk, outLevel.load() * 0.92f));
+}
+
+//======================================================================================
+void TalkProcessor::setParam (const char* paramId, float value)
+{
+    if (auto* prm = apvts.getParameter (paramId))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+        prm->endChangeGesture();
+    }
+}
+
+float TalkProcessor::getParam (const char* paramId) const
+{
+    if (auto* v = apvts.getRawParameterValue (paramId)) return v->load();
+    return 0.0f;
+}
+
+void TalkProcessor::applyCharacter (int index)
+{
+    int n; auto* tab = characterTable (n);
+    characterIndex = juce::jlimit (0, n - 1, index);
+    const auto& c = tab[characterIndex];
+    setParam (id::loCut, c.loCut);   setParam (id::hiCut, c.hiCut);
+    setParam (id::grit, c.grit);     setParam (id::drive, c.drive);
+    setParam (id::wobble, c.wobble); setParam (id::squash, c.squash);
+    setParam (id::noise, c.noise);   setParam (id::noiseType, (float) c.noiseType);
+    setParam (id::echo, c.echo);     setParam (id::echoDiv, (float) c.echoDiv);
+    setParam (id::echoFb, c.echoFb); setParam (id::space, c.space);
+    setParam (id::size, c.size);
+    changed();
+}
+
+//======================================================================================
+static juce::PropertiesFile::Options settingsOptions()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "TALKTOME";
+    o.filenameSuffix = ".settings";
+    o.folderName = juce::String ("Black Loops") + juce::File::getSeparatorString() + "TALKTOME";
+    o.osxLibrarySubFolder = "Application Support";
+    o.commonToAllUsers = false;
+    o.ignoreCaseOfKeyNames = true;
+    return o;
+}
+
+void TalkProcessor::loadSettings()
+{
+    juce::PropertiesFile pf (settingsOptions());
+    elevenKey   = pf.getValue ("elevenKey").trim();
+    aiKey       = pf.getValue ("aiKey").trim();
+    aiModel     = pf.getValue ("aiModel", "claude-sonnet-5-5");
+    voiceModel  = pf.getValue ("voiceModel", "eleven_v4");
+    takesFolder = pf.getValue ("takesFolder");
+    // per le prove: la chiave può arrivare dall'ambiente
+    auto envKey = juce::SystemStats::getEnvironmentVariable ("TALKTOME_KEY", {});
+    if (envKey.isNotEmpty()) elevenKey = envKey;
+    eleven.setKey (elevenKey);
+}
+
+void TalkProcessor::saveSettings()
+{
+    juce::PropertiesFile pf (settingsOptions());
+    pf.setValue ("elevenKey", elevenKey.trim());
+    pf.setValue ("aiKey", aiKey.trim());
+    pf.setValue ("aiModel", aiModel);
+    pf.setValue ("voiceModel", voiceModel);
+    pf.setValue ("takesFolder", takesFolder);
+    pf.saveIfNeeded();
+    eleven.setKey (elevenKey);
+}
+
+juce::File TalkProcessor::getTakesFolder() const
+{
+    if (takesFolder.isNotEmpty() && juce::File::isAbsolutePath (takesFolder)) return juce::File (takesFolder);
+    return TakeStore::defaultFolder();
+}
+
+//======================================================================================
+void TalkProcessor::setStatus (const juce::String& s, bool isError)
+{
+    { const juce::ScopedLock sl (statusLock); status = s; }
+    statusError.store (isError);
+    if (isError) addLog ("! " + s);
+    changed();
+}
+
+void TalkProcessor::addLog (const juce::String& s)
+{
+    const juce::ScopedLock sl (statusLock);
+    logLines.add (juce::Time::getCurrentTime().toString (false, true, true, true) + "  " + s);
+    while (logLines.size() > 200) logLines.remove (0);
+}
+
+void TalkProcessor::runJob (std::function<void()> job)
+{
+    ++jobsQueued;
+    working.store (true);
+    changed();
+    pool.addJob ([this, job = std::move (job)]
+    {
+        job();
+        if (--jobsQueued <= 0) { jobsQueued.store (0); working.store (false); }
+        changed();
+    });
+}
+
+void TalkProcessor::housekeeping()
+{
+    const auto now = juce::Time::currentTimeMillis();
+    retired.erase (std::remove_if (retired.begin(), retired.end(), [now] (const Retired& r) { return now - r.when > 3000; }), retired.end());
+}
+
+void TalkProcessor::swapEngineTake (Take::Ptr t)
+{
+    housekeeping();
+    if (engineTake != nullptr) retired.push_back ({ engineTake, juce::Time::currentTimeMillis() });
+    engineTake = t;
+    engine.setTake (t.get());
+}
+
+//======================================================================================
+void TalkProcessor::refreshAccount()
+{
+    if (elevenKey.isEmpty()) return;
+    eleven.setKey (elevenKey);
+    juce::WeakReference<TalkProcessor> weak (this);
+    runJob ([this, weak]
+    {
+        auto acc = eleven.account();
+        juce::MessageManager::callAsync ([weak, acc]
+        {
+            if (weak == nullptr) return;
+            weak->account = acc;
+            if (! acc.ok) weak->setStatus ("ElevenLabs: " + acc.error, true);
+            weak->changed();
+        });
+    });
+}
+
+void TalkProcessor::refreshVoices()
+{
+    if (elevenKey.isEmpty()) return;
+    eleven.setKey (elevenKey);
+    juce::WeakReference<TalkProcessor> weak (this);
+    runJob ([this, weak]
+    {
+        juce::String err;
+        auto list = eleven.myVoices (err);
+        juce::MessageManager::callAsync ([weak, list, err]
+        {
+            if (weak == nullptr) return;
+            if (err.isEmpty()) weak->myVoices = list;
+            if (! weak->voiceA.isValid() && ! list.empty()) weak->voiceA = list.front();
+            if (! weak->voiceB.isValid() && list.size() > 1) weak->voiceB = list[1];
+            weak->changed();
+        });
+    });
+}
+
+void TalkProcessor::searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age, bool englishOnly, int page)
+{
+    if (elevenKey.isEmpty()) { setStatus ("Add your ElevenLabs key in SETUP first.", true); return; }
+    eleven.setKey (elevenKey);
+    juce::WeakReference<TalkProcessor> weak (this);
+    runJob ([this, weak, query, gender, age, englishOnly, page]
+    {
+        juce::String err; bool more = false;
+        auto list = eleven.searchLibrary (query, gender, age, englishOnly, page, more, err);
+        juce::MessageManager::callAsync ([weak, list, err, more, page]
+        {
+            if (weak == nullptr) return;
+            if (page == 0) weak->libraryResults = list;
+            else           weak->libraryResults.insert (weak->libraryResults.end(), list.begin(), list.end());
+            weak->libraryHasMore = more;
+            weak->libraryError = err;
+            weak->changed();
+        });
+    });
+}
+
+void TalkProcessor::previewVoice (const VoiceInfo& v)
+{
+    if (v.previewUrl.isEmpty()) { setStatus ("This voice has no preview.", true); return; }
+    juce::WeakReference<TalkProcessor> weak (this);
+    const auto url = v.previewUrl;
+    runJob ([this, weak, url]
+    {
+        juce::String err;
+        auto data = eleven.download (url, err);
+        Take::Ptr t;
+        if (data.getSize() > 256)
+        {
+            t = new Take();
+            double sr = 44100.0;
+            if (audio::decode (data, "mp3", t->audio, sr, err)) { audio::resample (t->audio, sr, 48000.0); t->sampleRate = 48000.0; }
+            else t = nullptr;
+        }
+        juce::MessageManager::callAsync ([weak, t, err]
+        {
+            if (weak == nullptr) return;
+            if (t == nullptr) { weak->setStatus ("Could not play the preview. " + err, true); return; }
+            weak->housekeeping();
+            if (weak->previewTake != nullptr) weak->retired.push_back ({ weak->previewTake, juce::Time::currentTimeMillis() });
+            weak->previewTake = t;
+            weak->previewEngine.setTake (t.get());
+            weak->previewEngine.audition (true);
+        });
+    });
+}
+
+void TalkProcessor::stopPreview() { previewEngine.audition (false); }
+
+//======================================================================================
+void TalkProcessor::writeScript()
+{
+    WriterRequest rq;
+    rq.word = script.word; rq.style = script.style; rq.mood = script.mood; rq.length = script.length;
+    rq.seed = juce::Random::getSystemRandom().nextInt64();
+
+    if (script.useAi && aiKey.isNotEmpty())
+    {
+        if (isWorking()) return;
+        setStatus ("Writing...");
+        const bool forFlow = (int) getParam (id::mode) == modeFlow;
+        const auto patName = juce::String (pattern ((int) getParam (id::pattern)).name);
+        const auto key = aiKey, model = aiModel;
+        juce::WeakReference<TalkProcessor> weak (this);
+        runJob ([this, weak, rq, forFlow, patName, key, model]
+        {
+            juce::String err;
+            auto text = Writer::tidy (eleven.aiWrite (key, model, Writer::aiSystemPrompt(), Writer::aiUserPrompt (rq, forFlow, patName), err));
+            const bool failed = text.isEmpty();
+            if (failed) text = Writer::write (rq);
+            juce::MessageManager::callAsync ([weak, text, failed, err, rq]
+            {
+                if (weak == nullptr) return;
+                weak->script.text = text;
+                weak->script.intensity = Writer::moodIntensity (rq.mood);
+                if (failed) weak->setStatus ("AI writer not available, used the built-in writer. " + err, true);
+                else        weak->setStatus ("Written. Edit it if you like, then press TALK.");
+            });
+        });
+        return;
+    }
+
+    script.text = Writer::write (rq);
+    script.intensity = Writer::moodIntensity (rq.mood);
+    setStatus ("Written. Edit it if you like, then press TALK.");
+}
+
+static juce::String formatForTier (const juce::String& tier)
+{
+    const auto t = tier.toLowerCase();
+    if (t.contains ("pro") || t.contains ("scale") || t.contains ("business") || t.contains ("enterprise")) return "pcm_44100";
+    if (t.contains ("creator")) return "mp3_44100_192";
+    return "mp3_44100_128";
+}
+
+void TalkProcessor::talk()
+{
+    if (isWorking()) return;
+    const auto text = script.text.trim();
+    if (elevenKey.isEmpty())   { setStatus ("Add your ElevenLabs key in SETUP first.", true); return; }
+    if (text.isEmpty())        { setStatus ("Nothing to say yet: press WRITE or type your own text.", true); return; }
+    if (! voiceA.isValid())    { setStatus ("Choose a voice first (VOICES).", true); return; }
+    eleven.setKey (elevenKey);
+
+    // "A:" / "B:" a inizio riga = dialogo a due voci
+    juce::StringArray raw; raw.addLines (text);
+    bool dialogue = false;
+    for (auto& l : raw) { auto t = l.trim(); if (t.startsWithIgnoreCase ("A:") || t.startsWithIgnoreCase ("B:")) dialogue = true; }
+
+    SpeechRequest rq;
+    if (dialogue && voiceB.isValid() && voiceB.id != voiceA.id)
+    {
+        bool speakerB = false;
+        for (auto& l : raw)
+        {
+            auto t = l.trim();
+            if (t.isEmpty()) continue;
+            if (t.startsWithIgnoreCase ("A:"))      { speakerB = false; t = t.substring (2).trim(); }
+            else if (t.startsWithIgnoreCase ("B:")) { speakerB = true;  t = t.substring (2).trim(); }
+            if (t.isEmpty()) continue;
+            const auto& v = speakerB ? voiceB : voiceA;
+            if (! rq.lines.empty() && rq.lines.back().voice.id == v.id) rq.lines.back().text << "\n" << t;
+            else rq.lines.push_back ({ v, t });
+        }
+    }
+    else
+    {
+        juce::StringArray clean;
+        for (auto& l : raw)
+        {
+            auto t = l.trim();
+            if (t.startsWithIgnoreCase ("A:") || t.startsWithIgnoreCase ("B:")) t = t.substring (2).trim();
+            if (t.isNotEmpty()) clean.add (t);
+        }
+        rq.lines.push_back ({ voiceA, clean.joinIntoString ("\n") });
+    }
+    if (rq.lines.empty()) { setStatus ("Nothing to say yet.", true); return; }
+
+    rq.model = voiceModel;
+    rq.format = formatForTier (account.tier);
+    rq.stability = juce::jlimit (0.0f, 1.0f, 1.0f - script.intensity);
+
+    const int count = juce::jlimit (1, 3, script.takesPerGo);
+    const auto folder = getTakesFolder();
+    auto baseName = script.word.trim().isNotEmpty() ? script.word.trim() : stripTags (text).substring (0, 24);
+    const auto styleName = Writer::styleNames()[juce::jlimit (0, Writer::styleNames().size() - 1, script.style)];
+    juce::String voiceNames = rq.lines.size() > 1 ? voiceA.name + " + " + voiceB.name : voiceA.name;
+
+    int chars = 0; for (auto& l : rq.lines) chars += l.text.length();
+    setStatus ("Talking... (" + juce::String (chars * count) + " characters)");
+    juce::WeakReference<TalkProcessor> weak (this);
+
+    runJob ([this, weak, rq, count, folder, baseName, styleName, voiceNames, text] () mutable
+    {
+        bool first = true;
+        for (int k = 0; k < count; ++k)
+        {
+            rq.seed = (juce::int64) juce::Random::getSystemRandom().nextInt (0x7fffffff);
+            auto res = eleven.speak (rq);
+            if (! res.ok) { setStatus (res.error, true); break; }
+
+            juce::String err;
+            auto take = buildTake (res.audio, res.formatUsed, res.alignment.isValid() ? &res.alignment : nullptr, text, err);
+            if (take == nullptr) { setStatus (err, true); break; }
+            take->name = baseName + " " + styleName.toLowerCase();
+            take->voiceName = voiceNames; take->model = res.modelUsed; take->style = styleName;
+            juce::String saveErr;
+            const bool saved = TakeStore::save (*take, folder, saveErr);
+            if (! saved) addLog ("save: " + saveErr);
+
+            // le voci di libreria aggiunte all'account cambiano id: aggiorno anche la richiesta per i take successivi
+            for (auto& p : res.addedVoices)
+                for (auto& l : rq.lines) if (l.voice.id == p.first) { l.voice.id = p.second; l.voice.shared = false; }
+
+            const bool selectIt = first; first = false;
+            const auto added = res.addedVoices;
+            const int kk = k + 1;
+            const bool timed = take->wordsFromAlignment;
+            juce::MessageManager::callAsync ([weak, take, selectIt, added, kk, count, saved, saveErr, timed]
+            {
+                if (weak == nullptr) return;
+                auto& p = *weak;
+                for (auto& a : added)
+                {
+                    if (p.voiceA.id == a.first) { p.voiceA.id = a.second; p.voiceA.shared = false; }
+                    if (p.voiceB.id == a.first) { p.voiceB.id = a.second; p.voiceB.shared = false; }
+                }
+                p.takes.add (take);
+                if (selectIt) p.selectTake (p.takes.size() - 1);
+                juce::String s = "Take " + juce::String (kk) + " of " + juce::String (count) + " ready";
+                s << " (" << (int) take->words.size() << " words" << (timed ? "" : ", timing estimated") << ").";
+                if (! saved) s << " Not saved to disk: " << saveErr;
+                p.setStatus (s, ! saved);
+            });
+        }
+        auto acc = eleven.account();
+        juce::MessageManager::callAsync ([weak, acc] { if (weak != nullptr && acc.ok) { weak->account = acc; weak->changed(); } });
+    });
+}
+
+//======================================================================================
+void TalkProcessor::selectTake (int index)
+{
+    selectedTake = takes.isEmpty() ? -1 : juce::jlimit (0, takes.size() - 1, index);
+    swapEngineTake (currentTake());
+    changed();
+}
+
+void TalkProcessor::deleteTake (int index)
+{
+    if (! juce::isPositiveAndBelow (index, takes.size())) return;
+    Take::Ptr t = takes[index];
+    const bool wasSelected = (index == selectedTake);
+    takes.remove (index);
+    retired.push_back ({ t, juce::Time::currentTimeMillis() });
+    if (t->file.existsAsFile())
+    {
+        t->file.withFileExtension ("json").moveToTrash();
+        t->file.moveToTrash();
+    }
+    if (takes.isEmpty())            { selectedTake = -1; swapEngineTake (nullptr); }
+    else
+    {
+        if (index < selectedTake) --selectedTake;
+        selectedTake = juce::jlimit (0, takes.size() - 1, selectedTake);
+        if (wasSelected) swapEngineTake (currentTake());
+    }
+    changed();
+}
+
+void TalkProcessor::importTake (const juce::File& wav)
+{
+    juce::WeakReference<TalkProcessor> weak (this);
+    setStatus ("Loading " + wav.getFileName() + "...");
+    runJob ([weak, wav]
+    {
+        auto t = TakeStore::load (wav);
+        juce::MessageManager::callAsync ([weak, t, wav]
+        {
+            if (weak == nullptr) return;
+            if (t == nullptr) { weak->setStatus ("Could not read " + wav.getFileName(), true); return; }
+            weak->takes.add (t);
+            weak->selectTake (weak->takes.size() - 1);
+            weak->setStatus ("Loaded " + wav.getFileName() + " (" + juce::String ((int) t->words.size()) + " pieces found).");
+        });
+    });
+}
+
+void TalkProcessor::audition (bool start)
+{
+    engine.audition (start);
+}
+
+juce::File TalkProcessor::makeDragFile (juce::String& error)
+{
+    auto t = currentTake();
+    if (t == nullptr) { error = "No take yet."; return {}; }
+    auto ps = readPlaySettings();
+    auto fp = readFxParams();
+    const double bpm = juce::jlimit (40.0, 300.0, hostBpm.load());
+    const bool flow = ps.mode == modeFlow;
+    const bool untouched = std::abs (ps.pitch) < 0.01f && ps.start < 0.001f && ps.end > 0.999f && ! ps.reverse;
+
+    if (! flow && ! dragWet && untouched && t->file.existsAsFile()) return t->file;
+
+    if (! flow) ps.mode = modeTake;
+    auto buf = renderOffline (*t, ps, dragWet ? &fp : nullptr, bpm, 48000.0);
+
+    int n; auto* chars = characterTable (n);
+    juce::String name = TakeStore::safeName (t->name);
+    if (flow) name << "_FLOW_" << TakeStore::safeName (pattern (ps.pattern).name) << "_" << juce::String (bpm, 1).replace (".", "-") << "bpm";
+    else      name << "_PRINT";
+    if (dragWet) name << "_" << TakeStore::safeName (chars[juce::jlimit (0, n - 1, characterIndex)].name);
+    name << "_" << juce::String::toHexString ((int) (juce::Time::currentTimeMillis() & 0xffff));
+    auto f = getTakesFolder().getChildFile ("Prints").getChildFile (name + ".wav");
+    if (! TakeStore::writeWav (f, buf, 48000.0, error)) return {};
+    return f;
+}
+
+//======================================================================================
+void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    auto state = apvts.copyState();
+    state.removeChild (state.getChildWithName ("TTM"), nullptr);
+    juce::ValueTree x ("TTM");
+    x.setProperty ("word", script.word, nullptr);     x.setProperty ("text", script.text, nullptr);
+    x.setProperty ("style", script.style, nullptr);   x.setProperty ("mood", script.mood, nullptr);
+    x.setProperty ("length", script.length, nullptr); x.setProperty ("takesPerGo", script.takesPerGo, nullptr);
+    x.setProperty ("intensity", script.intensity, nullptr);
+    x.setProperty ("useAi", script.useAi, nullptr);
+    x.setProperty ("voiceA", juce::JSON::toString (voiceA.toVar(), true), nullptr);
+    x.setProperty ("voiceB", juce::JSON::toString (voiceB.toVar(), true), nullptr);
+    x.setProperty ("character", characterIndex, nullptr);
+    x.setProperty ("dragWet", dragWet, nullptr);
+    x.setProperty ("selected", selectedTake, nullptr);
+    juce::StringArray files;
+    for (auto* t : takes) if (t->file.existsAsFile()) files.add (t->file.getFullPathName());
+    x.setProperty ("takes", files.joinIntoString ("\n"), nullptr);
+    state.appendChild (x, nullptr);
+    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
+}
+
+void TalkProcessor::setStateInformation (const void* data, int size)
+{
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr) return;
+    auto state = juce::ValueTree::fromXml (*xml);
+    if (! state.isValid()) return;
+    auto x = state.getChildWithName ("TTM");
+    apvts.replaceState (state);
+
+    if (x.isValid())
+    {
+        script.word = x["word"].toString();        script.text = x["text"].toString();
+        script.style = (int) x["style"];           script.mood = (int) x["mood"];
+        script.length = x.hasProperty ("length") ? (int) x["length"] : 1;
+        script.takesPerGo = juce::jlimit (1, 3, x.hasProperty ("takesPerGo") ? (int) x["takesPerGo"] : 1);
+        script.intensity = x.hasProperty ("intensity") ? (float) x["intensity"] : 0.5f;
+        script.useAi = (bool) x["useAi"];
+        auto a = VoiceInfo::fromVar (juce::JSON::parse (x["voiceA"].toString()));
+        auto b = VoiceInfo::fromVar (juce::JSON::parse (x["voiceB"].toString()));
+        if (a.isValid()) voiceA = a;
+        if (b.isValid()) voiceB = b;
+        characterIndex = (int) x["character"];
+        dragWet = x.hasProperty ("dragWet") ? (bool) x["dragWet"] : true;
+        pendingTakeFiles.clear();
+        pendingTakeFiles.addLines (x["takes"].toString());
+        pendingTakeFiles.removeEmptyStrings();
+        pendingSelected = (int) x["selected"];
+    }
+
+    if (juce::MessageManager::getInstance()->isThisTheMessageThread()) applyRestoredState();
+    else
+    {
+        juce::WeakReference<TalkProcessor> weak (this);
+        juce::MessageManager::callAsync ([weak] { if (weak != nullptr) weak->applyRestoredState(); });
+    }
+}
+
+void TalkProcessor::applyRestoredState()
+{
+    takes.clear();
+    for (auto& path : pendingTakeFiles)
+        if (auto t = TakeStore::load (juce::File (path))) takes.add (t);
+    pendingTakeFiles.clear();
+    selectTake (pendingSelected);
+    changed();
+}
+
+//======================================================================================
+juce::AudioProcessorEditor* TalkProcessor::createEditor() { return new TalkEditor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new TalkProcessor(); }

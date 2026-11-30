@@ -1,0 +1,144 @@
+name: Compila per Mac
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ 'builds/**' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scarica JUCE
+        run: git clone --depth 1 --branch 8.0.10 https://github.com/juce-framework/JUCE.git JUCE
+
+      - name: Configura
+        id: cfg
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 2>&1 | tee log-configura.txt
+
+      - name: Compila
+        id: build
+        run: |
+          set -o pipefail
+          cmake --build build --config Release -j 3 2>&1 | tee log-compila.txt
+
+      - name: Firma
+        id: sign
+        run: |
+          set -e
+          exec > >(tee log-firma.txt) 2>&1
+          ART=build/TalkToMe_artefacts/Release
+          for B in "$ART/VST3/TALKTOME.vst3" "$ART/AU/TALKTOME.component"; do
+            codesign --force --deep --sign - "$B"
+            codesign --verify --deep --strict "$B"
+          done
+          lipo -info "$ART/VST3/TALKTOME.vst3/Contents/MacOS/TALKTOME" | tee log-arch.txt
+
+      - name: Test Apple auval (Audio Unit)
+        id: auval
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/TalkToMe_artefacts/Release/AU/TALKTOME.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -v aumu Tk2m Blkl 2>&1 | tee log-auval.txt
+          grep -q "AU VALIDATION SUCCEEDED" log-auval.txt
+
+      - name: Test pluginval (VST3, apre anche l'interfaccia)
+        id: pluginval
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process \
+            --timeout-ms 120000 "build/TalkToMe_artefacts/Release/VST3/TALKTOME.vst3" 2>&1 | tee log-pluginval.txt
+
+      - name: Crea l'installer
+        id: pkg
+        run: |
+          set -e
+          exec > >(tee log-installer.txt) 2>&1
+          ART=build/TalkToMe_artefacts/Release
+          VER=$(grep -m1 -oE 'VERSION [0-9.]+' CMakeLists.txt | cut -d' ' -f2)
+          rm -rf pkgroot && mkdir -p "pkgroot/vst3/Library/Audio/Plug-Ins/VST3" "pkgroot/au/Library/Audio/Plug-Ins/Components"
+          cp -R "$ART/VST3/TALKTOME.vst3" "pkgroot/vst3/Library/Audio/Plug-Ins/VST3/"
+          cp -R "$ART/AU/TALKTOME.component" "pkgroot/au/Library/Audio/Plug-Ins/Components/"
+          for K in vst3 au; do
+            pkgbuild --analyze --root "pkgroot/$K" "comp-$K.plist"
+            # i plugin vanno sempre nella cartella giusta, mai "spostati" dove macOS trova un bundle uguale
+            python3 -c "import plistlib,sys; f=sys.argv[1]; d=plistlib.load(open(f,'rb')); [e.__setitem__('BundleIsRelocatable', False) for e in d]; plistlib.dump(d, open(f,'wb')); print(f, len(d), 'bundle')" "comp-$K.plist"
+            pkgbuild --root "pkgroot/$K" --component-plist "comp-$K.plist" --identifier "com.blackloops.talktome.$K" \
+              --version "$VER" --install-location / "$K.pkg"
+          done
+          productbuild --distribution installer/distribution.xml --resources installer/resources --package-path . \
+            "TALKTOME Installer.pkg"
+          pkgutil --payload-files "TALKTOME Installer.pkg" | grep -vE "/Contents/(Resources/|_CodeSignature)" | head -40
+          ls -la "TALKTOME Installer.pkg"
+
+      - name: Prova l'installer (installazione vera + test)
+        id: pkgtest
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -o pipefail
+          exec > >(tee log-prova-installer.txt) 2>&1
+          # pulizia: si prova solo quello che installa il .pkg
+          rm -rf ~/Library/Audio/Plug-Ins/Components/"TALKTOME.component"
+          sudo installer -pkg "TALKTOME Installer.pkg" -target / -verbose
+          ls -la "/Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents/MacOS/"
+          ls -la "/Library/Audio/Plug-Ins/Components/TALKTOME.component/Contents/MacOS/"
+          xattr -lr "/Library/Audio/Plug-Ins/VST3/TALKTOME.vst3" | head -5
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -v aumu Tk2m Blkl 2>&1 | tee log-auval-installato.txt
+          grep -q "AU VALIDATION SUCCEEDED" log-auval-installato.txt
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 120000 \
+            "/Library/Audio/Plug-Ins/VST3/TALKTOME.vst3" 2>&1 | tee log-pluginval-installato.txt
+
+      - name: Prepara lo zip
+        id: zip
+        run: |
+          set -e
+          VER=$(grep -m1 -oE 'VERSION [0-9.]+' CMakeLists.txt | cut -d' ' -f2)
+          mkdir -p "inst/TALKTOME $VER"
+          cp "TALKTOME Installer.pkg" "inst/TALKTOME $VER/"
+          cp LEGGIMI.txt "inst/TALKTOME $VER/LEGGIMI.txt"
+          (cd inst && ditto -c -k --keepParent "TALKTOME $VER" "../TALKTOME_Installer.zip")
+          ls -la *.zip
+
+      - name: Pubblica sul ramo builds
+        if: always()
+        run: |
+          mkdir -p out
+          cp log-*.txt out/ 2>/dev/null
+          if [ -f TALKTOME_Installer.zip ]; then cp TALKTOME_Installer.zip out/; else echo "installer non creato" > out/ERRORE.txt; fi
+          {
+            echo "commit ${{ github.sha }}"
+            echo "configura=${{ steps.cfg.outcome }} compila=${{ steps.build.outcome }} firma=${{ steps.sign.outcome }}"
+            echo "auval=${{ steps.auval.outcome }} pluginval=${{ steps.pluginval.outcome }} zip=${{ steps.zip.outcome }}"
+            echo "installer=${{ steps.pkg.outcome }} prova_installer=${{ steps.pkgtest.outcome }}"
+          } > out/esito.txt
+          ls -la out
+          cd out
+          git init -q -b builds
+          git config user.name "build-bot"; git config user.email "build-bot@users.noreply.github.com"
+          git add -A && git commit -q -m "Build ${{ github.sha }}"
+          for t in 1 2 3; do
+            git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:builds && break
+            sleep 10
+          done

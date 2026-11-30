@@ -1,0 +1,104 @@
+TALKTOME  –  versione 0.1.0
+Paffetti / powered by Black Loops
+
+Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
+dialogo...) e lo fa dire a una voce vera di ElevenLabs. Poi lo suoni dalla tastiera,
+lo metti a tempo sul beat e lo trascini in Live.
+
+
+INSTALLAZIONE
+1. Doppio clic su "TALKTOME Installer.pkg".
+2. La prima volta il Mac lo blocca, perché non è firmato con un certificato Apple a
+   pagamento. Apri System Settings > Privacy & Security, scorri in basso e premi
+   "Open Anyway". Poi segui l'installer e metti la password del Mac.
+3. In Ableton Live: Settings > Plug-Ins > Rescan.
+   Lo trovi negli strumenti (Plug-Ins) sotto Black Loops: TALKTOME.
+   Va caricato su una traccia MIDI.
+
+
+LA CHIAVE ELEVENLABS (una volta sola)
+1. Vai su elevenlabs.io ed entra nel tuo account (serve un piano a pagamento: lo
+   Starter basta, e include la licenza commerciale).
+2. Nel menu a sinistra: Developers > API Keys > Create Key.
+   Lascia spento "Restrict Key" (oppure concedi: Text to Speech, Voices = Write,
+   User = Read). Copia la chiave.
+3. In TALKTOME premi SETUP, incolla la chiave nel primo campo e premi SAVE & TEST.
+   Se è tutto a posto compaiono il piano e i crediti rimasti.
+La chiave resta sul tuo computer, fuori dai set di Live.
+
+
+IN TRE MOSSE
+1  THE WORD    scrivi una parola, scegli lo stile (SERMON, NIGHT RADIO, SPOKEN WORD,
+               STREET, MANIFESTO, CONFESSION, INSTRUCTIONS, ANNOUNCER, MEMORY, CHANT,
+               DIALOGUE), il tono (LOW & SLOW, WHISPER, BUILDING, PREACHING...) e la
+               lunghezza (LINE / VERSE / SPEECH). Premi WRITE: ogni volta esce un testo
+               diverso.
+2  THE SCRIPT  il testo si può correggere a mano, o scrivere da zero (anche in italiano).
+               Le parole fra [parentesi quadre] non vengono dette: dirigono la voce
+               ([whispering], [tired], [gradually building]...).
+               Le righe che cominciano con A: e B: diventano un dialogo a due voci.
+3  THE VOICE   clic sulla casella A (o B) per scegliere la voce: le tue, oppure la
+               libreria di ElevenLabs con la ricerca a parole (deep, preacher, smoky,
+               old, soulful...). PLAY la fa sentire, USE la sceglie.
+               INTENSITY: basso = voce ferma, alto = la voce si lascia andare.
+               Premi TALK. Il take compare nella lista TAKES ed è già salvato come WAV
+               48 kHz / 24 bit.
+Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
+
+
+SUONARLO
+TAKE      tutta la frase sulla tastiera: C3 = originale, gli altri tasti la intonano.
+          Le due maniglie azzurre sulla forma d'onda tagliano inizio e fine.
+PHRASES   un tasto per frase, da C1 in su.
+WORDS     un tasto per parola, da C1 in su.
+FLOW      le parole cadono a tempo col progetto: tieni premuto un tasto (C3 = originale).
+Clic su una parola nella forma d'onda = la senti da sola.
+
+
+FLOW: LE PAROLE SUL BEAT
+Scegli la metrica con le frecce (clic sul nome = elenco completo):
+  NATURAL 1/16, 1/8, TRIPLET  la voce tiene il suo fraseggio, ma ogni parola si aggancia
+                              al passo più vicino
+  STRAIGHT 8, ON THE FOUR, OFFBEAT, SIXTEENS, TRESILLO, CLAVE, PREACHER, SYNCOPATED,
+  TRIPLET, TRIPLET SWAY, DOTTED, TWO-STEP, CHANT, JACK, ROLLING, BURST, BACKBEAT,
+  HALF TIME, THE ONE          un disegno ritmico fisso: una parola per ogni pallino
+ONE HIT   WORD = un pallino una parola; PHRASE = un pallino una frase intera
+          (THE ONE + PHRASE = una frase sull'uno di ogni battuta)
+SPEED     metà / normale / doppio
+BREATH    a fine frase aspetta il prossimo battito (BEAT) o la prossima battuta (BAR)
+LOOP      finita la frase, ricomincia dalla battuta dopo
+SWING, GATE (quanto dura ogni parola: al massimo = intera), ACCENT (differenza fra i
+pallini grandi e i piccoli)
+Per le metriche a tempo funzionano bene lo stile CHANT e le frasi con parole corte.
+
+
+CHARACTER
+La voce pulita è solo il punto di partenza. Scegli un carattere (TAPE, CASSETTE,
+PIRATE FM, AM RADIO, TELEPHONE, ANSWERING MACHINE, MEGAPHONE, CHURCH, BASEMENT,
+DUSTY 12", SP-12, VHS, DUB PLATE, NIGHT BUS) e poi ritocca le manopole.
+Il rumore (HISS / VINYL / RADIO) c'è solo mentre la voce parla.
+L'eco è a tempo col progetto.
+
+
+PORTARLO IN LIVE
+Trascina il tasto verde DRAG TO LIVE su una traccia audio.
+- In TAKE / PHRASES / WORDS trascini il take (con o senza carattere: WITH CHARACTER).
+- In FLOW trascini la frase già messa a tempo, lunga un numero intero di battute al
+  BPM del progetto.
+Puoi anche trascinare un tuo WAV dentro la finestra di TALKTOME: lo taglia a pezzi e lo
+puoi suonare e mettere a tempo come un take.
+
+
+SCRITTORE AI (facoltativo)
+Lo scrittore interno funziona senza rete e senza altri account. Se in SETUP metti anche
+una chiave Anthropic (console.anthropic.com), il tasto AI accanto a WRITE fa scrivere
+ogni testo da Claude, partendo dal significato della parola.
+
+
+DOVE FINISCONO I FILE
+I take stanno in ~/Library/Application Support/Black Loops/TALKTOME/Takes.
+In SETUP puoi scegliere un'altra cartella (per esempio sull'SSD dei sample).
+
+
+SE QUALCOSA NON VA
+SETUP > COPY LOG, e incolla il testo a Claude.

@@ -1,0 +1,285 @@
+// TALKTOME – interfaccia
+#pragma once
+#include "PluginProcessor.h"
+#include <juce_gui_extra/juce_gui_extra.h>
+
+namespace ui
+{
+namespace col
+{
+    const juce::Colour bg0    { 0xff15100c };   // fondo
+    const juce::Colour bg1    { 0xff211812 };   // pannelli
+    const juce::Colour bg2    { 0xff30231a };   // elementi in rilievo
+    const juce::Colour line   { 0xff4d3a29 };
+    const juce::Colour cream  { 0xfff4e8d0 };
+    const juce::Colour dim    { 0xffb09a7c };
+    const juce::Colour amber  { 0xfff7b733 };
+    const juce::Colour orange { 0xfff07a1e };
+    const juce::Colour red    { 0xffe5492d };
+    const juce::Colour green  { 0xff9ad65a };
+    const juce::Colour aqua   { 0xff5fd6c4 };
+}
+
+juce::Font bebas (float height);
+juce::Font courier (float height, bool bold = false);
+
+struct Refreshable
+{
+    virtual ~Refreshable() = default;
+    virtual void refresh() = 0;
+};
+
+//======================================================================================
+class Look : public juce::LookAndFeel_V4
+{
+public:
+    Look();
+    juce::Font getPopupMenuFont() override                               { return bebas (18.0f); }
+    juce::Font getTextButtonFont (juce::TextButton&, int h) override     { return bebas (juce::jmin (18.0f, (float) h * 0.66f)); }
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool, bool) override;
+    void drawRotarySlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+    void fillTextEditorBackground (juce::Graphics&, int, int, juce::TextEditor&) override;
+    void drawTextEditorOutline (juce::Graphics&, int, int, juce::TextEditor&) override;
+    void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
+};
+
+//======================================================================================
+/** Manopola con etichetta: passandoci sopra mostra il valore. */
+class Knob : public juce::Component
+{
+public:
+    using Format = std::function<juce::String (double)>;
+    Knob (TalkProcessor&, const char* paramId, const juce::String& label, juce::Colour accent, Format fmt = {});
+    Knob (const juce::String& label, juce::Colour accent, double min, double max, double def, Format fmt = {});
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override   { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override    { repaint(); }
+    juce::Slider slider;
+private:
+    void init (juce::Colour accent);
+    juce::String label;
+    Format format;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+/** ◀ NOME ▶ : frecce per scorrere, clic sul nome per l'elenco completo. */
+class Stepper : public juce::Component, public Refreshable
+{
+public:
+    std::function<int()> getIndex;
+    std::function<void (int)> setIndex;
+    juce::StringArray items;
+    juce::Colour textColour { col::amber };
+    float fontHeight = 18.0f;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void refresh() override { const int i = getIndex ? getIndex() : 0; if (i != shown) { shown = i; repaint(); } }
+private:
+    int shown = -1;
+};
+
+/** Pulsanti a scelta singola affiancati. */
+class Seg : public juce::Component, public Refreshable
+{
+public:
+    std::function<int()> getIndex;
+    std::function<void (int)> setIndex;
+    juce::StringArray items;
+    juce::Colour onColour { col::amber };
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void refresh() override { const int i = getIndex ? getIndex() : 0; if (i != shown) { shown = i; repaint(); } }
+private:
+    int shown = -1;
+};
+
+/** Casella della voce (A o B). */
+class VoiceSlot : public juce::Component
+{
+public:
+    juce::String letter, name, desc;
+    bool active = true;
+    std::function<void()> onClick;
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override   { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override    { repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override    { if (onClick && getLocalBounds().contains (e.getPosition())) onClick(); }
+};
+
+/** Forma d'onda del take con le parole. */
+class WaveView : public juce::Component
+{
+public:
+    explicit WaveView (TalkProcessor& p) : proc (p) {}
+    void setTake (ttm::Take::Ptr);
+    void setPlayhead (float pos01);
+    void paint (juce::Graphics&) override;
+    void resized() override                               { rebuild(); }
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override       { dragging = 0; }
+    void mouseMove (const juce::MouseEvent&) override;
+    void modeChanged()                                    { repaint(); }
+private:
+    void rebuild();
+    int wordAt (float pos01) const;
+    TalkProcessor& proc;
+    ttm::Take::Ptr take;
+    std::vector<float> lo, hi;
+    float playhead = -1.0f;
+    int dragging = 0;       // 1 = inizio, 2 = fine
+};
+
+/** Disegno della metrica: un punto per passo. */
+class PatternView : public juce::Component
+{
+public:
+    explicit PatternView (TalkProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void update();
+private:
+    TalkProcessor& proc;
+    int shownPattern = -1, shownStep = -2;
+};
+
+/** Maniglia da trascinare dentro Live. */
+class DragHandle : public juce::Component
+{
+public:
+    explicit DragHandle (TalkProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override   { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override    { repaint(); }
+    void mouseDown (const juce::MouseEvent&) override    { started = false; }
+    void mouseDrag (const juce::MouseEvent&) override;
+private:
+    TalkProcessor& proc;
+    bool started = false;
+};
+
+//======================================================================================
+/** Pannello delle voci: le tue + ricerca nella libreria ElevenLabs. */
+class VoiceBrowser : public juce::Component, private juce::ListBoxModel
+{
+public:
+    explicit VoiceBrowser (TalkProcessor&);
+    void open (bool forB);
+    void showLibrary (bool lib)     { library = lib; resized(); sync(); }
+    void sync();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void()> onClose;
+private:
+    int getNumRows() override;
+    void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
+    void listBoxItemClicked (int, const juce::MouseEvent&) override;
+    void listBoxItemDoubleClicked (int, const juce::MouseEvent&) override;
+    const std::vector<ttm::VoiceInfo>& current() const;
+    void choose (int row);
+    void search (int page);
+
+    TalkProcessor& proc;
+    bool targetB = false, library = false;
+    int page = 0;
+    Seg tabs, genderSeg, ageSeg;
+    juce::TextEditor searchEd;
+    juce::TextButton searchBtn { "SEARCH" }, moreBtn { "MORE" }, closeBtn { "CLOSE" }, englishBtn { "ENGLISH ONLY" };
+    juce::OwnedArray<juce::TextButton> chips;
+    juce::ListBox list;
+    int gender = 0, age = 0;
+};
+
+/** Pannello impostazioni: chiavi, modello, cartella, registro. */
+class SetupPanel : public juce::Component
+{
+public:
+    explicit SetupPanel (TalkProcessor&);
+    void open();
+    void sync();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void()> onClose;
+private:
+    TalkProcessor& proc;
+    juce::TextEditor keyEd, aiKeyEd, aiModelEd, logEd;
+    juce::TextButton saveBtn { "SAVE & TEST" }, folderBtn { "CHOOSE FOLDER" }, showBtn { "SHOW IN FINDER" },
+                     copyBtn { "COPY LOG" }, closeBtn { "CLOSE" };
+    Seg modelSeg;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+}
+
+//======================================================================================
+class TalkEditor : public juce::AudioProcessorEditor,
+                   public juce::FileDragAndDropTarget,
+                   private juce::Timer,
+                   private juce::ListBoxModel
+{
+public:
+    explicit TalkEditor (TalkProcessor&);
+    ~TalkEditor() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int, int) override;
+    /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup */
+    void testOpen (int which);
+
+private:
+    void timerCallback() override;
+    void sync();
+    int getNumRows() override;
+    void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
+    void listBoxItemClicked (int, const juce::MouseEvent&) override;
+    void deleteKeyPressed (int) override;
+    void backgroundClicked (const juce::MouseEvent&) override {}
+    void panel (juce::Graphics&, juce::Rectangle<int>, const juce::String& title, juce::Colour accent);
+
+    TalkProcessor& proc;
+    ui::Look look;
+    juce::TooltipWindow tips { this, 700 };
+    int lastChange = -1;
+    float lamp = 0.0f;
+    int spin = 0;
+    juce::String shownStatus;
+
+    juce::TextButton setupBtn { "SETUP" };
+    // 1 · parola
+    juce::TextEditor wordEd;
+    juce::OwnedArray<juce::TextButton> styleBtns;
+    ui::Stepper moodStep;
+    ui::Seg lengthSeg;
+    juce::TextButton writeBtn { "WRITE" }, aiBtn { "AI" };
+    // 2 · copione
+    juce::TextEditor scriptEd;
+    // 3 · voce
+    ui::VoiceSlot slotA, slotB;
+    ui::Knob intensity;
+    ui::Seg takesSeg;
+    juce::TextButton talkBtn { "TALK" };
+    // take
+    juce::ListBox takeList;
+    ui::Seg modeSeg;
+    ui::WaveView wave;
+    juce::TextButton playBtn { "PLAY" }, revBtn { "REVERSE" }, oneBtn { "ONE-SHOT" }, wetBtn { "WITH CHARACTER" };
+    ui::DragHandle dragHandle;
+    ui::Knob pitchKnob, releaseKnob;
+    // flow
+    ui::Stepper patStep;
+    ui::PatternView patView;
+    ui::Seg unitSeg, rateSeg, breathSeg;
+    juce::TextButton loopBtn { "LOOP" };
+    ui::Knob swingKnob, gateKnob, accentKnob;
+    // carattere
+    ui::Stepper charStep, noiseStep, echoStep;
+    ui::Knob loKnob, hiKnob, gritKnob, driveKnob, wobbleKnob, squashKnob, noiseKnob, echoKnob, fbKnob, spaceKnob, sizeKnob, outKnob;
+
+    std::vector<ui::Refreshable*> refreshables;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttonAtts;
+    ui::VoiceBrowser browser;
+    ui::SetupPanel setup;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TalkEditor)
+};

@@ -1,0 +1,487 @@
+#include "Engine.h"
+#include "Params.h"
+
+namespace ttm
+{
+void Engine::prepare (double sampleRate)
+{
+    sr = sampleRate;
+    reset();
+}
+
+void Engine::reset()
+{
+    for (auto& v : voices) v = Voice();
+    flow = Flow();
+    freeBeat = 0; expectedBeat = 0;
+    playhead.store (-1.0f);
+    flowStep.store (-1);
+    busy.store (false);
+}
+
+//======================================================================================
+Engine::Voice* Engine::startVoice (const Take* t, int kind, int note, int rStart, int rEnd, double semis,
+                                   float gain, const PlaySettings& ps, int gateSamples)
+{
+    if (t == nullptr) return nullptr;
+    rStart = juce::jlimit (0, t->length(), rStart);
+    rEnd   = juce::jlimit (0, t->length(), rEnd);
+    if (rEnd - rStart < 16) return nullptr;
+
+    Voice* v = nullptr;
+    for (auto& c : voices) if (! c.on) { v = &c; break; }
+    if (v == nullptr)
+    {
+        v = &voices[0];
+        for (auto& c : voices) if (c.age < v->age) v = &c;
+    }
+    *v = Voice();
+    v->on = true; v->kind = kind; v->note = note; v->take = t;
+    v->rStart = rStart; v->rEnd = rEnd;
+    v->reverse = ps.reverse;
+    v->inc = std::pow (2.0, semis / 12.0) * t->sampleRate / sr;
+    v->pos = ps.reverse ? (double) (rEnd - 2) : (double) rStart;
+    v->gain = gain;
+    v->env = 0.0f;
+    v->attInc = 1.0f / (float) (juce::jmax (0.4f, ps.attackMs) * 0.001 * sr);
+    v->relInc = 1.0f / (float) (juce::jmax (2.0f, ps.releaseMs) * 0.001 * sr);
+    v->gateLeft = gateSamples;
+    v->age = ++ageCounter;
+    return v;
+}
+
+void Engine::releaseVoices (int kind, int note, float releaseMs)
+{
+    const float inc = 1.0f / (float) (juce::jmax (2.0f, releaseMs) * 0.001 * sr);
+    for (auto& v : voices)
+        if (v.on && (kind < 0 || v.kind == kind) && (note < 0 || v.note == note))
+        {
+            v.releasing = true;
+            v.relInc = juce::jmax (v.relInc, inc);
+            if (releaseMs <= 10.0f) v.relInc = inc;
+        }
+}
+
+static inline float hermite (const float* d, int n, double pos) noexcept
+{
+    const int i = (int) pos;
+    const float f = (float) (pos - (double) i);
+    const float xm1 = d[i > 0 ? i - 1 : 0];
+    const float x0  = d[i];
+    const float x1  = d[i + 1 < n ? i + 1 : n - 1];
+    const float x2  = d[i + 2 < n ? i + 2 : n - 1];
+    const float c = (x1 - xm1) * 0.5f;
+    const float v = x0 - x1;
+    const float w = c + v;
+    const float a = w + v + (x2 - x0) * 0.5f;
+    const float b = w + a;
+    return (((a * f) - b) * f + c) * f + x0;
+}
+
+void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
+{
+    if (to <= from) return;
+    auto* L = out.getWritePointer (0);
+    auto* R = out.getWritePointer (1);
+    const double edge = juce::jmax (8.0, 0.003 * sr);
+
+    for (auto& v : voices)
+    {
+        if (! v.on) continue;
+        const int n = v.take->length();
+        const float* d = v.take->audio.getReadPointer (0);
+        for (int i = from; i < to; ++i)
+        {
+            if (v.releasing) { v.env -= v.relInc; if (v.env <= 0.0f) { v.on = false; break; } }
+            else if (v.env < 1.0f) v.env = juce::jmin (1.0f, v.env + v.attInc);
+
+            const double remaining = v.reverse ? (v.pos - (double) v.rStart) / v.inc
+                                               : ((double) v.rEnd - 1.0 - v.pos) / v.inc;
+            if (remaining <= 0.0 || v.pos < 0.0 || v.pos >= (double) (n - 1)) { v.on = false; break; }
+            const float eg = remaining < edge ? (float) (remaining / edge) : 1.0f;
+
+            const float s = hermite (d, n, v.pos) * v.env * eg * v.gain;
+            L[i] += s; R[i] += s;
+            v.pos += v.reverse ? -v.inc : v.inc;
+
+            if (v.gateLeft > 0 && --v.gateLeft == 0)
+            {
+                v.releasing = true;
+                v.relInc = 1.0f / (float) (0.008 * sr);
+            }
+        }
+    }
+}
+
+//======================================================================================
+void Engine::buildUnits (const Take* t, const PlaySettings& ps)
+{
+    unitCount = 0;
+    if (t == nullptr) return;
+    if (ps.unit == 1 && ! t->phrases.empty())
+    {
+        for (auto& p : t->phrases)
+        {
+            if (unitCount >= maxUnits) break;
+            auto& u = units[unitCount++];
+            u.start = p.start; u.end = p.end; u.sentenceEnd = true;
+            u.tSec = (double) p.start / t->sampleRate; u.offStep = 0;
+        }
+    }
+    else
+    {
+        for (auto& w : t->words)
+        {
+            if (unitCount >= maxUnits) break;
+            auto& u = units[unitCount++];
+            u.start = w.start; u.end = w.end; u.sentenceEnd = w.sentenceEnd;
+            u.tSec = (double) w.start / t->sampleRate; u.offStep = 0;
+        }
+    }
+    if (unitCount == 0 && t->length() > 64)
+    {
+        auto& u = units[unitCount++];
+        u.start = 0; u.end = t->length(); u.sentenceEnd = true; u.tSec = 0; u.offStep = 0;
+    }
+}
+
+void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& ps, const Transport& tr, int samplePos)
+{
+    buildUnits (t, ps);
+    if (unitCount == 0) { flow.active = false; flowStep.store (-1); return; }
+
+    // a trasporto fermo si parte subito, dall'inizio della battuta
+    if (! tr.playing) blockBeat0 = -(double) samplePos * beatsPerSample;
+
+    const auto& pat = pattern (ps.pattern);
+    clock.set (pat, tr.barBeats, ps.rate, ps.swing);
+    const double now = beatAt (samplePos);
+    const double lateTol = 0.045 * tr.bpm / 60.0;        // chi suona 45 ms dopo il passo parte comunque subito
+
+    flow = Flow();
+    flow.note = note; flow.vel = vel; flow.natural = pat.natural;
+
+    if (flow.natural)
+    {
+        // il parlato tiene il suo fraseggio: ogni parola va sul passo più vicino; quelle che cadono
+        // sullo stesso passo restano unite
+        const double pitchRate = std::pow (2.0, ((double) (note >= 0 ? note - 60 : 0) + ps.pitch) / 12.0);
+        const double t0 = units[0].tSec;
+        int m = 0;
+        for (int k = 0; k < unitCount; ++k)
+        {
+            const double beats = (units[k].tSec - t0) / pitchRate * tr.bpm / 60.0;
+            const auto off = (juce::int64) std::llround (beats / clock.stepBeats);
+            if (m > 0 && off <= units[m - 1].offStep)
+            {
+                units[m - 1].end = units[k].end;
+                units[m - 1].sentenceEnd = units[m - 1].sentenceEnd || units[k].sentenceEnd;
+            }
+            else
+            {
+                units[m] = units[k];
+                units[m].offStep = off;
+                ++m;
+            }
+        }
+        unitCount = m;
+        flow.startStep = clock.stepAtOrAfterBeat (now - lateTol);
+        flow.nextBeat = clock.timeOf (flow.startStep + units[0].offStep);
+    }
+    else
+    {
+        flow.step = clock.onsetAtOrAfter (clock.stepAtOrAfterBeat (now - lateTol));
+        flow.nextBeat = clock.timeOf (flow.step);
+    }
+    flow.next = 0;
+    flow.active = true;
+    lastPattern = ps.pattern; lastRate = ps.rate; lastUnit = ps.unit;
+}
+
+void Engine::resyncFlow (double now)
+{
+    // il trasporto è saltato (loop, stop, spostamento): la prossima parola va sul primo passo utile
+    if (unitCount == 0) { flow.active = false; return; }
+    if (flow.natural)
+    {
+        flow.startStep = clock.stepAtOrAfterBeat (now) - units[juce::jlimit (0, unitCount - 1, flow.next)].offStep;
+        flow.nextBeat = clock.timeOf (flow.startStep + units[juce::jlimit (0, unitCount - 1, flow.next)].offStep);
+    }
+    else
+    {
+        flow.step = clock.onsetAtOrAfter (clock.stepAtOrAfterBeat (now));
+        flow.nextBeat = clock.timeOf (flow.step);
+    }
+}
+
+void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport& tr)
+{
+    const auto& u = units[flow.next];
+    const double here = flow.nextBeat;
+    const double semis = (double) (flow.note >= 0 ? flow.note - 60 : 0) + ps.pitch;
+    const double pitchRate = std::pow (2.0, semis / 12.0);
+    const double durBeats = (double) (u.end - u.start) / t->sampleRate / pitchRate * tr.bpm / 60.0;
+    const double bar = juce::jmax (1.0, tr.barBeats);
+
+    bool ended = false, accent = true;
+    double nextBeat = here;
+    int nextIdx = flow.next + 1;
+
+    if (flow.natural)
+    {
+        if (nextIdx < unitCount)
+            nextBeat = clock.timeOf (flow.startStep + units[nextIdx].offStep);
+        else if (ps.loop)
+        {
+            const double boundary = std::ceil ((here + durBeats) / bar - 1.0e-6) * bar;
+            flow.startStep = clock.stepAtOrAfterBeat (boundary);
+            nextIdx = 0;
+            nextBeat = clock.timeOf (flow.startStep + units[0].offStep);
+        }
+        else ended = true;
+        flowStep.store (clock.idx (flow.startStep + u.offStep));
+    }
+    else
+    {
+        accent = clock.isAccent (flow.step);
+        flowStep.store (clock.idx (flow.step));
+        auto m = clock.onsetAtOrAfter (flow.step + 1);
+
+        if (nextIdx >= unitCount)
+        {
+            if (ps.loop)
+            {
+                const double boundary = std::ceil ((here + juce::jmin (durBeats, bar)) / bar - 1.0e-6) * bar;
+                m = clock.onsetAtOrAfter (clock.stepAtOrAfterBeat (boundary));
+                nextIdx = 0;
+            }
+            else ended = true;
+        }
+        else if (u.sentenceEnd && ps.breath != 0)
+        {
+            // respiro a fine frase: si riparte dal prossimo battito (o dalla prossima battuta)
+            const double grid = ps.breath == 1 ? 1.0 : bar;
+            const double boundary = std::ceil ((here + juce::jmin (durBeats, grid * 2.0)) / grid - 1.0e-6) * grid;
+            m = juce::jmax (m, clock.onsetAtOrAfter (clock.stepAtOrAfterBeat (boundary)));
+        }
+        flow.step = m;
+        nextBeat = clock.timeOf (m);
+    }
+
+    // durata della parola: fino al prossimo attacco × GATE (oppure intera)
+    int gateSamples = -1;
+    const bool full = ps.gate >= 1.95f;
+    if (! full && ! ended)
+        gateSamples = juce::jmax (32, (int) ((nextBeat - here) * (double) ps.gate / beatsPerSample));
+    if (ps.gate < 1.45f) releaseVoices (kFlow, -1, 6.0f);     // la parola nuova taglia la precedente
+
+    const float g = flow.vel * (accent ? 1.0f : 1.0f - 0.55f * juce::jlimit (0.0f, 1.0f, ps.accent));
+    startVoice (t, kFlow, flow.note, u.start, u.end, semis, g, ps, gateSamples);
+
+    if (ended) { flow.active = false; }
+    else       { flow.next = nextIdx; flow.nextBeat = juce::jmax (nextBeat, here + 1.0e-4); }
+}
+
+//======================================================================================
+void Engine::noteOn (int note, float vel, const Take* t, const PlaySettings& ps, const Transport& tr, int samplePos)
+{
+    if (t == nullptr || t->length() < 64) return;
+    const float gain = 0.35f + 0.65f * vel;
+
+    switch (ps.mode)
+    {
+        case modeFlow:
+            releaseVoices (kFlow, -1, 6.0f);
+            startFlow (note, gain, t, ps, tr, samplePos);
+            break;
+
+        case modePhrases:
+        case modeWords:
+        {
+            const int count = ps.mode == modeWords ? (int) t->words.size() : (int) t->phrases.size();
+            if (count <= 0 || note < baseNote) { startVoice (t, kKey, note, 0, t->length(), ps.pitch, gain, ps, -1); break; }
+            const int idx = (note - baseNote) % count;
+            int a, b;
+            if (ps.mode == modeWords) { a = t->words[(size_t) idx].start;   b = t->words[(size_t) idx].end; }
+            else                      { a = t->phrases[(size_t) idx].start; b = t->phrases[(size_t) idx].end; }
+            startVoice (t, kKey, note, a, b, ps.pitch, gain, ps, -1);
+            break;
+        }
+
+        default:
+        {
+            const int len = t->length();
+            int a = (int) (juce::jlimit (0.0f, 1.0f, ps.start) * (float) len);
+            int b = (int) (juce::jlimit (0.0f, 1.0f, ps.end) * (float) len);
+            if (b - a < 64) { a = 0; b = len; }
+            startVoice (t, kKey, note, a, b, (double) (note - 60) + ps.pitch, gain, ps, -1);
+            break;
+        }
+    }
+}
+
+void Engine::noteOff (int note, const PlaySettings& ps)
+{
+    if (flow.active && flow.note == note) { flow.active = false; flowStep.store (-1); }
+    if (! ps.oneshot) releaseVoices (-1, note, ps.releaseMs);
+}
+
+void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const Transport& tr, const PlaySettings& ps)
+{
+    const int n = out.getNumSamples();
+    if (n <= 0 || out.getNumChannels() < 2) return;
+
+    const Take* take = takePtr.load();
+    if (take != lastTake)
+    {
+        releaseVoices (-1, -1, 5.0f);          // il take vecchio resta vivo abbastanza da sfumare
+        flow.active = false; flowStep.store (-1);
+        lastTake = take;
+    }
+
+    beatsPerSample = juce::jmax (20.0, tr.bpm) / 60.0 / sr;
+    blockBeat0 = tr.playing ? tr.ppq : freeBeat;
+    if (flow.active)
+    {
+        if (ps.pattern != lastPattern || ps.rate != lastRate || ps.unit != lastUnit)
+            startFlow (flow.note, flow.vel, take, ps, tr, 0);                  // metrica cambiata: la frase riparte
+        else
+        {
+            clock.swing = (pattern (ps.pattern).stepsPerBar % 3 == 0) ? 0.0 : (double) ps.swing;
+            if (std::abs (blockBeat0 - expectedBeat) > 0.02) resyncFlow (blockBeat0);
+        }
+    }
+
+    switch (auditionCmd.exchange (0))
+    {
+        case 1:
+            releaseVoices (-1, -1, 5.0f);
+            flow.active = false;
+            if (take != nullptr)
+            {
+                if (ps.mode == modeFlow) startFlow (-100, 0.9f, take, ps, tr, 0);
+                else
+                {
+                    const int len = take->length();
+                    int a = ps.mode == modeTake ? (int) (ps.start * (float) len) : 0;
+                    int b = ps.mode == modeTake ? (int) (ps.end * (float) len) : len;
+                    if (b - a < 64) { a = 0; b = len; }
+                    startVoice (take, kAudition, -100, a, b, ps.pitch, 0.9f, ps, -1);
+                }
+            }
+            break;
+        case 2:
+            releaseVoices (-1, -1, 8.0f);
+            flow.active = false; flowStep.store (-1);
+            break;
+        case 3:
+            releaseVoices (kAudition, -1, 5.0f);
+            if (take != nullptr) startVoice (take, kAudition, -100, audA.load(), audB.load(), ps.pitch, 0.9f, ps, -1);
+            break;
+        default: break;
+    }
+
+    auto it = midi.begin();
+    int pos = 0, guard = 0;
+    while (pos < n)
+    {
+        // eventi MIDI in questo punto
+        while (it != midi.end() && (*it).samplePosition <= pos)
+        {
+            const auto m = (*it).getMessage();
+            if (m.isNoteOn())                              noteOn (m.getNoteNumber(), m.getFloatVelocity(), take, ps, tr, pos);
+            else if (m.isNoteOff())                        noteOff (m.getNoteNumber(), ps);
+            else if (m.isAllNotesOff() || m.isAllSoundOff()) { releaseVoices (-1, -1, 8.0f); flow.active = false; flowStep.store (-1); }
+            ++it;
+        }
+        int segEnd = (it != midi.end()) ? juce::jlimit (pos + 1, n, (*it).samplePosition) : n;
+
+        if (flow.active && take != nullptr)
+        {
+            const double delta = (flow.nextBeat - beatAt (pos)) / beatsPerSample;
+            const int at = pos + (int) std::ceil (delta - 1.0e-6);
+            if (at <= pos)
+            {
+                if (++guard < 256) { flowTrigger (take, ps, tr); continue; }
+            }
+            else if (at < segEnd) segEnd = at;
+        }
+
+        render (out, pos, segEnd);
+        pos = segEnd;
+    }
+
+    expectedBeat = blockBeat0 + (double) n * beatsPerSample;
+    freeBeat = expectedBeat;                      // se il trasporto si ferma, l'orologio interno continua da qui
+
+    // per l'interfaccia
+    const Voice* newest = nullptr;
+    for (auto& v : voices) if (v.on && (newest == nullptr || v.age > newest->age)) newest = &v;
+    if (newest != nullptr && newest->take != nullptr && newest->take->length() > 0)
+        playhead.store ((float) (newest->pos / (double) newest->take->length()));
+    else
+        playhead.store (-1.0f);
+    if (! flow.active && newest == nullptr) flowStep.store (-1);
+    busy.store (flow.active || newest != nullptr);
+}
+
+//======================================================================================
+juce::AudioBuffer<float> renderOffline (const Take& take, PlaySettings ps, const FxParams* fxp, double bpm, double sampleRate)
+{
+    const int block = 512;
+    Engine eng;
+    eng.prepare (sampleRate);
+    eng.setTake (&take);
+    FxChain chain;
+    if (fxp != nullptr) chain.prepare (sampleRate, block);
+
+    ps.loop = false;
+    ps.oneshot = true;
+    Transport tr; tr.bpm = bpm; tr.playing = true; tr.ppq = 0; tr.barBeats = 4.0;
+    const double bps = bpm / 60.0 / sampleRate;
+
+    const int maxLen = (int) (sampleRate * 120.0);
+    juce::AudioBuffer<float> out (2, maxLen);
+    out.clear();
+    juce::AudioBuffer<float> buf (2, block);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.85f), 0);
+
+    int written = 0, quiet = 0, lastLoud = 0;
+    FxParams fp; if (fxp != nullptr) { fp = *fxp; fp.bpm = bpm; }
+    while (written + block <= maxLen)
+    {
+        buf.clear();
+        tr.ppq = (double) written * bps;
+        eng.process (buf, midi, tr, ps);
+        midi.clear();
+        if (fxp != nullptr) chain.process (buf, fp);
+        out.copyFrom (0, written, buf, 0, 0, block);
+        out.copyFrom (1, written, buf, 1, 0, block);
+        written += block;
+        const float pk = juce::jmax (buf.getMagnitude (0, 0, block), buf.getMagnitude (1, 0, block));
+        if (pk > 0.0015f) { quiet = 0; lastLoud = written; } else quiet += block;
+        if (! eng.isBusy() && quiet > (int) (sampleRate * 0.35) && written > block * 4) break;
+    }
+
+    int len = juce::jmin (written, lastLoud + (int) (sampleRate * 0.25));
+    if (ps.mode == modeFlow)
+    {
+        // a battute intere: in Live il clip resta in griglia
+        const double barSamples = 4.0 / bps;
+        const int bars = juce::jmax (1, (int) std::ceil ((double) len / barSamples - 0.02));
+        len = juce::jmin (maxLen, (int) std::llround ((double) bars * barSamples));
+    }
+    len = juce::jmax (256, len);
+    juce::AudioBuffer<float> result (2, len);
+    result.clear();
+    result.copyFrom (0, 0, out, 0, 0, juce::jmin (len, written));
+    result.copyFrom (1, 0, out, 1, 0, juce::jmin (len, written));
+    if (ps.mode != modeFlow)
+    {
+        const int fo = juce::jmin (len, (int) (sampleRate * 0.02));
+        result.applyGainRamp (len - fo, fo, 1.0f, 0.0f);
+    }
+    return result;
+}
+}

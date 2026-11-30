@@ -1,0 +1,592 @@
+// Banco di prova (solo per le verifiche, non entra nel plugin):
+//   TTMTest <cartella-uscita> [--mock]     con --mock usa il finto server avviato su TALKTOME_API_BASE
+#include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
+
+using namespace ttm;
+
+static int fails = 0;
+static void check (bool cond, const juce::String& msg)
+{
+    if (! cond) ++fails;
+    std::cout << (cond ? "  ok   " : "  FAIL ") << msg << std::endl;
+}
+
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+static bool waitIdle (TalkProcessor& p, int maxMs = 30000)
+{
+    pump (60);
+    int t = 0;
+    while (p.isWorking() && t < maxMs) { pump (40); t += 40; }
+    pump (200);
+    return ! p.isWorking();
+}
+
+struct FakePlayHead : juce::AudioPlayHead
+{
+    double bpm = 120, ppq = 0; bool playing = true;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p; p.setBpm (bpm); p.setPpqPosition (ppq); p.setIsPlaying (playing);
+        p.setTimeSignature (juce::AudioPlayHead::TimeSignature { 4, 4 });
+        return p;
+    }
+};
+
+/** attacchi nell'audio: istanti (s) in cui l'energia risale dopo almeno 12 ms di quiete */
+static std::vector<double> onsetsOf (const juce::AudioBuffer<float>& b, double sr, float thr = 0.02f)
+{
+    std::vector<double> out;
+    const int hop = (int) (sr * 0.001);
+    int quiet = 1000;
+    for (int i = 0; i + hop <= b.getNumSamples(); i += hop)
+    {
+        const float pk = b.getMagnitude (0, i, hop);
+        if (pk > thr) { if (quiet >= 12) out.push_back ((double) i / sr); quiet = 0; }
+        else ++quiet;
+    }
+    return out;
+}
+
+/** take finto: n "parole" = colpi di tono, posizioni esatte note */
+static Take::Ptr makeTake (int nWords, double wordSec = 0.20, double gapSec = 0.04, int sentenceEvery = 4)
+{
+    Take::Ptr t = new Take();
+    const double sr = 48000.0;
+    const int wl = (int) (wordSec * sr), gl = (int) (gapSec * sr);
+    t->audio.setSize (1, nWords * (wl + gl) + 4800);
+    t->audio.clear();
+    auto* d = t->audio.getWritePointer (0);
+    for (int w = 0; w < nWords; ++w)
+    {
+        const int a = w * (wl + gl);
+        for (int i = 0; i < wl; ++i)
+        {
+            const double x = (double) i / sr;
+            const double env = juce::jmin (1.0, x / 0.004) * juce::jmin (1.0, (wordSec - x) / 0.02);
+            d[a + i] = (float) (0.6 * env * std::sin (juce::MathConstants<double>::twoPi * (180.0 + 40.0 * w) * x));
+        }
+        Word wd; wd.start = a; wd.end = a + wl + gl; wd.text = "w" + juce::String (w + 1);
+        wd.sentenceEnd = ((w + 1) % sentenceEvery == 0) || w == nWords - 1;
+        t->words.push_back (wd);
+    }
+    t->name = "synthetic"; t->id = "test0001";
+    t->buildPhrases();
+    return t;
+}
+
+static juce::AudioBuffer<float> runEngine (const Take& take, PlaySettings ps, double bpm, double seconds, int note,
+                                           double noteOnSec = 0.0, double noteOffSec = -1.0, bool playing = true, double startPpq = 0.0)
+{
+    const double sr = 48000.0; const int block = 256;
+    Engine e; e.prepare (sr); e.setTake (&take);
+    Transport tr; tr.bpm = bpm; tr.playing = playing;
+    const int total = (int) (seconds * sr);
+    juce::AudioBuffer<float> out (2, total); out.clear();
+    juce::AudioBuffer<float> buf (2, block);
+    const int onAt = (int) (noteOnSec * sr), offAt = noteOffSec < 0 ? -1 : (int) (noteOffSec * sr);
+    for (int pos = 0; pos + block <= total; pos += block)
+    {
+        buf.clear();
+        juce::MidiBuffer midi;
+        if (onAt >= pos && onAt < pos + block)                midi.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), onAt - pos);
+        if (offAt >= pos && offAt < pos + block)              midi.addEvent (juce::MidiMessage::noteOff (1, note), offAt - pos);
+        tr.ppq = startPpq + (double) pos / sr * bpm / 60.0;
+        e.process (buf, midi, tr, ps);
+        out.copyFrom (0, pos, buf, 0, 0, block); out.copyFrom (1, pos, buf, 1, 0, block);
+    }
+    return out;
+}
+
+static double maxGridError (const std::vector<double>& on, const std::vector<double>& expected)
+{
+    double worst = 0;
+    for (size_t i = 0; i < juce::jmin (on.size(), expected.size()); ++i) worst = juce::jmax (worst, std::abs (on[i] - expected[i]));
+    return worst;
+}
+
+static void savePng (juce::Component& c, const juce::File& f)
+{
+    auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
+    f.deleteFile();
+    juce::FileOutputStream os (f);
+    juce::PNGImageFormat png; png.writeImageToStream (img, os);
+    std::cout << "  immagine: " << f.getFullPathName() << "  " << img.getWidth() << "x" << img.getHeight() << std::endl;
+}
+
+//======================================================================================
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::File outDir (argc > 1 ? argv[1] : "/tmp/ttm_test");
+    outDir.createDirectory();
+    bool mock = false, shots = false, printTexts = false;
+    for (int i = 2; i < argc; ++i) { juce::String a (argv[i]); mock = mock || a == "--mock"; shots = shots || a == "--shots"; printTexts = printTexts || a == "--texts"; }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== SCRITTORE ==" << std::endl;
+    {
+        const auto styles = Writer::styleNames();
+        int bad = 0, lineWithout = 0;
+        for (int s = 0; s < styles.size(); ++s)
+            for (int len = 0; len < 3; ++len)
+                for (int seed = 1; seed <= 40; ++seed)
+                {
+                    auto t = Writer::write ({ "freedom", s, seed % 8, len, seed * 7919 + s });
+                    if (t.isEmpty() || t.contains ("{") || t.contains ("!")) ++bad;
+                    if (len == 0 && ! t.containsIgnoreCase ("freedom")) ++lineWithout;
+                    if (len > 0 && ! t.containsIgnoreCase ("freedom")) ++bad;
+                }
+        check (bad == 0, "testi validi per ogni stile/lunghezza/mood (" + juce::String (bad) + " difettosi)");
+        check (lineWithout == 0, "una riga sola contiene sempre la parola");
+        if (printTexts)
+        {
+            const char* words[] = { "freedom", "the night", "sweat", "my mother's house", "concrete" };
+            for (int s = 0; s < styles.size(); ++s)
+            {
+                std::cout << "\n--- " << styles[s] << " ---\n";
+                for (int k = 0; k < 2; ++k)
+                    std::cout << Writer::write ({ words[(s + k) % 5], s, (s + k * 3) % 8, k == 0 ? 1 : 2, 1000 + s * 31 + k }) << "\n\n";
+                std::cout << "[LINE] " << Writer::write ({ words[(s + 2) % 5], s, 2, 0, 77 + s }) << "\n";
+            }
+        }
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== PAROLE DAI TEMPI ==" << std::endl;
+    {
+        const juce::String text = "[low, unhurried] Hello, world. It's late-night radio!";
+        Alignment al; double t = 0.1; int depth = 0;
+        for (auto p = text.getCharPointer(); ! p.isEmpty(); ++p)
+        {
+            const auto c = *p;
+            if (c == '[') ++depth;
+            const bool silent = depth > 0 || ! (juce::CharacterFunctions::isLetterOrDigit (c) || c == '\'' || c == '-');
+            al.chars.add (juce::String::charToString (c)); al.starts.push_back (t); al.ends.push_back (silent ? t : t + 0.05);
+            if (! silent) t += 0.05; else if (c == ' ' || c == ',' || c == '.') t += 0.03;
+            if (c == ']') --depth;
+        }
+        auto w = wordsFromAlignment (al, 48000.0, 48000 * 5);
+        juce::String got; for (auto& x : w) got << x.text << (x.sentenceEnd ? "." : (x.clauseEnd ? "," : "")) << " ";
+        std::cout << "  parole: " << got << std::endl;
+        check (w.size() == 5, "5 parole trovate, tag ignorati");
+        check (w.size() == 5 && w[0].text == "Hello" && w[0].clauseEnd && w[1].sentenceEnd && w[2].text == "It's" && w[3].text == "late-night" && w[4].sentenceEnd,
+               "testo e punteggiatura delle parole corretti");
+        check (stripTags ("A: [whispering] Say it.\nB: No.") == "Say it. No.", "pulizia di tag e prefissi A:/B:");
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== MOTORE: PAROLE A TEMPO ==" << std::endl;
+    {
+        auto take = makeTake (12);
+        PlaySettings ps; ps.mode = modeFlow; ps.gate = 0.8f; ps.rate = 1;
+        auto find = [] (const char* name) { auto n = patternNames(); return n.indexOf (name); };
+
+        ps.pattern = find ("STRAIGHT 8");
+        {
+            auto out = runEngine (*take, ps, 120.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            std::vector<double> exp; for (int i = 0; i < 12; ++i) exp.push_back (0.25 * i);
+            std::cout << "  STRAIGHT 8: " << on.size() << " attacchi, errore massimo " << juce::String (maxGridError (on, exp) * 1000.0, 2) << " ms" << std::endl;
+            check (on.size() == 12 && maxGridError (on, exp) < 0.003, "STRAIGHT 8 a 120 bpm: 12 parole sugli ottavi");
+        }
+        ps.pattern = find ("OFFBEAT");
+        {
+            auto out = runEngine (*take, ps, 124.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            const double beat = 60.0 / 124.0;
+            std::vector<double> exp; for (int i = 0; i < 6; ++i) exp.push_back (beat * (0.5 + i));
+            check (on.size() >= 6 && maxGridError (on, exp) < 0.003, "OFFBEAT a 124 bpm: parole in levare");
+        }
+        ps.pattern = find ("SIXTEENS"); ps.swing = 0.66f; ps.gate = 0.6f;
+        {
+            auto out = runEngine (*take, ps, 120.0, 2.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            std::vector<double> exp; for (int i = 0; i < 12; ++i) exp.push_back (0.125 * i + ((i & 1) ? 0.66 * 0.5 * 0.125 : 0.0));
+            check (on.size() == 12 && maxGridError (on, exp) < 0.003, "SIXTEENS con swing: i sedicesimi dispari arrivano in ritardo");
+        }
+        ps.swing = 0; ps.gate = 0.8f;
+        ps.pattern = find ("TRESILLO");
+        {
+            auto out = runEngine (*take, ps, 120.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            const double s = 0.125; std::vector<double> exp = { 0, 3 * s, 6 * s, 8 * s, 11 * s, 14 * s, 16 * s, 19 * s };
+            check (on.size() >= 8 && maxGridError (on, exp) < 0.003, "TRESILLO: 3-3-2");
+        }
+        ps.pattern = find ("TRIPLET");
+        {
+            auto out = runEngine (*take, ps, 120.0, 3.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            std::vector<double> exp; for (int i = 0; i < 12; ++i) exp.push_back (i * (2.0 / 12.0));
+            check (on.size() == 12 && maxGridError (on, exp) < 0.003, "TRIPLET: terzine di ottavi");
+        }
+        ps.pattern = find ("NATURAL 1/16");
+        {
+            auto out = runEngine (*take, ps, 120.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            double worst = 0; for (auto o : on) { const double q = o / 0.125; worst = juce::jmax (worst, std::abs (q - std::round (q)) * 0.125); }
+            std::cout << "  NATURAL 1/16: " << on.size() << " attacchi, fuori griglia al massimo " << juce::String (worst * 1000.0, 2) << " ms" << std::endl;
+            check (on.size() >= 10 && worst < 0.003, "NATURAL 1/16: fraseggio proprio, ma ogni parola su un sedicesimo");
+        }
+        ps.pattern = find ("STRAIGHT 8");
+        {
+            // nota suonata a metà fra due passi: la prima parola aspetta il passo successivo
+            auto out = runEngine (*take, ps, 120.0, 3.0, 60, 0.10);
+            auto on = onsetsOf (out, 48000.0);
+            check (! on.empty() && std::abs (on[0] - 0.25) < 0.003, "nota fuori tempo: la prima parola cade sul passo successivo");
+            // nota suonata 20 ms in ritardo: parte subito, poi resta in griglia
+            auto out2 = runEngine (*take, ps, 120.0, 3.0, 60, 0.02);
+            auto on2 = onsetsOf (out2, 48000.0);
+            check (on2.size() > 2 && std::abs (on2[0] - 0.02) < 0.004 && std::abs (on2[1] - 0.25) < 0.003, "nota 20 ms in ritardo: parte subito e torna in griglia");
+            // trasporto fermo: parte subito
+            auto out3 = runEngine (*take, ps, 120.0, 3.0, 60, 0.137, -1.0, false);
+            auto on3 = onsetsOf (out3, 48000.0);
+            check (on3.size() > 2 && std::abs (on3[0] - 0.137) < 0.004 && std::abs ((on3[1] - on3[0]) - 0.25) < 0.003, "trasporto fermo: parte subito, a tempo col BPM");
+            // rilascio della nota: le parole si fermano
+            auto out4 = runEngine (*take, ps, 120.0, 3.0, 60, 0.0, 0.9);
+            auto on4 = onsetsOf (out4, 48000.0);
+            check (on4.size() == 4, "nota rilasciata: il flusso si ferma (" + juce::String ((int) on4.size()) + " parole)");
+        }
+        {
+            ps.breath = 2;   // BAR: dopo ogni frase (4 parole) si riparte dalla battuta successiva
+            auto out = runEngine (*take, ps, 120.0, 7.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            const bool ok = on.size() == 12 && std::abs (on[4] - 2.0) < 0.003 && std::abs (on[8] - 4.0) < 0.003;
+            check (ok, "BREATH = BAR: ogni frase riparte dall'inizio della battuta");
+            ps.breath = 0;
+        }
+        {
+            ps.loop = true;
+            auto out = runEngine (*take, ps, 120.0, 9.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            check (on.size() > 12 && std::abs (on[12] - 4.0) < 0.003, "LOOP: finita la frase, riparte dalla battuta successiva");
+            ps.loop = false;
+        }
+        {
+            ps.unit = 1; ps.pattern = find ("THE ONE"); ps.gate = 2.0f;
+            auto out = runEngine (*take, ps, 120.0, 7.0, 60);
+            auto on = onsetsOf (out, 48000.0, 0.02f);
+            // ogni frase (4 parole) parte sull'uno: gli attacchi 0, 4, 8 devono essere a 0 s, 2 s, 4 s
+            const bool ok = on.size() == 12 && std::abs (on[0]) < 0.003 && std::abs (on[4] - 2.0) < 0.003 && std::abs (on[8] - 4.0) < 0.003;
+            check (ok, "THE ONE con unità PHRASES: una frase intera su ogni battuta");
+            ps.unit = 0; ps.gate = 0.8f;
+        }
+        {
+            // trasporto che salta (loop di Live): niente raffica di parole, si riaggancia alla griglia
+            const double sr = 48000.0; const int block = 256;
+            Engine e; e.prepare (sr); e.setTake (take.get());
+            ps.pattern = find ("STRAIGHT 8"); ps.loop = true;
+            Transport tr; tr.bpm = 120.0; tr.playing = true;
+            juce::AudioBuffer<float> out (2, (int) (sr * 4)); out.clear();
+            juce::AudioBuffer<float> buf (2, block);
+            for (int pos = 0; pos + block <= out.getNumSamples(); pos += block)
+            {
+                buf.clear(); juce::MidiBuffer midi;
+                if (pos == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                const double tSec = (double) pos / sr;
+                tr.ppq = std::fmod (tSec * 2.0, 2.0);          // loop di 2 quarti
+                e.process (buf, midi, tr, ps);
+                out.copyFrom (0, pos, buf, 0, 0, block);
+            }
+            auto on = onsetsOf (out, sr);
+            double worst = 0; for (auto o : on) { const double q = o / 0.25; worst = juce::jmax (worst, std::abs (q - std::round (q)) * 0.25); }
+            check (on.size() >= 14 && on.size() <= 17 && worst < 0.008, "trasporto in loop: " + juce::String ((int) on.size()) + " parole in 4 s, sempre in griglia");
+            ps.loop = false;
+        }
+        {
+            PlaySettings pk; pk.mode = modeTake;
+            auto a = runEngine (*take, pk, 120.0, 4.0, 60);
+            auto b = runEngine (*take, pk, 120.0, 4.0, 72);
+            auto lastLoud = [] (const juce::AudioBuffer<float>& x) { int l = 0; for (int i = 0; i < x.getNumSamples(); i += 48) if (x.getMagnitude (0, i, 48) > 0.01f) l = i; return l / 48000.0; };
+            std::cout << "  TAKE: C3 dura " << juce::String (lastLoud (a), 2) << " s, C4 dura " << juce::String (lastLoud (b), 2) << " s" << std::endl;
+            check (std::abs (lastLoud (a) - 2.84) < 0.05 && std::abs (lastLoud (b) - 1.42) < 0.05, "TAKE: C3 = originale, C4 = un'ottava sopra (metà durata)");
+            pk.mode = modeWords;
+            auto c = runEngine (*take, pk, 120.0, 1.0, Engine::baseNote + 3);
+            auto on = onsetsOf (c, 48000.0);
+            check (on.size() == 1 && std::abs (lastLoud (c) - 0.2) < 0.03, "WORDS: un tasto = una parola");
+            pk.mode = modePhrases;
+            auto d2 = runEngine (*take, pk, 120.0, 2.0, Engine::baseNote + 1);
+            check (onsetsOf (d2, 48000.0).size() == 4, "PHRASES: un tasto = una frase (4 parole)");
+            pk.mode = modeTake; pk.oneshot = false; pk.releaseMs = 30.0f;
+            auto g = runEngine (*take, pk, 120.0, 2.0, 60, 0.0, 0.5);
+            check (std::abs (lastLoud (g) - 0.53) < 0.04, "ONE-SHOT spento: rilasciando il tasto la voce si ferma");
+            bool finite = true; for (auto* buf : { &a, &b, &c, &d2, &g }) for (int i = 0; i < buf->getNumSamples(); ++i) finite = finite && std::isfinite (buf->getSample (0, i));
+            check (finite, "nessun valore non valido in uscita dal motore");
+        }
+        {
+            // stampa offline del flow: battute intere
+            PlaySettings pf; pf.mode = modeFlow; pf.pattern = find ("STRAIGHT 8"); pf.gate = 0.8f;
+            auto r = renderOffline (*take, pf, nullptr, 124.0, 48000.0);
+            const double bar = 4.0 * 60.0 / 124.0 * 48000.0;
+            const double bars = (double) r.getNumSamples() / bar;
+            std::cout << "  stampa flow: " << juce::String (bars, 4) << " battute" << std::endl;
+            check (std::abs (bars - std::round (bars)) < 0.0005 && bars >= 1.99, "flow stampato: lunghezza a battute intere");
+        }
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== CARATTERE (EFFETTI) ==" << std::endl;
+    {
+        const double sr = 48000.0; const int block = 256;
+        auto take = makeTake (10);
+        int n; auto* tab = characterTable (n);
+        bool allFinite = true, allBounded = true, allDecay = true;
+        for (int ci = 0; ci < n; ++ci)
+        {
+            const auto& c = tab[ci];
+            FxParams p; p.loCut = c.loCut; p.hiCut = c.hiCut; p.grit = c.grit; p.drive = c.drive; p.wobble = c.wobble; p.squash = c.squash;
+            p.noise = c.noise; p.noiseType = c.noiseType; p.echo = c.echo; p.echoDiv = c.echoDiv; p.echoFb = c.echoFb; p.space = c.space; p.size = c.size; p.bpm = 122.0;
+            FxChain fx; fx.prepare (sr, block);
+            const int total = (int) (sr * 16.0);
+            juce::AudioBuffer<float> buf (2, block);
+            double inE = 0, outE = 0; float peak = 0; double tailE = 0; int tailN = 0;
+            for (int pos = 0; pos + block <= total; pos += block)
+            {
+                buf.clear();
+                for (int i = 0; i < block; ++i)
+                {
+                    const int s = pos + i;
+                    const float v = s < take->length() ? take->audio.getSample (0, s) : 0.0f;
+                    buf.setSample (0, i, v); buf.setSample (1, i, v);
+                    if (s < take->length()) inE += (double) v * v;
+                }
+                fx.process (buf, p);
+                for (int i = 0; i < block; ++i)
+                {
+                    const float v = buf.getSample (0, i);
+                    allFinite = allFinite && std::isfinite (v) && std::isfinite (buf.getSample (1, i));
+                    peak = juce::jmax (peak, std::abs (v), std::abs (buf.getSample (1, i)));
+                    if (pos + i < take->length()) outE += (double) v * v;
+                    if (pos > total - (int) sr) { tailE += (double) v * v; ++tailN; }
+                }
+            }
+            const double gainDb = 10.0 * std::log10 ((outE + 1e-12) / (inE + 1e-12));
+            const double tailDb = 10.0 * std::log10 (tailE / juce::jmax (1, tailN) + 1e-12);
+            std::cout << "  " << juce::String (c.name).paddedRight (' ', 18) << " volume " << juce::String (gainDb, 1).paddedLeft (' ', 6)
+                      << " dB   picco " << juce::String (peak, 2) << "   coda dopo 15 s " << juce::String (tailDb, 0) << " dB" << std::endl;
+            allBounded = allBounded && peak <= 1.0001f && gainDb > -9.0 && gainDb < 7.0;
+            allDecay = allDecay && tailDb < -60.0;
+        }
+        check (allFinite, "tutti i caratteri: nessun valore non valido");
+        check (allBounded, "tutti i caratteri: picco sotto 0 dBFS e volume coerente (fra -9 e +7 dB)");
+        check (allDecay, "tutti i caratteri: eco, stanza e rumore si spengono da soli");
+    }
+
+    //----------------------------------------------------------------------------------
+    if (mock)
+    {
+        std::cout << "\n== ELEVENLABS (FINTO SERVER) ==" << std::endl;
+        auto proc = std::make_unique<TalkProcessor>();
+        auto& p = *proc;
+        p.takesFolder = outDir.getChildFile ("takes").getFullPathName();
+        outDir.getChildFile ("takes").deleteRecursively();
+        FakePlayHead ph; p.setPlayHead (&ph);
+        p.setPlayConfigDetails (0, 2, 48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+
+        p.elevenKey = "good";
+        p.refreshAccount(); p.refreshVoices();
+        check (waitIdle (p), "chiave valida: lavori finiti");
+        check (p.account.ok && p.account.tier == "starter" && p.account.remaining() == 28800, "account letto: piano e crediti");
+        check (p.myVoices.size() == 4 && p.voiceA.name == "Deacon", "voci dell'account lette, prima voce scelta da sola");
+        std::cout << "  voce A: " << p.voiceA.name << " (" << p.voiceA.desc << ")" << std::endl;
+
+        p.script.word = "freedom"; p.script.style = 0; p.script.mood = 4; p.script.length = 1;
+        p.writeScript();
+        const auto text = p.script.text;
+        std::cout << "  testo:\n" << text << std::endl;
+        p.talk();
+        check (waitIdle (p), "TALK: lavoro finito");
+        check (p.takes.size() == 1 && p.currentTake() != nullptr, "TALK: un take creato e selezionato");
+        if (auto t = p.currentTake())
+        {
+            juce::StringArray toks; toks.addTokens (stripTags (text), " \n", ""); toks.removeEmptyStrings();
+            std::cout << "  take: " << juce::String (t->seconds(), 2) << " s, " << t->words.size() << " parole (testo: " << toks.size() << "), "
+                      << t->phrases.size() << " frasi, file " << t->file.getFileName() << std::endl;
+            check (t->wordsFromAlignment && (int) t->words.size() == toks.size(), "parole ricavate dai tempi di ElevenLabs, una per parola del testo");
+            check (t->file.existsAsFile() && t->file.withFileExtension ("json").existsAsFile(), "take salvato su disco (WAV + json)");
+            // i confini trovati cadono davvero sugli attacchi dell'audio?
+            auto on = onsetsOf (t->audio, 48000.0, 0.03f);
+            double worst = 0; int matched = 0;
+            for (auto& w : t->words)
+            {
+                double best = 1.0; for (auto o : on) best = juce::jmin (best, std::abs (o - (double) w.start / 48000.0));
+                if (best < 0.06) { ++matched; worst = juce::jmax (worst, best); }
+            }
+            std::cout << "  confini parola: " << matched << " su " << t->words.size() << " agganciati a un attacco, scarto massimo " << juce::String (worst * 1000.0, 1) << " ms" << std::endl;
+            check (matched >= (int) t->words.size() - 1 && worst < 0.03, "i tagli delle parole cadono sugli attacchi reali (anche con il ritardo dell'mp3)");
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (t->file));
+            check (rd != nullptr && rd->sampleRate == 48000.0 && rd->bitsPerSample == 24, "file del take: WAV 48 kHz / 24 bit");
+        }
+
+        // dialogo a due voci
+        p.script.text = "A: [low] What do you call this?\nB: Freedom.\nA: Where did you get it?\nB: It was in the room when I came in.";
+        p.voiceB = p.myVoices[1];
+        p.talk(); waitIdle (p);
+        check (p.takes.size() == 2 && p.takes.getLast()->words.size() == 20, "dialogo A/B: take creato con " + juce::String ((int) p.takes.getLast()->words.size()) + " parole");
+        check (p.takes.getLast()->voiceName.contains ("Odessa"), "dialogo: usate tutte e due le voci");
+
+        // voce senza tempi → ripiego sulla strada semplice, parole stimate
+        p.script.text = "One word. One room. One sound.";
+        p.voiceA = p.myVoices[2];
+        p.talk(); waitIdle (p);
+        check (p.takes.size() == 3 && ! p.takes.getLast()->wordsFromAlignment && p.takes.getLast()->words.size() == 6,
+               "senza tempi da ElevenLabs: take creato lo stesso, 6 parole stimate dall'audio");
+
+        // piano senza v4 → v3
+        p.voiceA = p.myVoices[3];
+        p.talk(); waitIdle (p);
+        check (p.takes.size() == 4 && p.takes.getLast()->model == "eleven_v3", "v4 non disponibile: passa da solo a v3");
+
+        // voce della libreria: va aggiunta all'account al primo uso
+        p.searchLibrary ("reverend", "", "", true, 0); waitIdle (p);
+        check (p.libraryResults.size() == 1 && p.libraryResults[0].shared, "ricerca nella libreria voci");
+        if (! p.libraryResults.empty())
+        {
+            p.voiceA = p.libraryResults[0];
+            p.talk(); waitIdle (p);
+            check (p.takes.size() == 5 && p.voiceA.id == "added_lib_reverend" && ! p.voiceA.shared, "voce di libreria aggiunta all'account e usata");
+        }
+
+        // più take in un colpo
+        p.script.takesPerGo = 3; p.voiceA = p.myVoices[0];
+        p.talk(); waitIdle (p);
+        check (p.takes.size() == 8, "3 take per volta");
+        p.script.takesPerGo = 1;
+
+        // crediti finiti
+        ttm::VoiceInfo q; q.id = "v_quota"; q.name = "Quota";
+        p.voiceA = q; p.talk(); waitIdle (p);
+        std::cout << "  messaggio: " << p.getStatus() << std::endl;
+        check (p.statusIsError() && p.getStatus().containsIgnoreCase ("credits") && p.takes.size() == 8, "crediti insufficienti: messaggio chiaro, nessun take");
+
+        // chiave sbagliata
+        p.elevenKey = "bad"; p.voiceA = p.myVoices[0];
+        p.refreshAccount(); waitIdle (p);
+        check (! p.account.ok && p.account.error.containsIgnoreCase ("Invalid API key"), "chiave sbagliata: account segnala l'errore");
+        p.talk(); waitIdle (p);
+        std::cout << "  messaggio: " << p.getStatus() << std::endl;
+        check (p.statusIsError() && p.getStatus().containsIgnoreCase ("key"), "chiave sbagliata: TALK lo dice chiaramente");
+
+        // piano Creator: mp3 a 192
+        p.elevenKey = "creator"; p.refreshAccount(); waitIdle (p);
+        p.talk(); waitIdle (p);
+        check (p.takes.size() == 9 && p.getLog().joinIntoString ("\n").contains ("mp3_44100_192"), "piano Creator: chiede l'audio a 192 kbps");
+
+        // scrittore AI
+        p.aiKey = "ai-good"; p.script.useAi = true; p.script.word = "concrete";
+        p.writeScript(); waitIdle (p);
+        std::cout << "  testo AI ripulito:\n" << p.script.text << std::endl;
+        check (p.script.text.contains ("concrete") && ! p.script.text.contains ("*") && ! p.script.text.contains ("!") && ! p.script.text.contains ("\""),
+               "scrittore AI: testo ricevuto e ripulito");
+        p.aiKey = "bad"; p.writeScript(); waitIdle (p);
+        check (p.script.text.isNotEmpty() && p.statusIsError(), "scrittore AI non disponibile: ripiega sullo scrittore interno");
+        p.script.useAi = false;
+
+        // anteprima di una voce
+        p.previewVoice (p.myVoices[0]); waitIdle (p);
+        { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; float pk = 0; for (int i = 0; i < 100; ++i) { p.processBlock (b, m); pk = juce::jmax (pk, b.getMagnitude (0, 0, 256)); }
+          check (pk > 0.02f, "anteprima della voce: si sente (picco " + juce::String (pk, 2) + ")"); p.stopPreview(); }
+
+        // riproduzione dal plugin intero + trascinamento
+        p.selectTake (0);
+        p.setParam (id::mode, (float) modeFlow); p.setParam (id::pattern, (float) patternNames().indexOf ("STRAIGHT 8"));
+        {
+            juce::AudioBuffer<float> all (2, 48000 * 3); all.clear();
+            juce::AudioBuffer<float> b (2, 256);
+            for (int pos = 0; pos + 256 <= all.getNumSamples(); pos += 256)
+            {
+                juce::MidiBuffer m; if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                ph.ppq = (double) pos / 48000.0 * 2.0;
+                p.processBlock (b, m);
+                all.copyFrom (0, pos, b, 0, 0, 256); all.copyFrom (1, pos, b, 1, 0, 256);
+            }
+            bool finite = true; float pk = 0;
+            for (int i = 0; i < all.getNumSamples(); ++i) { finite = finite && std::isfinite (all.getSample (0, i)); pk = juce::jmax (pk, std::abs (all.getSample (0, i))); }
+            check (finite && pk > 0.05f && pk <= 1.0f, "plugin intero in FLOW con carattere TAPE: suona (picco " + juce::String (pk, 2) + ")");
+            juce::String err; TakeStore::writeWav (outDir.getChildFile ("flow_demo.wav"), all, 48000.0, err);
+        }
+        {
+            juce::String err;
+            auto f = p.makeDragFile (err);
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+            const bool ok = rd != nullptr && rd->numChannels == 2 && rd->sampleRate == 48000.0 && rd->bitsPerSample == 24;
+            const double bars = rd != nullptr ? (double) rd->lengthInSamples / (4.0 * 60.0 / 120.0 * 48000.0) : 0.0;
+            std::cout << "  file da trascinare (flow): " << f.getFileName() << "  " << juce::String (bars, 3) << " battute" << std::endl;
+            check (ok && std::abs (bars - std::round (bars)) < 0.001, "trascinamento FLOW: WAV stereo 48k/24, battute intere");
+            p.setParam (id::mode, (float) modeTake); p.dragWet = false;
+            auto f2 = p.makeDragFile (err);
+            check (f2 == p.currentTake()->file, "trascinamento TAKE senza carattere: il file originale del take");
+            p.dragWet = true;
+            auto f3 = p.makeDragFile (err);
+            check (f3.existsAsFile() && f3 != f2 && f3.getFileName().contains ("TAPE"), "trascinamento TAKE con carattere: file stampato a parte");
+        }
+
+        // salvataggio e riapertura del progetto
+        {
+            p.script.word = "sweat"; p.script.style = 3; p.selectTake (1);
+            juce::MemoryBlock mb; p.getStateInformation (mb);
+            auto proc2 = std::make_unique<TalkProcessor>();
+            proc2->setStateInformation (mb.getData(), (int) mb.getSize());
+            pump (200);
+            check (proc2->script.word == "sweat" && proc2->script.style == 3 && proc2->voiceA.name == p.voiceA.name
+                   && proc2->takes.size() == p.takes.size() && proc2->selectedTake == 1
+                   && proc2->currentTake() != nullptr && proc2->currentTake()->words.size() == p.currentTake()->words.size(),
+                   "progetto salvato e riaperto: testo, voce, take e parole tornano uguali");
+            check (! mb.toString().contains ("good") && ! mb.toString().contains ("creator"), "la chiave non finisce nel progetto");
+        }
+
+        // cancellazione di un take
+        { const int before = p.takes.size(); p.deleteTake (0); check (p.takes.size() == before - 1 && p.currentTake() != nullptr, "cancellazione di un take"); }
+
+        if (shots)
+        {
+            std::cout << "\n== INTERFACCIA ==" << std::endl;
+            p.elevenKey = "good"; p.refreshAccount(); waitIdle (p);
+            p.script.word = "freedom"; p.script.style = 0; p.script.mood = 4; p.script.length = 2; p.script.takesPerGo = 2;
+            p.script.text = Writer::write ({ "freedom", 0, 4, 2, 4242 });
+            p.voiceA = p.myVoices[0];
+            p.selectTake (0);
+            p.setParam (id::mode, (float) modeFlow);
+            p.setParam (id::pattern, (float) patternNames().indexOf ("PREACHER"));
+            p.applyCharacter (8);
+            std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+            ed->setVisible (true);
+            // un po' di audio, così testina e ON AIR sono accesi
+            { juce::AudioBuffer<float> b (2, 256); for (int i = 0; i < 260; ++i) { juce::MidiBuffer m; if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0); ph.ppq = i * 256 / 48000.0 * 2.0; p.processBlock (b, m); } }
+            pump (300);
+            savePng (*ed, outDir.getChildFile ("ui_main.png"));
+            p.setParam (id::mode, (float) modeTake); p.setParam (id::start, 0.12f); p.setParam (id::end, 0.8f);
+            p.script.text = "A: [low] What do you call this?\nB: Freedom.\nA: Where did you get it?\nB: It was in the room when I came in.";
+            p.voiceB = p.myVoices[1]; p.changed();
+            pump (300);
+            savePng (*ed, outDir.getChildFile ("ui_take.png"));
+            if (auto* te = dynamic_cast<TalkEditor*> (ed.get()))
+            {
+                p.searchLibrary ("", "", "", true, 0); waitIdle (p);
+                te->testOpen (1); pump (300);
+                savePng (*ed, outDir.getChildFile ("ui_voices.png"));
+                te->testOpen (2); pump (300);
+                savePng (*ed, outDir.getChildFile ("ui_library.png"));
+                te->testOpen (3); pump (300);
+                savePng (*ed, outDir.getChildFile ("ui_setup.png"));
+                te->testOpen (0);
+            }
+            ed.reset();
+            // prima apertura: niente chiave, niente take
+            auto fresh = std::make_unique<TalkProcessor>();
+            fresh->elevenKey = {};
+            std::unique_ptr<juce::AudioProcessorEditor> ed2 (fresh->createEditor());
+            pump (200);
+            savePng (*ed2, outDir.getChildFile ("ui_empty.png"));
+            ed2.reset();
+        }
+        p.setPlayHead (nullptr);
+    }
+
+    std::cout << "\n" << (fails == 0 ? "TUTTE LE PROVE SUPERATE" : ("PROVE FALLITE: " + juce::String (fails)).toStdString()) << std::endl;
+    return fails == 0 ? 0 : 1;
+}

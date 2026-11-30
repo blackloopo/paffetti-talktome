@@ -1,0 +1,59 @@
+// TALKTOME – parametri automatizzabili
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+
+namespace ttm
+{
+namespace id
+{
+    // riproduzione
+    static const char* const mode     = "mode";      // TAKE / PHRASES / WORDS / FLOW
+    static const char* const pitch    = "pitch";
+    static const char* const start    = "start";
+    static const char* const end      = "end";
+    static const char* const reverse  = "reverse";
+    static const char* const oneshot  = "oneshot";
+    static const char* const attack   = "attack";
+    static const char* const release  = "release";
+    // flow (parole a tempo)
+    static const char* const pattern  = "pattern";
+    static const char* const rate     = "rate";
+    static const char* const swing    = "swing";
+    static const char* const gate     = "gate";
+    static const char* const breath   = "breath";
+    static const char* const accent   = "accent";
+    static const char* const flowLoop = "flowLoop";
+    static const char* const unit     = "unit";      // WORDS / PHRASES
+    // carattere
+    static const char* const loCut    = "loCut";
+    static const char* const hiCut    = "hiCut";
+    static const char* const grit     = "grit";
+    static const char* const drive    = "drive";
+    static const char* const wobble   = "wobble";
+    static const char* const squash   = "squash";
+    static const char* const noise    = "noise";
+    static const char* const noiseType= "noiseType";
+    static const char* const echo     = "echo";
+    static const char* const echoDiv  = "echoDiv";
+    static const char* const echoFb   = "echoFb";
+    static const char* const space    = "space";
+    static const char* const size     = "size";
+    static const char* const out      = "out";
+}
+
+enum Mode { modeTake = 0, modePhrases, modeWords, modeFlow };
+
+inline juce::StringArray modeNames()      { return { "TAKE", "PHRASES", "WORDS", "FLOW" }; }
+inline juce::StringArray rateNames()      { return { "1/2x", "1x", "2x" }; }
+inline juce::StringArray unitNames()      { return { "WORDS", "PHRASES" }; }
+inline juce::StringArray breathNames()    { return { "OFF", "BEAT", "BAR" }; }
+inline juce::StringArray noiseNames()     { return { "HISS", "VINYL", "RADIO" }; }
+inline juce::StringArray echoDivNames()   { return { "1/16", "1/8T", "1/8", "1/8D", "1/4", "1/4D", "1/2" }; }
+inline double echoDivBeats (int i)
+{
+    static const double b[] = { 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0 };
+    return b[juce::jlimit (0, 6, i)];
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+}
