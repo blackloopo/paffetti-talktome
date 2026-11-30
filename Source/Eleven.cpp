@@ -156,7 +156,7 @@ std::vector<VoiceInfo> Eleven::myVoices (juce::String& error)
 }
 
 std::vector<VoiceInfo> Eleven::searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age,
-                                              bool englishOnly, int page, bool& hasMore, juce::String& error)
+                                              const juce::String& language, int page, bool& hasMore, juce::String& error)
 {
     std::vector<VoiceInfo> out;
     hasMore = false;
@@ -165,7 +165,7 @@ std::vector<VoiceInfo> Eleven::searchLibrary (const juce::String& query, const j
     if (query.trim().isNotEmpty()) url = url.withParameter ("search", query.trim());
     if (gender.isNotEmpty())       url = url.withParameter ("gender", gender);
     if (age.isNotEmpty())          url = url.withParameter ("age", age);
-    if (englishOnly)               url = url.withParameter ("language", "en");
+    if (language.isNotEmpty())     url = url.withParameter ("language", language);
     auto r = api ("GET", url);
     if (! r.ok()) { error = errorMessage (r); note ("library: " + error); return out; }
     auto v = juce::JSON::parse (r.text());

@@ -10,10 +10,11 @@ namespace ttm
 {
 struct PlaySettings
 {
-    int   mode = 0;                 // TAKE / PHRASES / WORDS / FLOW
+    int   mode = 0;                 // CLASSIC / 1-SHOT / SLICE / FLOW
     float pitch = 0;                // semitoni
     float start = 0, end = 1;       // ritaglio del take (0..1)
-    bool  reverse = false, oneshot = true;
+    bool  reverse = false;
+    int   slicePlay = 0;            // SLICE: 0 TRIGGER (fino in fondo), 1 GATE (finché tieni il tasto), 2 THRU (prosegue nelle fette dopo)
     float attackMs = 1.5f, releaseMs = 80.0f;
     int   pattern = 0, rate = 1, breath = 0, unit = 0;
     float swing = 0, gate = 1.0f, accent = 0.3f;

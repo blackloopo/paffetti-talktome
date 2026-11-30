@@ -301,20 +301,26 @@ void Engine::noteOn (int note, float vel, const Take* t, const PlaySettings& ps,
             startFlow (note, gain, t, ps, tr, samplePos);
             break;
 
-        case modePhrases:
-        case modeWords:
+        case modeSlice:
         {
-            const int count = ps.mode == modeWords ? (int) t->words.size() : (int) t->phrases.size();
+            // una fetta per tasto da C1 in su (parole o frasi), una alla volta come nel Simpler
+            const bool byPhrase = ps.unit == 1 && ! t->phrases.empty();
+            const int count = byPhrase ? (int) t->phrases.size() : (int) t->words.size();
+            releaseVoices (kKey, -1, 5.0f);
             if (count <= 0 || note < baseNote) { startVoice (t, kKey, note, 0, t->length(), ps.pitch, gain, ps, -1); break; }
             const int idx = (note - baseNote) % count;
-            int a, b;
-            if (ps.mode == modeWords) { a = t->words[(size_t) idx].start;   b = t->words[(size_t) idx].end; }
-            else                      { a = t->phrases[(size_t) idx].start; b = t->phrases[(size_t) idx].end; }
+            const int a = byPhrase ? t->phrases[(size_t) idx].start : t->words[(size_t) idx].start;
+            int b = byPhrase ? t->phrases[(size_t) idx].end : t->words[(size_t) idx].end;
+            if (ps.slicePlay == 2) b = t->length();                 // THRU: da qui in avanti, finché si tiene il tasto
             startVoice (t, kKey, note, a, b, ps.pitch, gain, ps, -1);
             break;
         }
 
-        default:
+        case modeOneShot:
+            releaseVoices (kKey, -1, 5.0f);                         // una voce sola: la nota nuova taglia la precedente
+            [[fallthrough]];
+
+        default:    // CLASSIC: intonata su tutta la tastiera, polifonica
         {
             const int len = t->length();
             int a = (int) (juce::jlimit (0.0f, 1.0f, ps.start) * (float) len);
@@ -328,8 +334,9 @@ void Engine::noteOn (int note, float vel, const Take* t, const PlaySettings& ps,
 
 void Engine::noteOff (int note, const PlaySettings& ps)
 {
-    if (flow.active && flow.note == note) { flow.active = false; flowStep.store (-1); }
-    if (! ps.oneshot) releaseVoices (-1, note, ps.releaseMs);
+    if (flow.active && flow.note == note) { flow.active = false; flowStep.store (-1); }      // la parola in corso finisce da sola
+    const bool gated = ps.mode == modeClassic || (ps.mode == modeSlice && ps.slicePlay != 0);
+    if (gated) releaseVoices (kKey, note, ps.releaseMs);
 }
 
 void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const Transport& tr, const PlaySettings& ps)
@@ -369,8 +376,8 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
                 else
                 {
                     const int len = take->length();
-                    int a = ps.mode == modeTake ? (int) (ps.start * (float) len) : 0;
-                    int b = ps.mode == modeTake ? (int) (ps.end * (float) len) : len;
+                    int a = ps.mode <= modeOneShot ? (int) (ps.start * (float) len) : 0;
+                    int b = ps.mode <= modeOneShot ? (int) (ps.end * (float) len) : len;
                     if (b - a < 64) { a = 0; b = len; }
                     startVoice (take, kAudition, -100, a, b, ps.pitch, 0.9f, ps, -1);
                 }
@@ -442,7 +449,6 @@ juce::AudioBuffer<float> renderOffline (const Take& take, PlaySettings ps, const
     if (fxp != nullptr) chain.prepare (sampleRate, block);
 
     ps.loop = false;
-    ps.oneshot = true;
     Transport tr; tr.bpm = bpm; tr.playing = true; tr.ppq = 0; tr.barBeats = 4.0;
     const double bps = bpm / 60.0 / sampleRate;
 

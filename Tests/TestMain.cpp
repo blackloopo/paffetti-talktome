@@ -321,23 +321,49 @@ int main (int argc, char** argv)
             ps.loop = false;
         }
         {
-            PlaySettings pk; pk.mode = modeTake;
+            PlaySettings pk; pk.mode = modeOneShot;
             auto a = runEngine (*take, pk, 120.0, 4.0, 60);
             auto b = runEngine (*take, pk, 120.0, 4.0, 72);
             auto lastLoud = [] (const juce::AudioBuffer<float>& x) { int l = 0; for (int i = 0; i < x.getNumSamples(); i += 48) if (x.getMagnitude (0, i, 48) > 0.01f) l = i; return l / 48000.0; };
             std::cout << "  TAKE: C3 dura " << juce::String (lastLoud (a), 2) << " s, C4 dura " << juce::String (lastLoud (b), 2) << " s" << std::endl;
-            check (std::abs (lastLoud (a) - 2.84) < 0.05 && std::abs (lastLoud (b) - 1.42) < 0.05, "TAKE: C3 = originale, C4 = un'ottava sopra (metà durata)");
-            pk.mode = modeWords;
-            auto c = runEngine (*take, pk, 120.0, 1.0, Engine::baseNote + 3);
-            auto on = onsetsOf (c, 48000.0);
-            check (on.size() == 1 && std::abs (lastLoud (c) - 0.2) < 0.03, "WORDS: un tasto = una parola");
-            pk.mode = modePhrases;
-            auto d2 = runEngine (*take, pk, 120.0, 2.0, Engine::baseNote + 1);
-            check (onsetsOf (d2, 48000.0).size() == 4, "PHRASES: un tasto = una frase (4 parole)");
-            pk.mode = modeTake; pk.oneshot = false; pk.releaseMs = 30.0f;
+            check (std::abs (lastLoud (a) - 2.84) < 0.05 && std::abs (lastLoud (b) - 1.42) < 0.05, "1-SHOT: C3 = originale, C4 = un'ottava sopra (metà durata)");
+            auto a2 = runEngine (*take, pk, 120.0, 4.0, 60, 0.0, 0.5);
+            check (std::abs (lastLoud (a2) - 2.84) < 0.05, "1-SHOT: va fino in fondo anche se lasci il tasto");
+            {
+                // 1-SHOT è a una voce: la nota nuova taglia la precedente
+                const double sr = 48000.0; const int block = 256;
+                Engine e; e.prepare (sr); e.setTake (take.get());
+                juce::AudioBuffer<float> out (2, (int) (sr * 4)); out.clear(); juce::AudioBuffer<float> buf (2, block);
+                Transport tr; tr.playing = false;
+                for (int pos = 0; pos + block <= out.getNumSamples(); pos += block)
+                {
+                    buf.clear(); juce::MidiBuffer midi;
+                    if (pos == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                    if (pos == 256 * 188) midi.addEvent (juce::MidiMessage::noteOn (1, 72, 1.0f), 0);    // a circa 1 s
+                    e.process (buf, midi, tr, pk);
+                    out.copyFrom (0, pos, buf, 0, 0, block);
+                }
+                check (std::abs (lastLoud (out) - (188.0 * 256.0 / 48000.0 + 1.42)) < 0.05, "1-SHOT: una voce sola, la nota nuova taglia la precedente");
+            }
+            pk.mode = modeClassic; pk.releaseMs = 30.0f;
             auto g = runEngine (*take, pk, 120.0, 2.0, 60, 0.0, 0.5);
-            check (std::abs (lastLoud (g) - 0.53) < 0.04, "ONE-SHOT spento: rilasciando il tasto la voce si ferma");
-            bool finite = true; for (auto* buf : { &a, &b, &c, &d2, &g }) for (int i = 0; i < buf->getNumSamples(); ++i) finite = finite && std::isfinite (buf->getSample (0, i));
+            check (std::abs (lastLoud (g) - 0.53) < 0.04, "CLASSIC: rilasciando il tasto la voce si ferma (con il release)");
+            pk.mode = modeSlice; pk.unit = 0; pk.slicePlay = 0;
+            auto c = runEngine (*take, pk, 120.0, 1.0, Engine::baseNote + 3, 0.0, 0.05);
+            auto on = onsetsOf (c, 48000.0);
+            check (on.size() == 1 && std::abs (lastLoud (c) - 0.2) < 0.03, "SLICE a parole, TRIGGER: un tasto = una parola intera");
+            pk.slicePlay = 1;
+            auto c2 = runEngine (*take, pk, 120.0, 1.0, Engine::baseNote + 3, 0.0, 0.08);
+            check (lastLoud (c2) < 0.14, "SLICE, GATE: la parola si ferma quando lasci il tasto");
+            pk.slicePlay = 2;
+            auto c3 = runEngine (*take, pk, 120.0, 4.0, Engine::baseNote + 3);
+            check (onsetsOf (c3, 48000.0).size() == 9, "SLICE, THRU: da quella parola prosegue fino alla fine");
+            auto c4 = runEngine (*take, pk, 120.0, 4.0, Engine::baseNote + 3, 0.0, 0.6);
+            check (std::abs (lastLoud (c4) - 0.63) < 0.05, "SLICE, THRU: si ferma quando lasci il tasto");
+            pk.slicePlay = 0; pk.unit = 1;
+            auto d2 = runEngine (*take, pk, 120.0, 2.0, Engine::baseNote + 1);
+            check (onsetsOf (d2, 48000.0).size() == 4, "SLICE a frasi: un tasto = una frase (4 parole)");
+            bool finite = true; for (auto* buf : { &a, &b, &c, &c3, &d2, &g }) for (int i = 0; i < buf->getNumSamples(); ++i) finite = finite && std::isfinite (buf->getSample (0, i));
             check (finite, "nessun valore non valido in uscita dal motore");
         }
         {
@@ -475,8 +501,15 @@ int main (int argc, char** argv)
         check (p.takes.size() == 4 && p.takes.getLast()->model == "eleven_v3", "v4 non disponibile: passa da solo a v3");
 
         // voce della libreria: va aggiunta all'account al primo uso
-        p.searchLibrary ("reverend", "", "", true, 0); waitIdle (p);
+        p.searchLibrary ("reverend", "", "", "en", 0); waitIdle (p);
         check (p.libraryResults.size() == 1 && p.libraryResults[0].shared, "ricerca nella libreria voci");
+        {
+            // tipo di voce con poche voci precise: la ricerca più larga aggiunge le altre, senza doppioni
+            auto first = p.libraryResults;
+            p.searchLibrary ("reverend", "", "", "en", 0, "radio"); waitIdle (p);
+            check (p.libraryResults.size() == 2 && p.libraryResults[0].id == first[0].id, "tipo di voce: la ricerca di riserva completa l'elenco");
+            p.searchLibrary ("reverend", "", "", "en", 0); waitIdle (p);
+        }
         if (! p.libraryResults.empty())
         {
             p.voiceA = p.libraryResults[0];
@@ -551,12 +584,12 @@ int main (int argc, char** argv)
             const double bars = rd != nullptr ? (double) rd->lengthInSamples / (4.0 * 60.0 / 120.0 * 48000.0) : 0.0;
             std::cout << "  file da trascinare (flow): " << f.getFileName() << "  " << juce::String (bars, 3) << " battute" << std::endl;
             check (ok && std::abs (bars - std::round (bars)) < 0.001, "trascinamento FLOW: WAV stereo 48k/24, battute intere");
-            p.setParam (id::mode, (float) modeTake); p.dragWet = false;
+            p.setParam (id::mode, (float) modeOneShot); p.dragWet = false;
             auto f2 = p.makeDragFile (err);
-            check (f2 == p.currentTake()->file, "trascinamento TAKE senza carattere: il file originale del take");
+            check (f2 == p.currentTake()->file, "trascinamento del take senza carattere: il file originale");
             p.dragWet = true;
             auto f3 = p.makeDragFile (err);
-            check (f3.existsAsFile() && f3 != f2 && f3.getFileName().contains ("TAPE"), "trascinamento TAKE con carattere: file stampato a parte");
+            check (f3.existsAsFile() && f3 != f2 && f3.getFileName().contains ("TAPE"), "trascinamento del take con carattere: file stampato a parte");
         }
 
         // salvataggio e riapertura del progetto
@@ -593,14 +626,17 @@ int main (int argc, char** argv)
             { juce::AudioBuffer<float> b (2, 256); for (int i = 0; i < 260; ++i) { juce::MidiBuffer m; if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0); ph.ppq = i * 256 / 48000.0 * 2.0; p.processBlock (b, m); } }
             pump (300);
             savePng (*ed, outDir.getChildFile ("ui_main.png"));
-            p.setParam (id::mode, (float) modeTake); p.setParam (id::start, 0.12f); p.setParam (id::end, 0.8f);
+            p.setParam (id::mode, (float) modeSlice); p.setParam (id::unit, 0.0f); p.setParam (id::slicePlay, 2.0f);
+            pump (300);
+            savePng (*ed, outDir.getChildFile ("ui_slice.png"));
+            p.setParam (id::mode, (float) modeClassic); p.setParam (id::start, 0.12f); p.setParam (id::end, 0.8f);
             p.script.text = "A: [low] What do you call this?\nB: Freedom.\nA: Where did you get it?\nB: It was in the room when I came in.";
             p.voiceB = p.myVoices[1]; p.changed();
             pump (300);
             savePng (*ed, outDir.getChildFile ("ui_take.png"));
             if (auto* te = dynamic_cast<TalkEditor*> (ed.get()))
             {
-                p.searchLibrary ("", "", "", true, 0); waitIdle (p);
+                p.searchLibrary ("", "", "", "en", 0); waitIdle (p);
                 te->testOpen (1); pump (300);
                 savePng (*ed, outDir.getChildFile ("ui_voices.png"));
                 te->testOpen (2); pump (300);

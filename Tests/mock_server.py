@@ -134,6 +134,20 @@ SHARED = [
     {"public_owner_id": "owner2", "voice_id": "lib_nightshift", "name": "Night Shift", "accent": "american", "gender": "female", "age": "middle_aged",
      "descriptive": "calm", "use_case": "radio", "category": "professional", "language": "en",
      "description": "Late night radio host, close to the microphone.", "preview_url": "", "free_users_allowed": True},
+] + [
+    {"public_owner_id": "owner%d" % (i + 3), "voice_id": "lib_extra%d" % i, "name": nm, "accent": ac, "gender": g, "age": ag,
+     "descriptive": ds, "use_case": uc, "category": "professional", "language": "en", "description": txt,
+     "preview_url": "http://127.0.0.1:%PORT%/preview.mp3", "free_users_allowed": True}
+    for i, (nm, ac, g, ag, ds, uc, txt) in enumerate([
+        ("Deacon Marcus", "american", "male", "old", "deep", "narrative_story", "Slow, patient baritone from the Mississippi Delta."),
+        ("Miss Loretta", "american", "female", "old", "warm", "characters", "A grandmother's voice, full of Sunday kitchens."),
+        ("Smoke", "american", "female", "middle_aged", "smoky", "conversational", "Husky and unhurried, half a laugh in every line."),
+        ("Brother Elijah", "american", "male", "middle_aged", "soulful", "narrative_story", "Soulful, rising, made for the pulpit."),
+        ("Kingston Dub", "jamaican", "male", "middle_aged", "raspy", "entertainment_tv", "Jamaican patois, sound-system selector energy."),
+        ("Lagos Night", "nigerian", "male", "young", "confident", "social_media", "Nigerian English, sharp and bright."),
+        ("Velvet Hours", "american", "female", "young", "sultry", "conversational", "Close, quiet, after midnight."),
+        ("Old Gravel", "american", "male", "old", "gravelly", "characters", "A bluesman who has seen every road."),
+    ])
 ]
 
 class H(BaseHTTPRequestHandler):

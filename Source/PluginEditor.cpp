@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "VoiceTypes.h"
 #include "BinaryData.h"
 
 using namespace ttm;
@@ -307,7 +308,8 @@ void WaveView::paint (juce::Graphics& g)
 
     // fasce delle parole (o delle frasi)
     const int cur = wordAt (playhead);
-    if (mode == modePhrases)
+    const bool byPhrase = (mode == modeSlice || mode == modeFlow) && (int) proc.getParam (id::unit) == 1 && ! take->phrases.empty();
+    if (byPhrase)
     {
         for (size_t i = 0; i < take->phrases.size(); ++i)
         {
@@ -332,7 +334,7 @@ void WaveView::paint (juce::Graphics& g)
     for (int x = 0; x < w && x < (int) lo.size(); ++x)
     {
         const float p = (float) x / (float) w;
-        const bool inside = mode != modeTake || (p >= s0 && p <= s1);
+        const bool inside = mode > modeOneShot || (p >= s0 && p <= s1);
         g.setColour (inside ? col::amber : col::amber.withAlpha (0.25f));
         const float y0 = mid - hi[(size_t) x] * amp, y1 = mid - lo[(size_t) x] * amp;
         g.fillRect ((float) x, y0, 1.0f, juce::jmax (1.0f, y1 - y0));
@@ -352,8 +354,23 @@ void WaveView::paint (juce::Graphics& g)
         lastRight = x0 + tw;
     }
 
-    // ritaglio (solo TAKE)
-    if (mode == modeTake)
+    // in SLICE: il tasto di ogni fetta
+    if (mode == modeSlice)
+    {
+        g.setFont (bebas (11.0f)); g.setColour (col::aqua);
+        float lastX = -100.0f;
+        const int count = byPhrase ? (int) take->phrases.size() : (int) take->words.size();
+        for (int i = 0; i < count && i < 92; ++i)
+        {
+            const float x0 = xOf (byPhrase ? take->phrases[(size_t) i].start : take->words[(size_t) i].start);
+            if (x0 < lastX + 26.0f) continue;
+            g.drawText (juce::MidiMessage::getMidiNoteName (Engine::baseNote + i, true, true, 3), juce::Rectangle<float> (x0 + 2.0f, 3.0f, 30.0f, 11.0f), juce::Justification::centredLeft, false);
+            lastX = x0;
+        }
+    }
+
+    // ritaglio (CLASSIC e 1-SHOT)
+    if (mode <= modeOneShot)
     {
         g.setColour (col::aqua);
         for (float p : { s0, s1 })
@@ -372,7 +389,7 @@ void WaveView::paint (juce::Graphics& g)
         if (cur >= 0)
         {
             g.setFont (bebas (26.0f)); g.setColour (col::cream);
-            g.drawText (take->words[(size_t) cur].text.toUpperCase(), 10, 4, w - 20, 28, juce::Justification::topLeft, true);
+            g.drawText (take->words[(size_t) cur].text.toUpperCase(), 10, 14, w - 20, 28, juce::Justification::topLeft, true);
         }
     }
     g.setColour (col::line); g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
@@ -383,7 +400,7 @@ void WaveView::mouseMove (const juce::MouseEvent& e)
     if (take == nullptr) return;
     const int mode = (int) proc.getParam (id::mode);
     const float w = (float) getWidth();
-    const bool nearHandle = mode == modeTake && (std::abs ((float) e.x - proc.getParam (id::start) * w) < 7.0f || std::abs ((float) e.x - proc.getParam (id::end) * w) < 7.0f);
+    const bool nearHandle = mode <= modeOneShot && (std::abs ((float) e.x - proc.getParam (id::start) * w) < 7.0f || std::abs ((float) e.x - proc.getParam (id::end) * w) < 7.0f);
     setMouseCursor (nearHandle ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
 }
 
@@ -393,7 +410,7 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
     const int mode = (int) proc.getParam (id::mode);
     const float w = (float) juce::jmax (1, getWidth());
     dragging = 0;
-    if (mode == modeTake)
+    if (mode <= modeOneShot)
     {
         if (std::abs ((float) e.x - proc.getParam (id::start) * w) < 7.0f) dragging = 1;
         else if (std::abs ((float) e.x - proc.getParam (id::end) * w) < 7.0f) dragging = 2;
@@ -401,7 +418,7 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
     }
     // clic su una parola (o frase): la fa sentire
     const int s = (int) ((float) e.x / w * (float) take->length());
-    if (mode == modePhrases)
+    if ((mode == modeSlice || mode == modeFlow) && (int) proc.getParam (id::unit) == 1)
     {
         for (auto& p : take->phrases) if (s >= p.start && s < p.end) { proc.engine.auditionRegion (p.start, p.end); return; }
     }
@@ -490,8 +507,38 @@ void DragHandle::mouseDrag (const juce::MouseEvent& e)
 }
 
 //======================================================================================
-static const char* const chipWords[] = { "DEEP", "PREACHER", "SOULFUL", "RASPY", "SMOKY", "OLD", "STORYTELLER", "RADIO", "AFRICAN AMERICAN",
-                                         "SOUTHERN", "JAMAICAN", "WHISPER", "GRAVELLY", "WARM", "CALM", "POET" };
+VoiceBrowser::TypeModel::TypeModel (VoiceBrowser& o) : owner (o)
+{
+    int n; auto* t = voiceTypeTable (n);
+    for (int i = 0; i < n; ++i)
+    {
+        if (t[i].group != nullptr) rows.push_back (-(i + 1));
+        rows.push_back (i);
+    }
+}
+
+void VoiceBrowser::TypeModel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool)
+{
+    if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
+    int n; auto* t = voiceTypeTable (n);
+    const int v = rows[(size_t) row];
+    if (v < 0)
+    {
+        g.setColour (col::orange); g.setFont (bebas (13.0f));
+        g.drawText (t[-v - 1].group, 4, 0, w - 8, h - 2, juce::Justification::bottomLeft);
+        g.setColour (col::line); g.fillRect (4, h - 1, w - 12, 1);
+        return;
+    }
+    const bool on = v == owner.activeType;
+    if (on) { g.setColour (col::amber); g.fillRoundedRectangle (2.0f, 1.0f, (float) w - 8.0f, (float) h - 2.0f, 4.0f); }
+    g.setColour (on ? col::bg0 : col::cream); g.setFont (bebas (16.0f));
+    g.drawText (t[v].name, 10, 0, w - 18, h, juce::Justification::centredLeft, true);
+}
+
+void VoiceBrowser::TypeModel::listBoxItemClicked (int row, const juce::MouseEvent&)
+{
+    if (juce::isPositiveAndBelow (row, (int) rows.size()) && rows[(size_t) row] >= 0) owner.pickType (rows[(size_t) row]);
+}
 
 VoiceBrowser::VoiceBrowser (TalkProcessor& p) : proc (p)
 {
@@ -509,7 +556,8 @@ VoiceBrowser::VoiceBrowser (TalkProcessor& p) : proc (p)
     addChildComponent (genderSeg); addChildComponent (ageSeg);
 
     searchEd.setFont (courier (15.0f));
-    searchEd.setTextToShowWhenEmpty ("describe the voice: deep, preacher, smoky, old...", col::dim);
+    searchEd.setTextToShowWhenEmpty ("or describe it: deep, smoky, old...", col::dim);
+    searchEd.onTextChange = [this] { if (activeType >= 0) { activeType = -1; typeList.repaint(); } };
     searchEd.onReturnKey = [this] { search (0); };
     addChildComponent (searchEd);
     searchBtn.getProperties().set ("kind", "primary");
@@ -517,30 +565,35 @@ VoiceBrowser::VoiceBrowser (TalkProcessor& p) : proc (p)
     addChildComponent (searchBtn);
     englishBtn.setClickingTogglesState (true);
     englishBtn.setToggleState (true, juce::dontSendNotification);
-    englishBtn.onClick = [this] { search (0); };
+    englishBtn.onClick = [this] { activeType = -1; typeList.repaint(); search (0); };
     addChildComponent (englishBtn);
     moreBtn.onClick = [this] { search (page + 1); };
     addChildComponent (moreBtn);
     closeBtn.onClick = [this] { proc.stopPreview(); if (onClose) onClose(); };
     addAndMakeVisible (closeBtn);
 
-    for (auto* wd : chipWords)
-    {
-        auto* b = chips.add (new juce::TextButton (wd));
-        b->getProperties().set ("kind", "chip");
-        b->onClick = [this, b]
-        {
-            auto t = searchEd.getText().trim();
-            auto add = b->getButtonText().toLowerCase();
-            if (! t.containsIgnoreCase (add)) searchEd.setText ((t.isEmpty() ? juce::String() : t + " ") + add, false);
-            search (0);
-        };
-        addChildComponent (b);
-    }
+    typeList.setModel (&typeModel);
+    typeList.setRowHeight (23);
+    addChildComponent (typeList);
 
     list.setModel (this);
     list.setRowHeight (46);
     addAndMakeVisible (list);
+}
+
+void VoiceBrowser::pickType (int typeIndex)
+{
+    int n; auto* t = voiceTypeTable (n);
+    if (! juce::isPositiveAndBelow (typeIndex, n)) return;
+    const auto& vt = t[typeIndex];
+    searchEd.setText (vt.query, false);
+    const juce::String gs (vt.gender), as (vt.age);
+    gender = gs == "male" ? 1 : (gs == "female" ? 2 : 0);
+    age = as == "young" ? 1 : (as == "middle_aged" ? 2 : (as == "old" ? 3 : 0));
+    englishBtn.setToggleState (juce::String (vt.lang) == "en", juce::dontSendNotification);
+    activeType = typeIndex;
+    typeList.repaint();
+    search (0);
 }
 
 const std::vector<VoiceInfo>& VoiceBrowser::current() const { return library ? proc.libraryResults : proc.myVoices; }
@@ -567,7 +620,13 @@ void VoiceBrowser::search (int pg)
     page = pg;
     static const char* const g[] = { "", "male", "female" };
     static const char* const a[] = { "", "young", "middle_aged", "old" };
-    proc.searchLibrary (searchEd.getText(), g[juce::jlimit (0, 2, gender)], a[juce::jlimit (0, 3, age)], englishBtn.getToggleState(), pg);
+    juce::String lang = englishBtn.getToggleState() ? "en" : "", fallback;
+    if (activeType >= 0)
+    {
+        int n; auto* t = voiceTypeTable (n);
+        lang = t[activeType].lang; fallback = t[activeType].fallback;
+    }
+    proc.searchLibrary (searchEd.getText(), g[juce::jlimit (0, 2, gender)], a[juce::jlimit (0, 3, age)], lang, pg, fallback);
     genderSeg.repaint(); ageSeg.repaint();
 }
 
@@ -580,8 +639,8 @@ void VoiceBrowser::paint (juce::Graphics& g)
     g.setFont (bebas (26.0f)); g.setColour (col::cream);
     g.drawText (juce::String ("VOICE ") + (targetB ? "B" : "A"), 18, 10, 200, 30, juce::Justification::centredLeft);
     g.setFont (courier (12.0f)); g.setColour (col::dim);
-    juce::String hint = library ? "PLAY = listen   USE = pick it (library voices are added to your ElevenLabs account the first time you use them)"
-                                : "PLAY = listen   USE = pick it";
+    juce::String hint = library ? "Pick a type on the left, or search. PLAY = listen, USE = pick it (library voices join your ElevenLabs account at first use)"
+                                : "PLAY = listen   USE = pick it        More voices: VOICE LIBRARY";
     if (proc.elevenKey.isEmpty()) hint = "No ElevenLabs key yet: open SETUP and paste it there.";
     else if (current().empty())   hint = proc.isWorking() ? "Loading..." : (library ? (proc.libraryError.isNotEmpty() ? proc.libraryError : juce::String ("Nothing found. Try other words.")) : juce::String ("No voices loaded yet."));
     g.drawFittedText (hint, 18, getHeight() - 38, getWidth() - 220, 30, juce::Justification::centredLeft, 2);
@@ -596,28 +655,22 @@ void VoiceBrowser::resized()
     tabs.setBounds (top.removeFromLeft (300).reduced (0, 2));
     r.removeFromTop (8);
 
-    for (auto* c : std::initializer_list<juce::Component*> { &searchEd, &searchBtn, &genderSeg, &ageSeg, &englishBtn }) c->setVisible (library);
-    for (auto* c : chips) c->setVisible (library);
+    for (auto* c : std::initializer_list<juce::Component*> { &searchEd, &searchBtn, &genderSeg, &ageSeg, &englishBtn, &typeList }) c->setVisible (library);
     if (library)
     {
+        // a sinistra i tipi di voce, a destra la ricerca e i risultati
+        auto left = r.removeFromLeft (214);
+        r.removeFromLeft (10);
+        typeList.setBounds (left.withTrimmedBottom (36));
         auto row = r.removeFromTop (28);
         searchBtn.setBounds (row.removeFromRight (90));
         row.removeFromRight (6);
         searchEd.setBounds (row);
         r.removeFromTop (6);
         auto row2 = r.removeFromTop (24);
-        genderSeg.setBounds (row2.removeFromLeft (190)); row2.removeFromLeft (8);
-        ageSeg.setBounds (row2.removeFromLeft (290)); row2.removeFromLeft (8);
-        englishBtn.setBounds (row2.removeFromLeft (120));
-        r.removeFromTop (6);
-        auto row3 = r.removeFromTop (22);
-        const int cwid = row3.getWidth() / juce::jmax (1, chips.size() / 2);
-        auto row4 = r.removeFromTop (24); row4.removeFromTop (2);
-        for (int i = 0; i < chips.size(); ++i)
-        {
-            auto& src = i < chips.size() / 2 ? row3 : row4;
-            chips[i]->setBounds (src.removeFromLeft (cwid).reduced (2, 0));
-        }
+        genderSeg.setBounds (row2.removeFromLeft (150)); row2.removeFromLeft (6);
+        ageSeg.setBounds (row2.removeFromLeft (232)); row2.removeFromLeft (6);
+        englishBtn.setBounds (row2);
         r.removeFromTop (6);
     }
     auto bottom = r.removeFromBottom (34);
@@ -937,14 +990,17 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     addAndMakeVisible (takeList);
     modeSeg.items = modeNames();
     modeSeg.getIndex = choiceGet (id::mode);
-    modeSeg.setIndex = [this] (int i) { proc.setParam (id::mode, (float) i); wave.modeChanged(); dragHandle.repaint(); repaint (rFlow); };
+    modeSeg.setIndex = [this] (int i) { proc.setParam (id::mode, (float) i); updateModeControls(); };
     addAndMakeVisible (modeSeg);
     addAndMakeVisible (wave);
     playBtn.getProperties().set ("kind", "primary");
     playBtn.onClick = [this] { juce::Component::unfocusAllComponents(); proc.audition (! proc.engine.isBusy()); };
     addAndMakeVisible (playBtn);
     attachToggle (revBtn, id::reverse);
-    attachToggle (oneBtn, id::oneshot);
+    slicePlaySeg.items = slicePlayNames();
+    slicePlaySeg.getIndex = choiceGet (id::slicePlay);
+    slicePlaySeg.setIndex = choiceSet (id::slicePlay);
+    addChildComponent (slicePlaySeg);
     wetBtn.setClickingTogglesState (true);
     wetBtn.setToggleState (proc.dragWet, juce::dontSendNotification);
     wetBtn.onClick = [this] { proc.dragWet = wetBtn.getToggleState(); };
@@ -958,10 +1014,12 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     patStep.setIndex = [this] (int i) { proc.setParam (id::pattern, (float) i); repaint (rFlow); };
     addAndMakeVisible (patStep);
     addAndMakeVisible (patView);
-    unitSeg.items = { "WORD", "PHRASE" }; unitSeg.getIndex = choiceGet (id::unit);     unitSeg.setIndex = choiceSet (id::unit);
+    unitSeg.items = { "BY WORD", "BY PHRASE" }; unitSeg.getIndex = choiceGet (id::unit);
+    unitSeg.setIndex = [this] (int i) { proc.setParam (id::unit, (float) i); wave.repaint(); };
     rateSeg.items = { "1/2", "1x", "2x" }; rateSeg.getIndex = choiceGet (id::rate); rateSeg.setIndex = choiceSet (id::rate);
     breathSeg.items = breathNames(); breathSeg.getIndex = choiceGet (id::breath); breathSeg.setIndex = choiceSet (id::breath);
-    for (auto* s : { &unitSeg, &rateSeg, &breathSeg }) addAndMakeVisible (*s);
+    for (auto* s : { &rateSeg, &breathSeg }) addAndMakeVisible (*s);
+    addChildComponent (unitSeg);
     attachToggle (loopBtn, id::flowLoop);
     attachToggle (fitBtn, id::fit);
     fitBtn.setTooltip ("ON: every word is heard to its end, the next one waits for the next dot. OFF: one word per dot, cut on the grid.");
@@ -980,7 +1038,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     for (auto* k : { &loKnob, &hiKnob, &gritKnob, &driveKnob, &wobbleKnob, &squashKnob, &noiseKnob, &echoKnob, &fbKnob, &spaceKnob, &sizeKnob, &outKnob })
         addAndMakeVisible (*k);
 
-    refreshables = { &moodStep, &lengthSeg, &takesSeg, &modeSeg, &patStep, &unitSeg, &rateSeg, &breathSeg, &charStep, &noiseStep, &echoStep };
+    refreshables = { &moodStep, &lengthSeg, &takesSeg, &modeSeg, &patStep, &unitSeg, &slicePlaySeg, &rateSeg, &breathSeg, &charStep, &noiseStep, &echoStep };
 
     //---- pannelli sopra
     browser.onClose = [this] { browser.setVisible (false); sync(); };
@@ -1001,6 +1059,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     setWantsKeyboardFocus (true);
 
     resized();
+    updateModeControls();
     sync();
     startTimerHz (30);
 }
@@ -1070,9 +1129,10 @@ void TalkEditor::resized()
         takeList.setBounds (r);
         auto wv = rWave.reduced (8);
         auto top = wv.removeFromTop (24);
-        modeSeg.setBounds (top.removeFromLeft (310)); top.removeFromLeft (8);
-        oneBtn.setBounds (top.removeFromRight (90)); top.removeFromRight (4);
-        revBtn.setBounds (top.removeFromRight (90));
+        modeSeg.setBounds (top.removeFromLeft (252)); top.removeFromLeft (6);
+        revBtn.setBounds (top.removeFromRight (72)); top.removeFromRight (6);
+        unitSeg.setBounds (top.removeFromLeft (122)); top.removeFromLeft (6);
+        slicePlaySeg.setBounds (top);
         wv.removeFromTop (6);
         wave.setBounds (wv);
         auto pl = rPlay.reduced (10);
@@ -1088,11 +1148,10 @@ void TalkEditor::resized()
         const int y = rFlow.getY();
         patStep.setBounds (20, y + 24, 204, 26);
         patView.setBounds (232, y + 8, 256, 68);
-        unitSeg.setBounds (550, y + 12, 130, 24);
-        breathSeg.setBounds (550, y + 46, 130, 24);
+        breathSeg.setBounds (550, y + 12, 130, 24);
         rateSeg.setBounds (728, y + 12, 96, 24);
-        loopBtn.setBounds (688, y + 46, 52, 24);
-        fitBtn.setBounds (744, y + 46, 80, 24);
+        loopBtn.setBounds (550, y + 46, 62, 24);
+        fitBtn.setBounds (618, y + 46, 206, 24);
         int x = 842;
         for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) { k->setBounds (x, y + 8, 56, 68); x += 62; }
     }
@@ -1229,8 +1288,7 @@ void TalkEditor::paint (juce::Graphics& g)
         g.drawFittedText (flowOn ? juce::String (pat.hint) : juce::String ("pick FLOW above to hear it: hold a key and the words follow the beat"),
                           20, rFlow.getY() + 52, 206, 28, juce::Justification::topLeft, 2);
         g.setFont (bebas (13.0f)); g.setColour (col::dim);
-        g.drawText ("ONE HIT =", 492, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
-        g.drawText ("BREATH", 492, rFlow.getY() + 46, 54, 24, juce::Justification::centredRight);
+        g.drawText ("BREATH", 492, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
         g.drawText ("SPEED", 686, rFlow.getY() + 12, 38, 24, juce::Justification::centredRight);
     }
     panel (g, rChar, "CHARACTER", col::orange);
@@ -1317,6 +1375,7 @@ void TalkEditor::timerCallback()
     const int c = proc.getChangeCount();
     if (c != lastChange) { lastChange = c; sync(); }
 
+    if ((int) proc.getParam (id::mode) != shownMode) updateModeControls();
     wave.setPlayhead (proc.engine.playhead.load());
     patView.update();
     for (auto* r : refreshables) r->refresh();
@@ -1336,4 +1395,14 @@ void TalkEditor::testOpen (int which)
     if (which == 1) { browser.open (false); browser.showLibrary (false); }
     if (which == 2) { browser.open (true);  browser.showLibrary (true); }
     if (which == 3) setup.open();
+}
+
+void TalkEditor::updateModeControls()
+{
+    shownMode = (int) proc.getParam (id::mode);
+    unitSeg.setVisible (shownMode == modeSlice || shownMode == modeFlow);     // a parole o a frasi: vale per SLICE e per FLOW
+    slicePlaySeg.setVisible (shownMode == modeSlice);
+    wave.modeChanged();
+    dragHandle.repaint();
+    repaint();
 }

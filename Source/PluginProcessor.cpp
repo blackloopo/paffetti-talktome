@@ -16,12 +16,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
     { p.push_back (std::make_unique<AudioParameterBool> (ParameterID { pid, 1 }, name, def)); };
     auto logRange = [] (float a, float b, float centre) { NormalisableRange<float> r (a, b); r.setSkewForCentre (centre); return r; };
 
-    C (id::mode, "Mode", modeNames(), 0);
+    C (id::mode, "Mode", modeNames(), 1);
     F (id::pitch, "Pitch", { -24.0f, 24.0f, 1.0f }, 0.0f);
     F (id::start, "Start", { 0.0f, 1.0f }, 0.0f);
     F (id::end, "End", { 0.0f, 1.0f }, 1.0f);
     B (id::reverse, "Reverse", false);
-    B (id::oneshot, "One Shot", true);
+    C (id::slicePlay, "Slice Playback", slicePlayNames(), 0);
     F (id::attack, "Attack", logRange (0.5f, 200.0f, 12.0f), 1.5f);
     F (id::release, "Release", logRange (5.0f, 3000.0f, 250.0f), 80.0f);
 
@@ -113,7 +113,7 @@ PlaySettings TalkProcessor::readPlaySettings() const
     s.end      = pv (id::end)->load();
     if (s.end < s.start + 0.005f) { s.start = 0.0f; s.end = 1.0f; }
     s.reverse  = pv (id::reverse)->load() > 0.5f;
-    s.oneshot  = pv (id::oneshot)->load() > 0.5f;
+    s.slicePlay= (int) pv (id::slicePlay)->load();
     s.attackMs = pv (id::attack)->load();
     s.releaseMs= pv (id::release)->load();
     s.pattern  = (int) pv (id::pattern)->load();
@@ -173,7 +173,7 @@ void TalkProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     {
         juce::AudioBuffer<float> view (previewBuf.getArrayOfWritePointers(), 2, n);
         view.clear();
-        PlaySettings pp; pp.mode = modeTake;
+        PlaySettings pp; pp.mode = modeOneShot;
         juce::MidiBuffer none;
         Transport still;
         previewEngine.process (view, none, still, pp);
@@ -344,15 +344,27 @@ void TalkProcessor::refreshVoices()
     });
 }
 
-void TalkProcessor::searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age, bool englishOnly, int page)
+void TalkProcessor::searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age,
+                                   const juce::String& language, int page, const juce::String& fallback)
 {
     if (elevenKey.isEmpty()) { setStatus ("Add your ElevenLabs key in SETUP first.", true); return; }
     eleven.setKey (elevenKey);
     juce::WeakReference<TalkProcessor> weak (this);
-    runJob ([this, weak, query, gender, age, englishOnly, page]
+    runJob ([this, weak, query, gender, age, language, page, fallback]
     {
         juce::String err; bool more = false;
-        auto list = eleven.searchLibrary (query, gender, age, englishOnly, page, more, err);
+        auto list = eleven.searchLibrary (query, gender, age, language, page, more, err);
+        if (page == 0 && list.size() < 5 && fallback.isNotEmpty() && err.isEmpty())
+        {
+            // poche voci con le parole precise: si aggiungono quelle della ricerca più larga
+            juce::String err2; bool more2 = false;
+            auto extra = eleven.searchLibrary (fallback, gender, {}, language, 0, more2, err2);
+            for (auto& v : extra)
+            {
+                bool dup = false; for (auto& x : list) dup = dup || x.id == v.id;
+                if (! dup) list.push_back (v);
+            }
+        }
         juce::MessageManager::callAsync ([weak, list, err, more, page]
         {
             if (weak == nullptr) return;
@@ -613,7 +625,7 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
 
     if (! flow && ! dragWet && untouched && t->file.existsAsFile()) return t->file;
 
-    if (! flow) ps.mode = modeTake;
+    if (! flow) ps.mode = modeOneShot;
 
     int n; auto* chars = characterTable (n);
     juce::String name = TakeStore::safeName (t->name);

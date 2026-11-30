@@ -75,7 +75,9 @@ public:
     juce::String libraryError;
     void refreshAccount();
     void refreshVoices();
-    void searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age, bool englishOnly, int page);
+    /** language: "" = qualsiasi. fallback: seconda ricerca da aggiungere se la prima trova poche voci. */
+    void searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age,
+                        const juce::String& language, int page, const juce::String& fallback = {});
     void previewVoice (const ttm::VoiceInfo&);
     void stopPreview();
 

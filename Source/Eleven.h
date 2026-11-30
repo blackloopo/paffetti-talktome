@@ -61,7 +61,7 @@ public:
     Account account();
     std::vector<VoiceInfo> myVoices (juce::String& error);
     std::vector<VoiceInfo> searchLibrary (const juce::String& query, const juce::String& gender, const juce::String& age,
-                                          bool englishOnly, int page, bool& hasMore, juce::String& error);
+                                          const juce::String& language, int page, bool& hasMore, juce::String& error);
     juce::String addShared (const VoiceInfo&, juce::String& error);
     SpeechResult speak (const SpeechRequest&);
     juce::MemoryBlock download (const juce::String& url, juce::String& error);

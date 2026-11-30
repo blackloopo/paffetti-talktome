@@ -37,22 +37,32 @@ IN TRE MOSSE
                Le parole fra [parentesi quadre] non vengono dette: dirigono la voce
                ([whispering], [tired], [gradually building]...).
                Le righe che cominciano con A: e B: diventano un dialogo a due voci.
-3  THE VOICE   clic sulla casella A (o B) per scegliere la voce: le tue, oppure la
-               libreria di ElevenLabs con la ricerca a parole (deep, preacher, smoky,
-               old, soulful...). PLAY la fa sentire, USE la sceglie.
+3  THE VOICE   clic sulla casella A (o B) per scegliere la voce. MY VOICES = quelle del
+               tuo account. VOICE LIBRARY = tutta la libreria di ElevenLabs (migliaia
+               di voci): a sinistra 74 tipi di voce pronti (predicatore, conduttore
+               notturno, soul, ghiaia, poeta, strada, giamaicano, nigeriano, italiano,
+               brasiliano, macchina fredda...), oppure la ricerca a parole.
+               PLAY la fa sentire, USE la sceglie.
                INTENSITY: basso = voce ferma, alto = la voce si lascia andare.
                Premi TALK. Il take compare nella lista TAKES ed è già salvato come WAV
                48 kHz / 24 bit.
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
 
 
-SUONARLO
-TAKE      tutta la frase sulla tastiera: C3 = originale, gli altri tasti la intonano.
-          Le due maniglie azzurre sulla forma d'onda tagliano inizio e fine.
-PHRASES   un tasto per frase, da C1 in su.
-WORDS     un tasto per parola, da C1 in su.
+SUONARLO DALLA TASTIERA (come il Simpler di Live)
+Ogni take è subito uno strumento MIDI. Le modalità si scelgono sopra la forma d'onda:
+CLASSIC   la frase intonata su tutta la tastiera (C3 = originale), polifonica: suona
+          finché tieni il tasto, poi sfuma con il RELEASE.
+1-SHOT    premi e va fino in fondo, intonata dal tasto. Una voce sola: la nota nuova
+          taglia quella prima.
+          In CLASSIC e 1-SHOT le due maniglie azzurre tagliano inizio e fine.
+SLICE     un tasto per fetta, da C1 in su (il nome del tasto è scritto sopra ogni fetta).
+          BY WORD = una parola per tasto, BY PHRASE = una frase per tasto.
+          TRIGGER = la fetta intera; GATE = finché tieni il tasto;
+          THRU = parte da lì e prosegue con le fette dopo finché tieni il tasto.
 FLOW      le parole cadono a tempo col progetto: tieni premuto un tasto (C3 = originale).
-Clic su una parola nella forma d'onda = la senti da sola.
+PITCH intona tutto di semitoni, REVERSE lo suona al contrario.
+Clic su una parola nella forma d'onda = la senti da sola. PLAY = senti il take senza MIDI.
 
 
 FLOW: LE PAROLE SUL BEAT
@@ -62,8 +72,8 @@ Scegli la metrica con le frecce (clic sul nome = elenco completo):
   STRAIGHT 8, ON THE FOUR, OFFBEAT, SIXTEENS, TRESILLO, CLAVE, PREACHER, SYNCOPATED,
   TRIPLET, TRIPLET SWAY, DOTTED, TWO-STEP, CHANT, JACK, ROLLING, BURST, BACKBEAT,
   HALF TIME, THE ONE          un disegno ritmico fisso: una parola per ogni pallino
-ONE HIT   WORD = un pallino una parola; PHRASE = un pallino una frase intera
-          (THE ONE + PHRASE = una frase sull'uno di ogni battuta)
+BY WORD / BY PHRASE (sopra la forma d'onda)  un pallino = una parola, oppure una frase
+          intera (THE ONE + BY PHRASE = una frase sull'uno di ogni battuta)
 SPEED     metà / normale / doppio
 BREATH    a fine frase aspetta il prossimo battito (BEAT) o la prossima battuta (BAR)
 LOOP      finita la frase, ricomincia dalla battuta dopo
@@ -85,7 +95,7 @@ L'eco è a tempo col progetto.
 
 PORTARLO IN LIVE
 Trascina il tasto verde DRAG TO LIVE su una traccia audio.
-- In TAKE / PHRASES / WORDS trascini il take (con o senza carattere: WITH CHARACTER).
+- In CLASSIC / 1-SHOT / SLICE trascini il take (con o senza carattere: WITH CHARACTER).
 - In FLOW trascini la frase già messa a tempo, lunga un numero intero di battute al
   BPM del progetto.
 Puoi anche trascinare un tuo WAV dentro la finestra di TALKTOME: lo taglia a pezzi e lo

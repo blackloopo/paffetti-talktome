@@ -190,6 +190,18 @@ private:
     const std::vector<ttm::VoiceInfo>& current() const;
     void choose (int row);
     void search (int page);
+    void pickType (int typeIndex);
+
+    /** elenco dei tipi di voce (ricerche pronte), con le intestazioni dei gruppi */
+    struct TypeModel : juce::ListBoxModel
+    {
+        explicit TypeModel (VoiceBrowser& o);
+        int getNumRows() override                                   { return (int) rows.size(); }
+        void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
+        void listBoxItemClicked (int, const juce::MouseEvent&) override;
+        VoiceBrowser& owner;
+        std::vector<int> rows;      // >= 0: indice del tipo;  < 0: intestazione del gruppo del tipo -(n+1)
+    };
 
     TalkProcessor& proc;
     bool targetB = false, library = false;
@@ -197,9 +209,9 @@ private:
     Seg tabs, genderSeg, ageSeg;
     juce::TextEditor searchEd;
     juce::TextButton searchBtn { "SEARCH" }, moreBtn { "MORE" }, closeBtn { "CLOSE" }, englishBtn { "ENGLISH ONLY" };
-    juce::OwnedArray<juce::TextButton> chips;
-    juce::ListBox list;
-    int gender = 0, age = 0;
+    TypeModel typeModel { *this };
+    juce::ListBox list, typeList;
+    int gender = 0, age = 0, activeType = -1;
 };
 
 /** Pannello impostazioni: chiavi, modello, cartella, registro. */
@@ -275,7 +287,10 @@ private:
     juce::ListBox takeList;
     ui::Seg modeSeg;
     ui::WaveView wave;
-    juce::TextButton playBtn { "PLAY" }, revBtn { "REVERSE" }, oneBtn { "ONE-SHOT" }, wetBtn { "WITH CHARACTER" };
+    juce::TextButton playBtn { "PLAY" }, revBtn { "REVERSE" }, wetBtn { "WITH CHARACTER" };
+    ui::Seg slicePlaySeg;
+    int shownMode = -1;
+    void updateModeControls();
     ui::DragHandle dragHandle;
     ui::Knob pitchKnob, releaseKnob;
     // flow
