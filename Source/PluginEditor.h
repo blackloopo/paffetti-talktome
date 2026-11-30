@@ -222,6 +222,7 @@ public:
     ~TalkEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
     /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup */

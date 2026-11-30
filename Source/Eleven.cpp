@@ -409,6 +409,8 @@ SpeechResult Eleven::speak (const SpeechRequest& rq)
                     if (low.contains ("upgrade") || low.contains ("subscription") || low.contains ("free users") || low.contains ("payment"))
                         { res.error = "Your ElevenLabs plan does not allow this. " + msg; return res; }
                     if (low.contains ("model")) { nextModel = true; break; }
+                    // richiesta rifiutata senza un motivo riconoscibile: riprovo una volta senza le regolazioni della voce
+                    if ((r.status == 400 || r.status == 422) && stabMode < 2 && ! low.contains ("timestamp")) { stabMode = 2; continue; }
                     break;      // errore generico: provo la strada successiva
                 }
             }

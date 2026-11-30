@@ -927,7 +927,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     takesSeg.setIndex = [this] (int i) { proc.script.takesPerGo = i + 1; };
     addAndMakeVisible (takesSeg);
     talkBtn.getProperties().set ("kind", "talk");
-    talkBtn.onClick = [this] { proc.talk(); };
+    talkBtn.onClick = [this] { juce::Component::unfocusAllComponents(); proc.talk(); };
     addAndMakeVisible (talkBtn);
 
     //---- take
@@ -940,7 +940,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     addAndMakeVisible (modeSeg);
     addAndMakeVisible (wave);
     playBtn.getProperties().set ("kind", "primary");
-    playBtn.onClick = [this] { proc.audition (! proc.engine.isBusy()); };
+    playBtn.onClick = [this] { juce::Component::unfocusAllComponents(); proc.audition (! proc.engine.isBusy()); };
     addAndMakeVisible (playBtn);
     attachToggle (revBtn, id::reverse);
     attachToggle (oneBtn, id::oneshot);
@@ -985,9 +985,27 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     addChildComponent (browser);
     addChildComponent (setup);
 
+    // solo i campi di testo prendono la tastiera: così la barra spaziatrice non "preme" mai un pulsante
+    // (TALK costa crediti) e, fuori dai campi di testo, i tasti tornano a Live
+    std::function<void (juce::Component&)> noFocus = [&noFocus] (juce::Component& c)
+    {
+        if (dynamic_cast<juce::TextEditor*> (&c) != nullptr) return;      // i campi di testo restano come sono
+        c.setWantsKeyboardFocus (false);
+        c.setMouseClickGrabsKeyboardFocus (false);
+        for (auto* ch : c.getChildren()) noFocus (*ch);
+    };
+    for (auto* ch : getChildren()) noFocus (*ch);
+    setWantsKeyboardFocus (true);
+
     resized();
     sync();
     startTimerHz (30);
+}
+
+void TalkEditor::mouseDown (const juce::MouseEvent&)
+{
+    // clic sul fondo: i campi di testo lasciano la tastiera
+    juce::Component::unfocusAllComponents();
 }
 
 TalkEditor::~TalkEditor()

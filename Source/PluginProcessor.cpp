@@ -612,15 +612,25 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
     if (! flow && ! dragWet && untouched && t->file.existsAsFile()) return t->file;
 
     if (! flow) ps.mode = modeTake;
-    auto buf = renderOffline (*t, ps, dragWet ? &fp : nullptr, bpm, 48000.0);
 
     int n; auto* chars = characterTable (n);
     juce::String name = TakeStore::safeName (t->name);
     if (flow) name << "_FLOW_" << TakeStore::safeName (pattern (ps.pattern).name) << "_" << juce::String (bpm, 1).replace (".", "-") << "bpm";
     else      name << "_PRINT";
     if (dragWet) name << "_" << TakeStore::safeName (chars[juce::jlimit (0, n - 1, characterIndex)].name);
-    name << "_" << juce::String::toHexString ((int) (juce::Time::currentTimeMillis() & 0xffff));
+
+    // stesse regolazioni = stesso file: trascinare due volte la stessa cosa non riempie la cartella di doppioni
+    juce::String sig;
+    sig << t->id << "|" << ps.mode << "|" << ps.pitch << "|" << ps.start << "|" << ps.end << "|" << (int) ps.reverse << "|" << ps.attackMs << "|"
+        << ps.pattern << "|" << ps.rate << "|" << ps.swing << "|" << ps.gate << "|" << ps.breath << "|" << ps.accent << "|" << ps.unit << "|" << bpm << "|" << (int) dragWet;
+    if (dragWet)
+        sig << "|" << fp.loCut << "|" << fp.hiCut << "|" << fp.grit << "|" << fp.drive << "|" << fp.wobble << "|" << fp.squash << "|" << fp.noise << "|" << fp.noiseType
+            << "|" << fp.echo << "|" << fp.echoDiv << "|" << fp.echoFb << "|" << fp.space << "|" << fp.size << "|" << fp.outDb;
+    name << "_" << juce::String::toHexString ((int) (sig.hashCode64() & 0xffffff));
     auto f = getTakesFolder().getChildFile ("Prints").getChildFile (name + ".wav");
+    if (f.existsAsFile() && f.getSize() > 1024) return f;
+
+    auto buf = renderOffline (*t, ps, dragWet ? &fp : nullptr, bpm, 48000.0);
     if (! TakeStore::writeWav (f, buf, 48000.0, error)) return {};
     return f;
 }
