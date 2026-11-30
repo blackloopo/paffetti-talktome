@@ -11,12 +11,15 @@ struct Alignment
 {
     juce::StringArray   chars;
     std::vector<double> starts, ends;
+    std::vector<int>    lineStarts;      // nei dialoghi: l'indice del carattere dove comincia ogni battuta
     bool isValid() const { return chars.size() > 0 && (int) starts.size() == chars.size() && (int) ends.size() == chars.size(); }
 };
 
 struct Word
 {
     int start = 0, end = 0;          // campioni dentro il take
+    int anchor = 0;                  // dove attacca la voce piena: il punto che va messo sul beat
+    bool clear = false;              // l'appoggio è stato trovato nel suono (e non solo dichiarato)
     bool sentenceEnd = false;        // dopo la parola c'è . ! ? …
     bool clauseEnd   = false;        // dopo la parola c'è , ; : —
     juce::String text;
@@ -55,6 +58,24 @@ namespace audio
     /** Profilo di energia (RMS su finestre da hop campioni). */
     std::vector<float> envelope (const juce::AudioBuffer<float>& mono, int hop);
 }
+
+/** Una parola come la dichiara ElevenLabs: testo e tempi in secondi (approssimativi). */
+struct DeclaredWord
+{
+    juce::String text;
+    double start = 0, end = 0;
+    bool sentenceEnd = false, clauseEnd = false;
+    bool sound = false;              // non è una parola: è il suono di un tag ([laughs], [sighs])
+};
+/** Profilo del suono ogni 5 ms: tutta la banda e sotto i 900 Hz (dove sta la voce piena). */
+struct Profile { double hop = 0.005; std::vector<float> bb, lo; };
+
+std::vector<DeclaredWord> declaredWords (const Alignment&);
+Profile makeProfile (const juce::AudioBuffer<float>& mono, double sampleRate);
+/** Il cuore: dalle parole dichiarate e dal suono vero → inizio, appoggio e fine di ogni parola. */
+std::vector<Word> mapWords (const std::vector<DeclaredWord>&, const Profile&, double sampleRate, int numSamples);
+/** Per le parole stimate senza tempi: trova l'appoggio dentro ognuna. */
+void findAnchors (std::vector<Word>&, const Profile&, double sampleRate);
 
 /** Dal testo detto + tempi dei caratteri → parole (salta i tag fra [parentesi]). */
 std::vector<Word> wordsFromAlignment (const Alignment&, double sampleRate, int numSamples);

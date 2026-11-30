@@ -124,6 +124,49 @@ int main (int argc, char** argv)
     bool mock = false, shots = false, printTexts = false, real = false;
     for (int i = 2; i < argc; ++i) { juce::String a (argv[i]); mock = mock || a == "--mock"; shots = shots || a == "--shots"; printTexts = printTexts || a == "--texts"; real = real || a == "--real"; }
 
+    if (argc > 3 && juce::String (argv[2]) == "--decode")
+    {
+        // misura del ritardo del decoder mp3: dove cade, dopo la decodifica, un colpo messo a un istante noto
+        juce::MemoryBlock mb; juce::File (argv[3]).loadFileAsData (mb);
+        juce::AudioBuffer<float> mono; double sr = 0; juce::String err;
+        if (! audio::decode (mb, "mp3", mono, sr, err)) { std::cout << "errore: " << err << std::endl; return 1; }
+        const float pk = mono.getMagnitude (0, 0, mono.getNumSamples());
+        int first = 0; while (first < mono.getNumSamples() && std::abs (mono.getSample (0, first)) < pk * 0.5f) ++first;
+        std::cout << "sr " << sr << "  campioni " << mono.getNumSamples() << "  colpo a " << first << " (" << juce::String (first / sr * 1000.0, 2) << " ms)" << std::endl;
+        return 0;
+    }
+
+    if (argc > 4 && juce::String (argv[2]) == "--seg")
+    {
+        // il taglio delle parole su profili veri (registrati da ElevenLabs): stampa inizio / appoggio / fine
+        auto all = juce::JSON::parse (juce::File (argv[3]).loadFileAsString());
+        auto c = all[juce::Identifier (argv[4])];
+        if (! c.isObject()) { std::cout << "clip non trovata" << std::endl; return 1; }
+        static const juce::String b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        Profile pr; pr.hop = (double) c["hop"] / 1000.0;
+        auto cv = [] (const juce::String& str, std::vector<float>& out)
+        {
+            for (auto p = str.getCharPointer(); ! p.isEmpty(); ++p)
+                out.push_back (*p == '/' ? 0.0f : (float) std::pow (10.0, -(double) b64.indexOfChar (*p) / 20.0));
+        };
+        cv (c["bb"].toString(), pr.bb); cv (c["lo"].toString(), pr.lo);
+        Alignment al;
+        const auto chars = c["c"].toString();
+        for (int i = 0; i < chars.length(); ++i)
+        {
+            al.chars.add (chars.substring (i, i + 1));
+            al.starts.push_back ((double) (*c["s"].getArray())[i] / 1000.0);
+            al.ends.push_back ((double) (*c["e"].getArray())[i] / 1000.0);
+        }
+        if (auto* seg = c["seg"].getArray()) for (auto& g : *seg) al.lineStarts.push_back ((int) (*g.getArray())[0]);
+        const double sr = 48000.0;
+        auto words = mapWords (declaredWords (al), pr, sr, (int) (pr.bb.size() * pr.hop * sr));
+        for (auto& w : words)
+            std::cout << w.text << "|" << (int) std::lround (w.start / sr * 1000.0) << "|" << (int) std::lround (w.anchor / sr * 1000.0) << "|"
+                      << (int) std::lround (w.end / sr * 1000.0) << "|" << (w.clear ? 1 : 0) << std::endl;
+        return 0;
+    }
+
     if (real)
     {
         // parlato vero dal finto server (eSpeak): un take, poi qualche stampa a tempo da ascoltare e misurare
@@ -200,6 +243,142 @@ int main (int argc, char** argv)
         check (w.size() == 5 && w[0].text == "Hello" && w[0].clauseEnd && w[1].sentenceEnd && w[2].text == "It's" && w[3].text == "late-night" && w[4].sentenceEnd,
                "testo e punteggiatura delle parole corretti");
         check (stripTags ("A: [whispering] Say it.\nB: No.") == "Say it. No.", "pulizia di tag e prefissi A:/B:");
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== LA MAPPA DELLE PAROLE SU VOCI VERE ==" << std::endl;
+    {
+        // profili sonori di quattro frasi generate davvero da ElevenLabs (eleven_v4), con i tempi che ha dichiarato
+        auto all = juce::JSON::parse (juce::File (__FILE__).getSiblingFile ("real_profiles.json").loadFileAsString());
+        auto mapClip = [&] (const char* name)
+        {
+            std::vector<Word> words;
+            auto c = all[juce::Identifier (name)];
+            if (! c.isObject()) return words;
+            static const juce::String b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            Profile pr; pr.hop = (double) c["hop"] / 1000.0;
+            auto cv = [] (const juce::String& str, std::vector<float>& out)
+            {
+                for (auto q = str.getCharPointer(); ! q.isEmpty(); ++q)
+                    out.push_back (*q == '/' ? 0.0f : (float) std::pow (10.0, -(double) b64.indexOfChar (*q) / 20.0));
+            };
+            cv (c["bb"].toString(), pr.bb); cv (c["lo"].toString(), pr.lo);
+            Alignment al;
+            const auto chars = c["c"].toString();
+            for (int i = 0; i < chars.length(); ++i)
+            {
+                al.chars.add (chars.substring (i, i + 1));
+                al.starts.push_back ((double) (*c["s"].getArray())[i] / 1000.0);
+                al.ends.push_back ((double) (*c["e"].getArray())[i] / 1000.0);
+            }
+            if (auto* seg = c["seg"].getArray()) for (auto& g : *seg) al.lineStarts.push_back ((int) (*g.getArray())[0]);
+            return mapWords (declaredWords (al), pr, 48000.0, (int) ((double) pr.bb.size() * pr.hop * 48000.0));
+        };
+        auto ms = [] (int samples) { return (int) std::lround (samples / 48.0); };
+        auto near = [] (int a, int b, int tol = 12) { return std::abs (a - b) <= tol; };
+        auto find = [] (const std::vector<Word>& w, const char* text, int nth = 0) -> const Word*
+        {
+            for (auto& x : w) if (x.text == text && nth-- == 0) return &x;
+            return nullptr;
+        };
+
+        auto r1 = mapClip ("r1");      // "[low, unhurried] Say it slow. Freedom."
+        auto* say = find (r1, "Say"); auto* slow = find (r1, "slow"); auto* fre = find (r1, "Freedom");
+        check (r1.size() == 4 && say && slow && fre, "voce vera: 4 parole trovate");
+        if (say && slow && fre)
+        {
+            std::cout << "  Say: inizio " << ms (say->start) << " ms, appoggio " << ms (say->anchor) << " ms (ElevenLabs dichiarava 320)   slow: " << ms (slow->start) << " / " << ms (slow->anchor)
+                      << " (dichiarato 720)   Freedom: " << ms (fre->start) << " / " << ms (fre->anchor) << " (dichiarato 2080)" << std::endl;
+            check (near (ms (say->start), 135) && near (ms (say->anchor), 360), "\"Say\": la S lunga parte 2 decimi prima del tempo dichiarato e non viene tagliata; l'appoggio e' sulla vocale");
+            check (near (ms (slow->start), 565) && near (ms (slow->anchor), 810), "\"slow\": inizio sulla S, appoggio sulla vocale");
+            check (near (ms (fre->start), 1875) && near (ms (fre->anchor), 2180), "\"Freedom\" dopo la pausa: inizio sulla F, appoggio sulla vocale");
+        }
+        auto r2 = mapClip ("r2");      // dialogo: la seconda voce e' dichiarata quasi mezzo secondo prima di dove suona
+        auto* im = find (r2, "I'm"); auto* still = find (r2, "still");
+        check (r2.size() == 6 && im && still, "dialogo vero: 6 parole, le due battute non si incollano");
+        if (im && still)
+        {
+            std::cout << "  I'm: inizio " << ms (im->start) << " ms (ElevenLabs dichiarava 1120)   still: " << ms (still->start) << " / " << ms (still->anchor) << std::endl;
+            check (near (ms (im->start), 1580), "dialogo vero: la seconda voce viene trovata dove suona davvero, non dove era dichiarata");
+            check (near (ms (still->start), 435) && near (ms (still->anchor), 590), "\"still\": la S prima della T resta con la parola");
+        }
+        auto c3 = mapClip ("c3");      // dialogo a 4 battute con [laughs]
+        auto* laugh = find (c3, "(laughs)"); auto* thats = find (c3, "That's"); auto* stop = find (c3, "stop"); auto* kick = find (c3, "kick");
+        check (c3.size() == 17 && laugh && thats && stop && kick, "dialogo vero a 4 battute: 16 parole + la risata come fetta a se'");
+        if (laugh && thats && stop && kick)
+        {
+            check (near (ms (laugh->start), 970) && near (ms (thats->start), 1820), "la risata finisce dove comincia \"That's\"");
+            check (near (ms (kick->start), 2265) && near (ms (kick->anchor), 2315), "\"kick\": inizio sullo scoppio della K");
+            check (near (ms (stop->start), 5855) && near (ms (stop->anchor), 6035), "\"stop\" (dichiarato 3 decimi dopo): ritrovato con la sua S");
+        }
+        auto c1 = mapClip ("c1");      // voce roca da predicatore
+        auto* some = find (c1, "Somebody"); auto* where = find (c1, "where");
+        check (c1.size() == 18 && some && where && near (ms (some->start), 125) && near (ms (some->anchor), 350) && near (ms (where->anchor), 2260),
+               "voce roca da predicatore: 18 parole, attacchi giusti");
+        bool ordered = true;
+        for (auto* v : { &r1, &r2, &c1, &c3 })
+            for (size_t i = 0; i < v->size(); ++i)
+            {
+                const auto& w = (*v)[i];
+                ordered = ordered && w.start <= w.anchor && w.anchor < w.end && (i == 0 || w.start >= (*v)[i - 1].end - 1);
+            }
+        check (ordered, "parole in ordine, senza sovrapposizioni, appoggio sempre dentro la parola");
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== MOTORE: L'APPOGGIO SUL BEAT ==" << std::endl;
+    {
+        // parole fatte di un soffio piano (la consonante, 100 ms) e poi un tono forte (la vocale): sul beat deve cadere il tono
+        const double sr = 48000.0, pre = 0.100, tone = 0.12, gap = 0.03;
+        Take::Ptr t = new Take();
+        const int n = 8, pl = (int) (pre * sr), tl = (int) (tone * sr), gl = (int) (gap * sr);
+        t->audio.setSize (1, n * (pl + tl + gl) + 4800); t->audio.clear();
+        auto* d = t->audio.getWritePointer (0);
+        juce::Random rng (5);
+        for (int w = 0; w < n; ++w)
+        {
+            const int a = w * (pl + tl + gl);
+            for (int i = 0; i < pl; ++i) d[a + i] = 0.02f * (rng.nextFloat() * 2.0f - 1.0f);
+            for (int i = 0; i < tl; ++i)
+            {
+                const double x = (double) i / sr;
+                d[a + pl + i] = (float) (0.6 * juce::jmin (1.0, x / 0.002) * juce::jmin (1.0, (tone - x) / 0.02) * std::sin (juce::MathConstants<double>::twoPi * 220.0 * x));
+            }
+            Word wd; wd.start = a; wd.anchor = a + pl; wd.end = a + pl + tl + gl; wd.text = "w" + juce::String (w + 1); wd.sentenceEnd = w == n - 1;
+            t->words.push_back (wd);
+        }
+        t->buildPhrases();
+        PlaySettings ps; ps.mode = modeFlow; ps.gate = 0.8f; ps.rate = 1; ps.accent = 0.0f;
+        auto names = patternNames();
+
+        ps.pattern = names.indexOf ("STRAIGHT 8");
+        auto out = runEngine (*t, ps, 120.0, 2.4, 60);
+        auto on = onsetsOf (out, sr, 0.2f);                      // solo i toni forti
+        std::vector<double> got (on.begin() + (on.empty() ? 0 : 1), on.end()), exp;
+        for (int i = 1; i < n; ++i) exp.push_back (0.25 * i);
+        std::cout << "  STRAIGHT 8: " << on.size() << " vocali; la prima a " << juce::String (on.empty() ? -1.0 : on[0] * 1000.0, 1)
+                  << " ms, le altre fuori griglia al massimo " << juce::String (maxGridError (got, exp) * 1000.0, 2) << " ms" << std::endl;
+        check ((int) on.size() == n && maxGridError (got, exp) < 0.003, "FLOW: dalla seconda parola in poi la vocale cade esatta sul passo");
+        check (! on.empty() && on[0] > 0.050 && on[0] < 0.068, "FLOW: la prima parola (nessun anticipo possibile) tiene 60 ms di attacco");
+        // il soffio si sente prima del passo?
+        bool pickup = true;
+        for (int i = 1; i < n; ++i) pickup = pickup && out.getMagnitude (0, (int) ((0.25 * i - 0.06) * sr), (int) (0.04 * sr)) > 0.008f;
+        check (pickup, "FLOW: la consonante suona prima del passo, per intero");
+
+        ps.pattern = names.indexOf ("SIXTEENS");
+        out = runEngine (*t, ps, 120.0, 1.4, 60);
+        on = onsetsOf (out, sr, 0.2f);
+        got.assign (on.begin() + (on.empty() ? 0 : 1), on.end()); exp.clear();
+        for (int i = 1; i < n; ++i) exp.push_back (0.125 * i);
+        std::cout << "  SIXTEENS: " << on.size() << " vocali, fuori griglia al massimo " << juce::String (maxGridError (got, exp) * 1000.0, 2) << " ms" << std::endl;
+        check ((int) on.size() == n && maxGridError (got, exp) < 0.003, "FLOW fitto (sedicesimi): l'attacco si accorcia ma la vocale resta sul passo");
+
+        ps.pattern = names.indexOf ("NATURAL 1/16");
+        out = runEngine (*t, ps, 120.0, 2.6, 60);
+        on = onsetsOf (out, sr, 0.2f);
+        double offGrid = 0;
+        for (size_t i = 1; i < on.size(); ++i) { const double q = on[i] / 0.125; offGrid = juce::jmax (offGrid, std::abs (q - std::round (q)) * 0.125); }
+        check ((int) on.size() == n && offGrid < 0.003, "NATURAL: il fraseggio resta, le vocali vanno sui sedicesimi");
     }
 
     //----------------------------------------------------------------------------------
@@ -482,10 +661,26 @@ int main (int argc, char** argv)
         }
 
         // dialogo a due voci
-        p.script.text = "A: [low] What do you call this?\nB: Freedom.\nA: Where did you get it?\nB: It was in the room when I came in.";
+        p.script.text = "A: [low] What do you call this?\nB: Freedom\nA: Where did you get it?\nB: It was in the room when I came in.";
         p.voiceB = p.myVoices[1];
         p.talk(); waitIdle (p);
         check (p.takes.size() == 2 && p.takes.getLast()->words.size() == 20, "dialogo A/B: take creato con " + juce::String ((int) p.takes.getLast()->words.size()) + " parole");
+        if (p.takes.size() == 2)
+        {
+            // le battute arrivano attaccate ("...FreedomWhere...") e con pause non dichiarate fra le voci: i tagli devono reggere
+            auto t = p.takes.getLast();
+            juce::String got; for (auto& w : t->words) got << w.text << " ";
+            check (got.contains ("Freedom Where did"), "dialogo: le battute senza punto finale non si incollano (" + got.trim() + ")");
+            auto on = onsetsOf (t->audio, 48000.0, 0.03f);
+            double worst = 0; int matched = 0;
+            for (auto& w : t->words)
+            {
+                double best = 1.0; for (auto o : on) best = juce::jmin (best, std::abs (o - (double) w.start / 48000.0));
+                if (best < 0.06) { ++matched; worst = juce::jmax (worst, best); }
+            }
+            std::cout << "  dialogo, confini parola: " << matched << " su " << t->words.size() << ", scarto massimo " << juce::String (worst * 1000.0, 1) << " ms" << std::endl;
+            check (matched >= (int) t->words.size() - 1 && worst < 0.03, "dialogo: i tagli cadono sugli attacchi anche con le pause non dichiarate fra le voci");
+        }
         check (p.takes.getLast()->voiceName.contains ("Odessa"), "dialogo: usate tutte e due le voci");
 
         // voce senza tempi → ripiego sulla strada semplice, parole stimate

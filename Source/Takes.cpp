@@ -63,8 +63,8 @@ juce::var Take::toJson() const
     for (auto& w : words)
     {
         auto* wo = new juce::DynamicObject();
-        wo->setProperty ("s", w.start); wo->setProperty ("e", w.end); wo->setProperty ("t", w.text);
-        wo->setProperty ("f", (w.sentenceEnd ? 1 : 0) | (w.clauseEnd ? 2 : 0));
+        wo->setProperty ("s", w.start); wo->setProperty ("e", w.end); wo->setProperty ("a", w.anchor); wo->setProperty ("t", w.text);
+        wo->setProperty ("f", (w.sentenceEnd ? 1 : 0) | (w.clauseEnd ? 2 : 0) | (w.clear ? 4 : 0));
         ws.add (juce::var (wo));
     }
     o->setProperty ("words", ws);
@@ -83,7 +83,8 @@ void Take::fromJson (const juce::var& v)
         for (auto& wv : *arr)
         {
             Word w; w.start = (int) wv["s"]; w.end = (int) wv["e"]; w.text = wv["t"].toString();
-            const int f = (int) wv["f"]; w.sentenceEnd = (f & 1) != 0; w.clauseEnd = (f & 2) != 0;
+            const int f = (int) wv["f"]; w.sentenceEnd = (f & 1) != 0; w.clauseEnd = (f & 2) != 0; w.clear = (f & 4) != 0;
+            w.anchor = wv.hasProperty ("a") ? juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), (int) wv["a"]) : -1;
             if (w.end > w.start) words.push_back (w);
         }
 }
@@ -108,9 +109,22 @@ bool decode (const juce::MemoryBlock& data, const juce::String& hint, juce::Audi
         return true;
     }
 
-    juce::AudioFormatManager fm;
-    fm.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (std::make_unique<juce::MemoryInputStream> (data, false)));
+    std::unique_ptr<juce::AudioFormatReader> reader;
+   #if JUCE_USE_MP3AUDIOFORMAT
+    if (hint.startsWith ("mp3"))
+    {
+        // l'mp3 di ElevenLabs si legge sempre con lo stesso decoder (quello di JUCE), su ogni sistema: così il suo
+        // ritardo è noto e fisso (1105 campioni) e i tempi delle parole tornano. Il decoder del Mac ne avrebbe un altro.
+        juce::MP3AudioFormat mp3;
+        reader.reset (mp3.createReaderFor (new juce::MemoryInputStream (data, false), true));
+    }
+   #endif
+    if (reader == nullptr)
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        reader.reset (fm.createReaderFor (std::make_unique<juce::MemoryInputStream> (data, false)));
+    }
     if (reader == nullptr || reader->lengthInSamples <= 0)
     {
         error = "Could not read the audio that came back (" + juce::String ((int) data.getSize()) + " bytes).";
@@ -167,36 +181,67 @@ std::vector<float> envelope (const juce::AudioBuffer<float>& mono, int hop)
 }
 
 //======================================================================================
-std::vector<Word> wordsFromAlignment (const Alignment& al, double sr, int numSamples)
+/** Un tag fra parentesi che produce un suono (una risata, un sospiro) e non uno stile di lettura. */
+static bool isSoundTag (const juce::String& tagText)
 {
-    std::vector<Word> out;
+    static const char* const stems[] = { "laugh", "chuckl", "giggl", "snicker", "sigh", "exhal", "inhal", "gasp", "cough", "throat", "sob",
+                                         "moan", "groan", "grunt", "snort", "sniff", "yawn", "gulp", "whistl", "applau", "clap", "scoff", "tsk" };
+    static const char* const whole[] = { "cry", "cries", "crying", "hum", "hums", "humming" };
+    juce::StringArray toks;
+    toks.addTokens (tagText.toLowerCase(), " ,.;:-_/", "");
+    for (auto& t : toks)
+    {
+        if (t.isEmpty()) continue;
+        for (auto* st : stems) if (t.startsWith (st)) return true;
+        for (auto* w : whole)  if (t == w) return true;
+        if (t.startsWith ("breath") && t != "breathy") return true;
+    }
+    return false;
+}
+
+std::vector<DeclaredWord> declaredWords (const Alignment& al)
+{
+    std::vector<DeclaredWord> out;
     if (! al.isValid()) return out;
 
     int depth = 0;
-    bool open = false;
-    Word cur; double t0 = 0, t1 = 0; bool hasChar = false;
+    bool open = false, hasChar = false;
+    DeclaredWord cur;
+    juce::String tagText; double tagStart = 0;
 
     auto flush = [&]
     {
-        if (open && hasChar && t1 > t0 + 0.012)
-        {
-            cur.start = juce::jlimit (0, numSamples, (int) std::lround (t0 * sr));
-            cur.end   = juce::jlimit (0, numSamples, (int) std::lround (t1 * sr));
-            if (cur.end > cur.start + 32) out.push_back (cur);
-        }
-        open = false; hasChar = false; cur = Word();
+        if (open && hasChar && cur.end > cur.start + 0.012) out.push_back (cur);
+        open = false; hasChar = false; cur = DeclaredWord();
     };
 
     for (int i = 0; i < al.chars.size(); ++i)
     {
         const auto& s = al.chars[i];
         const double a = al.starts[(size_t) i], b = al.ends[(size_t) i];
+
+        // nei dialoghi: qui comincia la battuta di un'altra voce
+        if (i > 0 && std::find (al.lineStarts.begin(), al.lineStarts.end(), i) != al.lineStarts.end())
+        {
+            flush();
+            if (! out.empty()) { out.back().sentenceEnd = true; out.back().clauseEnd = false; }
+        }
+
         for (auto p = s.getCharPointer(); ! p.isEmpty(); ++p)
         {
             const auto c = *p;
-            if (c == '[') { flush(); ++depth; continue; }
-            if (c == ']') { depth = juce::jmax (0, depth - 1); continue; }
-            if (depth > 0) continue;
+            if (c == '[') { flush(); if (++depth == 1) { tagText.clear(); tagStart = a; } continue; }
+            if (c == ']')
+            {
+                depth = juce::jmax (0, depth - 1);
+                if (depth == 0 && isSoundTag (tagText) && b > tagStart + 0.05)
+                {
+                    DeclaredWord w; w.text = "(" + tagText.trim() + ")"; w.start = tagStart; w.end = b; w.sound = true;
+                    out.push_back (w);
+                }
+                continue;
+            }
+            if (depth > 0) { tagText << juce::String::charToString (c); continue; }
 
             if (juce::CharacterFunctions::isWhitespace (c)) { flush(); continue; }
 
@@ -205,8 +250,8 @@ std::vector<Word> wordsFromAlignment (const Alignment& al, double sr, int numSam
             if (wc || (joiner && hasChar))
             {
                 open = true;
-                if (! hasChar) { hasChar = true; t0 = a; t1 = b; }
-                else           t1 = juce::jmax (t1, b);
+                if (! hasChar) { hasChar = true; cur.start = a; cur.end = b; }
+                else           cur.end = juce::jmax (cur.end, b);
                 cur.text << juce::String::charToString (c);
             }
             else if (joiner)
@@ -227,7 +272,22 @@ std::vector<Word> wordsFromAlignment (const Alignment& al, double sr, int numSam
         }
     }
     flush();
+    if (! out.empty()) out.back().sentenceEnd = true;
+    return out;
+}
 
+std::vector<Word> wordsFromAlignment (const Alignment& al, double sr, int numSamples)
+{
+    std::vector<Word> out;
+    for (auto& d : declaredWords (al))
+    {
+        if (d.sound) continue;
+        Word w; w.text = d.text; w.sentenceEnd = d.sentenceEnd; w.clauseEnd = d.clauseEnd;
+        w.start = juce::jlimit (0, numSamples, (int) std::lround (d.start * sr));
+        w.end   = juce::jlimit (0, numSamples, (int) std::lround (d.end * sr));
+        w.anchor = w.start;
+        if (w.end > w.start + 32) out.push_back (w);
+    }
     // in ordine e senza sovrapposizioni
     std::sort (out.begin(), out.end(), [] (const Word& x, const Word& y) { return x.start < y.start; });
     for (size_t i = 1; i < out.size(); ++i)
@@ -400,48 +460,438 @@ void snapWordsToValleys (std::vector<Word>& words, const juce::AudioBuffer<float
     }
 }
 
-/** Di quanto (in secondi) i tempi dichiarati sono in anticipo o in ritardo rispetto all'audio.
-    Si confronta "dove dovrebbe esserci voce" con "dove c'è davvero": le pause fra le frasi fanno da riferimento. */
-static double alignmentOffset (const Alignment& al, const juce::AudioBuffer<float>& mono, double sr)
+//======================================================================================
+// LA MAPPA DELLE PAROLE
+//
+// I tempi che ElevenLabs dichiara sono approssimativi: stanno vicino all'attacco della vocale, non
+// all'inizio vero della parola (una "s" lunga può cominciare due decimi prima), e nei dialoghi le
+// pause fra le voci non tornano. Qui si parte dal suono: dove c'è voce e dove c'è silenzio (le
+// "isole"), quali parole stanno in quale isola, e per ogni parola tre punti:
+//   inizio   – dove comincia davvero a suonare (consonante compresa)
+//   appoggio – dove attacca la voce piena: è il punto che va messo sul beat
+//   fine
+//======================================================================================
+Profile makeProfile (const juce::AudioBuffer<float>& mono, double sr)
 {
-    const int hop = juce::jmax (8, (int) (sr * 0.0025));
-    auto env = audio::envelope (mono, hop);
-    if (env.size() < 40 || ! al.isValid()) return 0.0;
-    float peak = 0; for (auto e : env) peak = juce::jmax (peak, e);
-    if (peak < 1.0e-5f) return 0.0;
-    const int n = (int) env.size();
-    std::vector<float> voiced ((size_t) n), mask ((size_t) n, -1.0f);
-    for (int i = 0; i < n; ++i) voiced[(size_t) i] = env[(size_t) i] > peak * 0.04f ? 1.0f : -1.0f;
+    Profile p;
+    const int n = mono.getNumSamples();
+    const int hop = juce::jmax (16, (int) std::lround (sr * 0.005));
+    p.hop = (double) hop / sr;
+    if (n < hop) return p;
+    auto* d = mono.getReadPointer (0);
+    const double a = 1.0 - std::exp (-2.0 * juce::MathConstants<double>::pi * 900.0 / sr);
+    double y1 = 0, y2 = 0;
+    p.bb.reserve ((size_t) (n / hop)); p.lo.reserve ((size_t) (n / hop));
+    for (int i = 0; i + hop <= n; i += hop)
+    {
+        double s = 0, sl = 0;
+        for (int k = 0; k < hop; ++k)
+        {
+            const double x = d[i + k];
+            y1 += a * (x - y1); y2 += a * (y1 - y2);
+            s += x * x; sl += y2 * y2;
+        }
+        p.bb.push_back ((float) std::sqrt (s / hop));
+        p.lo.push_back ((float) std::sqrt (sl / hop));
+    }
+    return p;
+}
 
-    // maschera dai tempi: +1 dentro le parole (i tag fra parentesi non contano)
-    int depth = 0; bool any = false;
-    for (int i = 0; i < al.chars.size(); ++i)
+namespace
+{
+struct Island { int a = 0, b = 0; };
+struct Group  { int j0 = 0, j1 = 0, w0 = 0, w1 = 0; };
+
+std::vector<float> smooth3 (const std::vector<float>& x)
+{
+    const int n = (int) x.size();
+    std::vector<float> o ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        o[(size_t) i] = (x[(size_t) juce::jmax (0, i - 1)] + x[(size_t) i] + x[(size_t) juce::jmin (n - 1, i + 1)]) / 3.0f;
+    return o;
+}
+
+float percentile (std::vector<float> v, double p)
+{
+    if (v.empty()) return 0.0f;
+    std::sort (v.begin(), v.end());
+    return v[(size_t) juce::jlimit (0, (int) v.size() - 1, (int) (p * (double) (v.size() - 1)))];
+}
+
+float maxOf (const std::vector<float>& v, int a, int b)      // [a, b)
+{
+    float m = 0.0f;
+    a = juce::jmax (0, a); b = juce::jmin ((int) v.size(), b);
+    for (int i = a; i < b; ++i) m = juce::jmax (m, v[(size_t) i]);
+    return m;
+}
+
+int argMin (const std::vector<float>& v, int a, int b)       // [a, b]
+{
+    a = juce::jlimit (0, (int) v.size() - 1, a); b = juce::jlimit (a, (int) v.size() - 1, b);
+    int best = a;
+    for (int i = a; i <= b; ++i) if (v[(size_t) i] < v[(size_t) best]) best = i;
+    return best;
+}
+
+std::vector<Island> findIslands (const std::vector<float>& bb, double hop, float& thr, float& ref)
+{
+    std::vector<Island> isl;
+    thr = 0; ref = 0;
+    const float peak = maxOf (bb, 0, (int) bb.size());
+    if (peak <= 0.0f) return isl;
+    std::vector<float> loud;
+    for (auto v : bb) if (v > peak * 0.02f) loud.push_back (v);
+    ref = loud.empty() ? peak : percentile (loud, 0.9);
+    const float floor = percentile (bb, 0.10);
+    thr = juce::jmin (juce::jmax (ref * 0.0125f, floor * 2.2f), ref * 0.06f);
+    const int gap = (int) std::lround (0.130 / hop);
+    int a = -1, last = -1;
+    for (int i = 0; i < (int) bb.size(); ++i)
     {
-        const auto c = al.chars[i].isEmpty() ? (juce::juce_wchar) ' ' : al.chars[i][0];
-        if (c == '[') { ++depth; continue; }
-        if (c == ']') { depth = juce::jmax (0, depth - 1); continue; }
-        if (depth > 0 || ! isWordChar (c)) continue;
-        const int a = (int) (al.starts[(size_t) i] * sr / hop), b = (int) (al.ends[(size_t) i] * sr / hop);
-        for (int f = juce::jmax (0, a); f <= b && f < n; ++f) { mask[(size_t) f] = 1.0f; any = true; }
+        if (bb[(size_t) i] > thr) { if (a < 0) a = i; last = i; }
+        else if (a >= 0 && i - last >= gap) { isl.push_back ({ a, last + 1 }); a = -1; }
     }
-    if (! any) return 0.0;
-    // le pause brevi fra parole legate restano "voce": si chiudono i buchi sotto i 60 ms
+    if (a >= 0) isl.push_back ({ a, last + 1 });
+    std::vector<Island> keep;
+    for (auto& x : isl)
+        if ((double) (x.b - x.a) * hop >= 0.04 || maxOf (bb, x.a, x.b) > ref * 0.25f) keep.push_back (x);
+    return keep;
+}
+
+/** A ogni isola un gruppo di parole consecutive (anche nessuna: un respiro, un rumore). */
+std::vector<Group> assignWords (const std::vector<DeclaredWord>& words, const std::vector<Island>& isl, double hop)
+{
+    const int N = (int) words.size(), M = (int) isl.size();
+    std::vector<Group> groups;
+    if (N == 0 || M == 0) return groups;
+    const double INF = 1.0e18;
+    std::vector<double> A ((size_t) M), B ((size_t) M);
+    for (int j = 0; j < M; ++j) { A[(size_t) j] = isl[(size_t) j].a * hop; B[(size_t) j] = isl[(size_t) j].b * hop; }
+    const int W = N + 1;
+    std::vector<double> dp ((size_t) ((M + 1) * W), INF), off ((size_t) ((M + 1) * W), 0.0);
+    std::vector<int> backJ ((size_t) ((M + 1) * W), -1), backI ((size_t) ((M + 1) * W), -1);
+    auto at = [W] (int j, int i) { return (size_t) (j * W + i); };
+    dp[at (0, 0)] = 0.0;
+
+    auto splitCost = [&] (int k)        // un confine di isola dopo la parola k (1..N)
     {
-        const int close = (int) (0.06 * sr / hop);
-        int lastOn = -1000;
-        for (int f = 0; f < n; ++f)
-            if (mask[(size_t) f] > 0) { if (f - lastOn <= close) for (int k = lastOn + 1; k < f; ++k) mask[(size_t) k] = 1.0f; lastOn = f; }
-    }
-    const int minLag = (int) (-0.06 * sr / hop), maxLag = (int) (0.16 * sr / hop);
-    double best = -1.0e18; int bestLag = 0;
-    for (int lag = minLag; lag <= maxLag; ++lag)
+        if (k >= N) return 0.0;
+        const auto& w = words[(size_t) (k - 1)];
+        if (w.sentenceEnd) return 0.0;
+        if (w.clauseEnd)   return 0.03;
+        return (words[(size_t) k].start - w.end) > 0.25 ? 0.02 : 0.16;
+    };
+
+    for (int j = 0; j <= M; ++j)
+        for (int i = 0; i <= N; ++i)
+        {
+            const double cur = dp[at (j, i)];
+            if (cur >= INF) continue;
+            if (j < M)
+            {
+                const double c = cur + 0.05 + 0.6 * (B[(size_t) j] - A[(size_t) j]);
+                if (c < dp[at (j + 1, i)]) { dp[at (j + 1, i)] = c; off[at (j + 1, i)] = off[at (j, i)]; backJ[at (j + 1, i)] = j; backI[at (j + 1, i)] = i; }
+            }
+            for (int m = 1; m <= 2; ++m)
+            {
+                if (j + m > M) break;
+                double extra = 0.0;
+                if (m == 2)
+                {
+                    const double g = A[(size_t) (j + 1)] - B[(size_t) j];
+                    if (g > 0.35) break;
+                    extra = 0.03 + 0.5 * g;
+                }
+                const double a = A[(size_t) j], b = B[(size_t) (j + m - 1)], D = b - a;
+                double join = 0.0;
+                for (int k = i + 1; k <= N; ++k)
+                {
+                    if (k - 2 >= i)
+                    {
+                        // la pausa dichiarata fra le parole k-2 e k-1 (dentro il gruppo) che l'audio non mostra
+                        const auto& w = words[(size_t) (k - 2)];
+                        const double gapd = words[(size_t) (k - 1)].start - w.end;
+                        if (w.sentenceEnd) join += 0.04;
+                        if (gapd > 0.30)   join += 0.5 * (gapd - 0.30);
+                    }
+                    const double S = words[(size_t) (k - 1)].end - words[(size_t) i].start;
+                    if (S > D + 1.5) break;
+                    const double cd = S > D + 0.08 ? 2.5 * (S - D - 0.08) : 0.35 * juce::jmax (0.0, D - S - 0.30);
+                    const double no = a - words[(size_t) i].start;
+                    const double co = 0.4 * juce::jmin (1.0, juce::jmax (0.0, std::abs (no - off[at (j, i)]) - 0.12));
+                    const double c = cur + extra + cd + co + splitCost (k) + join;
+                    if (c < dp[at (j + m, k)]) { dp[at (j + m, k)] = c; off[at (j + m, k)] = no; backJ[at (j + m, k)] = j; backI[at (j + m, k)] = i; }
+                }
+            }
+        }
+
+    if (dp[at (M, N)] >= INF) { groups.push_back ({ 0, M - 1, 0, N - 1 }); return groups; }
+    int j = M, i = N;
+    while (! (j == 0 && i == 0))
     {
-        double sc = 0;
-        for (int f = 0; f < n; ++f) { const int m = f - lag; sc += (double) voiced[(size_t) f] * (m >= 0 && m < n ? mask[(size_t) m] : -1.0f); }
-        sc -= 0.0005 * std::abs (lag) * n;       // a parità, lo scarto più piccolo
-        if (sc > best) { best = sc; bestLag = lag; }
+        const int pj = backJ[at (j, i)], pi = backI[at (j, i)];
+        if (pj < 0) break;
+        if (pi < i) groups.push_back ({ pj, j - 1, pi, i - 1 });
+        j = pj; i = pi;
     }
-    return (double) bestLag * hop / sr;
+    std::reverse (groups.begin(), groups.end());
+    return groups;
+}
+
+juce::String lettersOf (const juce::String& word)
+{
+    juce::String o;
+    const auto lower = word.toLowerCase();
+    for (auto p = lower.getCharPointer(); ! p.isEmpty(); ++p)
+        if (juce::CharacterFunctions::isLetter (*p)) o << juce::String::charToString (*p);
+    return o;
+}
+bool startsUnvoiced (const juce::String& w) { return w.isNotEmpty() && juce::String ("sfhckptqxjzv").containsChar (w[0]); }      // comincia con un soffio o uno scoppio
+bool endsUnvoiced (const juce::String& w)
+{
+    if (w.isEmpty()) return false;
+    if (juce::String ("sfkptxz").containsChar (w.getLastCharacter())) return true;
+    for (auto* e : { "ce", "se", "fe", "ke", "pe", "te", "th", "sh", "ch", "ge", "ze" }) if (w.endsWith (e)) return true;
+    return false;
+}
+bool startsSCluster (const juce::String& w) { return w.length() >= 2 && w[0] == 's' && juce::String ("tpkcq").containsChar (w[1]); }
+
+/** Gli attacchi di voce fra i frame a e b: la banda bassa sale di almeno 6 dB in 30 ms e arriva
+    a un quarto del suo massimo lì vicino (una vocale, o una consonante sonora). */
+std::vector<int> voiceOnsets (const std::vector<float>& bb, const std::vector<float>& lo, int a, int b, double hop, float ref)
+{
+    std::vector<int> ev;
+    const int n = (int) bb.size();
+    auto F = [hop] (double t) { return (int) std::lround (t / hop); };
+    const int k150 = F (0.15), k40 = F (0.04), k25 = F (0.025), k60 = F (0.06);
+    for (int f = juce::jmax (0, a); f < juce::jmin (n, b); ++f)
+    {
+        const float pk = maxOf (lo, f, f + k150);
+        const float before = maxOf (lo, juce::jmax (0, f - k40), juce::jmax (1, f - k25 + 1));
+        float ratio = 0.0f;
+        for (int g = f; g < juce::jmin (n, f + 3); ++g) ratio = juce::jmax (ratio, lo[(size_t) g] / juce::jmax (bb[(size_t) g], 1.0e-9f));
+        if (pk > 0.0f && lo[(size_t) f] >= 0.25f * pk && pk > 0.03f * ref && before < 0.5f * lo[(size_t) f] && ratio >= 0.4f)
+            if (ev.empty() || f - ev.back() > k60) ev.push_back (f);
+    }
+    return ev;
+}
+}
+
+std::vector<Word> mapWords (const std::vector<DeclaredWord>& words, const Profile& prof, double sr, int numSamples)
+{
+    std::vector<Word> out;
+    const int n = (int) prof.bb.size();
+    if (words.empty() || n < 8 || prof.lo.size() != prof.bb.size()) return out;
+    const double hop = prof.hop;
+    const auto bb = smooth3 (prof.bb), lo = smooth3 (prof.lo);
+    float thr = 0, ref = 0;
+    const auto isl = findIslands (bb, hop, thr, ref);
+    const auto groups = assignWords (words, isl, hop);
+    if (groups.empty()) return out;
+    auto F = [hop] (double t) { return (int) std::lround (t / hop); };
+    const int hopS = juce::jmax (1, (int) std::lround (hop * sr));
+
+    for (auto& g : groups)
+    {
+        const int a = isl[(size_t) g.j0].a, b = isl[(size_t) g.j1].b;
+        const double A = a * hop, Bt = b * hop;
+        const int nxt = g.j1 + 1 < (int) isl.size() ? isl[(size_t) (g.j1 + 1)].a : n;
+        const int K = g.w1 - g.w0 + 1;
+        auto W = [&] (int q) -> const DeclaredWord& { return words[(size_t) (g.w0 + q)]; };
+
+        // i tempi dichiarati, portati dentro l'isola (si correggono solo gli scarti grossi)
+        const double s0 = W (0).start;
+        const double e1 = W (K - 1).start + juce::jmin (0.25, W (K - 1).end - W (K - 1).start);
+        const double shift = s0 < A - 0.15 ? (A - s0) : (s0 > A + 0.45 ? (A + 0.30) - s0 : 0.0);
+        double scale = 1.0;
+        if (e1 + shift > Bt + 0.15 && e1 > s0) scale = juce::jmax (0.5, (Bt + 0.05 - (s0 + shift)) / (e1 - s0));
+        std::vector<double> ds ((size_t) K), de ((size_t) K);
+        for (int q = 0; q < K; ++q)
+        {
+            ds[(size_t) q] = s0 + shift + (W (q).start - s0) * scale;
+            de[(size_t) q] = s0 + shift + (W (q).end - s0) * scale;
+        }
+
+        const auto ev = voiceOnsets (bb, lo, a, b, hop, ref);
+
+        // l'appoggio di ogni parola: l'attacco di voce più vicino al tempo dichiarato
+        std::vector<int> anchors ((size_t) K), starts ((size_t) K);
+        std::vector<bool> clear ((size_t) K, false);
+        int prevAnchor = a - 100;
+        for (int q = 0; q < K; ++q)
+        {
+            int best = -1;
+            if (! W (q).sound)
+            {
+                if (q == 0 && std::abs (shift) > 1.0e-9)
+                {
+                    for (auto f : ev) if (f <= F (A + 0.30)) { best = f; break; }
+                }
+                else
+                {
+                    // un attacco che cade dentro la parola prima (per come è dichiarata) è una sua sillaba, non questa parola
+                    const int f0 = q == 0 ? a : juce::jmax (F (ds[(size_t) q] - 0.20), F (de[(size_t) (q - 1)] - 0.03), prevAnchor + F (0.06));
+                    const int f1 = q == 0 ? F (juce::jmax (ds[(size_t) q], A) + 0.14) : F (ds[(size_t) q] + 0.14);
+                    double bd = 1.0e9;
+                    for (auto f : ev)
+                        if (f >= f0 && f <= f1)
+                        {
+                            const double d = std::abs (f * hop - (ds[(size_t) q] + 0.03));
+                            if (d < bd) { bd = d; best = f; }
+                        }
+                }
+            }
+            if (best >= 0) { anchors[(size_t) q] = best; clear[(size_t) q] = true; }
+            else           anchors[(size_t) q] = juce::jmin (juce::jmax (F (ds[(size_t) q]), juce::jmax (a, prevAnchor + F (0.04))), b - 1);
+            prevAnchor = anchors[(size_t) q];
+        }
+
+        // la prima parola del gruppo: dall'attacco dell'isola. Tornando indietro dall'appoggio ci si ferma
+        // al primo silenzio di almeno 50 ms (un colpo di labbra o un respiro staccato restano fuori)
+        int first = juce::jmax (0, a - 1);
+        if (anchors[0] > a)
+        {
+            int f = anchors[0], quiet = 0;
+            while (f > a)
+            {
+                --f;
+                quiet = bb[(size_t) f] <= thr ? quiet + 1 : 0;
+                if (quiet * hop >= 0.05) { first = f + quiet - 1; break; }
+            }
+            if ((anchors[0] - first) * hop > 0.35) first = argMin (bb, anchors[0] - F (0.35), anchors[0] - 1);
+        }
+        starts[0] = first;
+
+        for (int q = 1; q < K; ++q)
+        {
+            const int pa = anchors[(size_t) (q - 1)], ca = anchors[(size_t) q];
+            // i tempi dichiarati sono quasi sempre in ritardo sull'inizio vero (fino a 2 decimi), quasi mai in anticipo:
+            // si cerca indietro fino a 220 ms; avanti solo se manca un appoggio chiaro, e di poco
+            const int r0 = juce::jmax (pa + F (0.04), F (ds[(size_t) q] - 0.22));
+            const int r1 = clear[(size_t) q] ? ca - 1 : juce::jmin (b - 2, F (ds[(size_t) q] + 0.04));
+            int bound = -1;
+            const auto cw = lettersOf (W (q).text), pw = lettersOf (W (q - 1).text);
+            const bool lexical = ! W (q).sound && ! W (q - 1).sound;
+
+            if (r1 > r0)
+            {
+                // 1) un silenzio vero fra le due parole (la chiusura di una t, di una p, di una k)
+                int cand = -1; double cs = -1.0e9;
+                for (int f = juce::jmax (1, r0); f <= r1; ++f)
+                    if (bb[(size_t) f] <= bb[(size_t) (f - 1)] && bb[(size_t) f] <= bb[(size_t) juce::jmin (n - 1, f + 1)])
+                    {
+                        const float side = juce::jmin (maxOf (bb, pa, f + 1), maxOf (bb, f, juce::jmax (ca, f) + F (0.06)));
+                        if (side > 0.0f && bb[(size_t) f] <= 0.30f * side)
+                        {
+                            const double depth = juce::jmin (30.0, 20.0 * std::log10 ((double) side / juce::jmax ((double) bb[(size_t) f], 1.0e-6)));   // oltre i 30 dB un silenzio vale l'altro
+                            const double sc = depth - 40.0 * std::abs (f * hop - ds[(size_t) q]);
+                            if (sc > cs) { cs = sc; cand = f; }
+                        }
+                    }
+                if (cand >= 0)
+                {
+                    const float lim = juce::jmax (2.0f * bb[(size_t) cand], thr);
+                    int f = cand;
+                    while (f < r1 && bb[(size_t) (f + 1)] <= lim) ++f;
+                    bound = f;
+                    if (lexical && startsSCluster (cw) && (ca - cand) * hop < 0.14)
+                    {
+                        // "st", "sp", "sk": quel silenzio sta dentro la parola, si torna all'inizio della s
+                        int e = cand;
+                        while (e > pa + 1 && bb[(size_t) e] <= lim) --e;
+                        int h = e;
+                        while (h > pa + 1 && bb[(size_t) (h - 1)] > thr && lo[(size_t) (h - 1)] < 0.30f * bb[(size_t) (h - 1)] && (e - h) * hop < 0.30) --h;
+                        if ((e - h) * hop >= 0.03) bound = h;
+                    }
+                    else if (lexical && endsUnvoiced (pw) && ! startsUnvoiced (cw))
+                    {
+                        // "it's not", "bass in": dopo quel silenzio c'è ancora il soffio forte che chiude la parola prima
+                        // (una s, il rilascio di una t); la parola nuova, che attacca con la voce, comincia dove il soffio finisce
+                        auto hiss = [&] (int k) { return bb[(size_t) k] > 3.0f * thr && lo[(size_t) k] < 0.126f * bb[(size_t) k]; };
+                        int runEnd = -1, runLen = 0, cur = 0;
+                        for (int k = bound + 1; k < ca; ++k)
+                        {
+                            if (hiss (k)) { ++cur; if (cur * hop >= 0.04) { runEnd = k; runLen = cur; } }
+                            else cur = 0;
+                        }
+                        juce::ignoreUnused (runLen);
+                        if (runEnd >= 0 && (ca - runEnd) * hop <= 0.09) bound = juce::jmin (ca, runEnd + 1);
+                    }
+                }
+            }
+            if (bound < 0)
+            {
+                // 2) parlato legato: il soffio (s, f, t...) che precede l'appoggio di chi è?
+                auto unv = [&] (int f) { return bb[(size_t) f] > thr && lo[(size_t) f] < 0.30f * bb[(size_t) f]; };
+                int e = ca - 1, skipped = 0;
+                while (e > pa + 1 && ! unv (e) && skipped < 3) { --e; ++skipped; }
+                if (lexical && e > 0 && unv (e))
+                {
+                    int h = e;
+                    while (h > pa + 1 && unv (h - 1) && (e - h) * hop < 0.30) --h;
+                    const bool us = startsUnvoiced (cw), ue = endsUnvoiced (pw);
+                    if ((e - h + 1) * hop >= 0.025)
+                    {
+                        if (us && ! ue)      bound = h;
+                        else if (ue && ! us) bound = e + 1;
+                        else if (us && ue)
+                        {
+                            const double mid = 0.5 * (h + e); double bv = 1.0e18;
+                            for (int f = h; f <= e; ++f)
+                            {
+                                const double v = (double) bb[(size_t) f] * (1.0 + 0.5 * std::abs (f - mid) / juce::jmax (1, e - h));
+                                if (v < bv) { bv = v; bound = f; }
+                            }
+                        }
+                    }
+                }
+                if (bound < 0)
+                {
+                    // 3) nessun appiglio: il tempo dichiarato, nel punto più quieto lì attorno
+                    int f = F (ds[(size_t) q]);
+                    if (clear[(size_t) q]) f = juce::jmin (juce::jmax (f, ca - F (0.09)), ca - F (0.02));
+                    f = juce::jmin (juce::jmax (f, pa + F (0.04)), ca - 1);
+                    const int w = F (0.02);
+                    bound = argMin (bb, juce::jmax (pa + 1, f - w), juce::jmin (ca, f + w));
+                }
+            }
+            if (! clear[(size_t) q]) anchors[(size_t) q] = juce::jmax (ca, juce::jmin (bound, b - 1));
+            starts[(size_t) q] = juce::jmin (juce::jmax (bound, starts[(size_t) (q - 1)] + 2), juce::jmax (starts[(size_t) (q - 1)] + 2, anchors[(size_t) q]));
+        }
+
+        for (int q = 0; q < K; ++q)
+        {
+            const int end = q + 1 < K ? starts[(size_t) (q + 1)] : juce::jmin (b + F (0.06), juce::jmax (b, (b + nxt) / 2), n);
+            Word w;
+            w.text = W (q).text; w.sentenceEnd = W (q).sentenceEnd; w.clauseEnd = W (q).clauseEnd;
+            w.start  = juce::jlimit (0, numSamples, starts[(size_t) q] * hopS);
+            w.end    = juce::jlimit (0, numSamples, end * hopS);
+            w.anchor = juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), juce::jmax (anchors[(size_t) q], starts[(size_t) q]) * hopS);
+            w.clear  = clear[(size_t) q];
+            if (w.end > w.start + 32) out.push_back (w);
+        }
+    }
+    if (! out.empty()) out.back().sentenceEnd = true;
+    return out;
+}
+
+void findAnchors (std::vector<Word>& words, const Profile& prof, double sr)
+{
+    const int n = (int) prof.bb.size();
+    for (auto& w : words) { w.anchor = w.start; w.clear = false; }
+    if (words.empty() || n < 8 || prof.lo.size() != prof.bb.size()) return;
+    const double hop = prof.hop;
+    const auto bb = smooth3 (prof.bb), lo = smooth3 (prof.lo);
+    float thr = 0, ref = 0;
+    findIslands (bb, hop, thr, ref);
+    const int hopS = juce::jmax (1, (int) std::lround (hop * sr));
+    for (auto& w : words)
+    {
+        const int a = w.start / hopS, b = juce::jmin (w.end / hopS, a + (int) std::lround (0.30 / hop));
+        const auto ev = voiceOnsets (bb, lo, a, b, hop, ref);
+        if (! ev.empty()) { w.anchor = juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), ev.front() * hopS); w.clear = true; }
+    }
 }
 
 //======================================================================================
@@ -456,7 +906,8 @@ Take::Ptr buildTake (const juce::MemoryBlock& data, const juce::String& hint, co
     t->sampleRate = 48000.0;
     const double tsr = 48000.0;
     int n = t->audio.getNumSamples();
-    const double codecShift = (al != nullptr && al->isValid()) ? alignmentOffset (*al, t->audio, tsr) : 0.0;
+    // l'mp3 di ElevenLabs (LAME) esce dal decoder 1105 campioni dopo: i tempi dichiarati vanno spostati di altrettanto
+    const double codecDelay = hint.startsWith ("mp3") ? 1105.0 / juce::jmax (8000.0, sr) : 0.0;
     auto* d = t->audio.getWritePointer (0);
 
     // via la continua
@@ -483,21 +934,22 @@ Take::Ptr buildTake (const juce::MemoryBlock& data, const juce::String& hint, co
     n = len;
 
     t->text = text;
+    const auto profile = makeProfile (t->audio, tsr);
     if (al != nullptr && al->isValid())
     {
-        Alignment shifted = *al;
-        const double off = (double) lead / tsr - codecShift;
-        for (auto& s : shifted.starts) s -= off;
-        for (auto& e : shifted.ends)   e -= off;
-        t->words = wordsFromAlignment (shifted, tsr, n);
+        auto decl = declaredWords (*al);
+        const double off = (double) lead / tsr - codecDelay;
+        for (auto& dw : decl) { dw.start -= off; dw.end -= off; }
+        t->words = mapWords (decl, profile, tsr, n);
         t->wordsFromAlignment = t->words.size() >= 1;
     }
     if (t->words.empty())
     {
         t->words = wordsFromEnergy (t->audio, tsr, text);
         t->wordsFromAlignment = false;
+        snapWordsToValleys (t->words, t->audio, tsr);
+        findAnchors (t->words, profile, tsr);
     }
-    snapWordsToValleys (t->words, t->audio, tsr);
     t->buildPhrases();
     t->createdMs = juce::Time::currentTimeMillis();
     t->id = juce::String::toHexString (juce::Random::getSystemRandom().nextInt (0x7fffffff)).paddedLeft ('0', 8);
@@ -576,11 +1028,16 @@ Take::Ptr TakeStore::load (const juce::File& wavFile)
     if (t->id.isEmpty())   t->id = juce::String::toHexString (wavFile.getFullPathName().hashCode()).paddedLeft ('0', 8);
     for (auto& w : t->words) { w.start = juce::jlimit (0, t->length(), w.start); w.end = juce::jlimit (0, t->length(), w.end); }
     t->words.erase (std::remove_if (t->words.begin(), t->words.end(), [] (const Word& w) { return w.end <= w.start; }), t->words.end());
+    bool needAnchors = false;
+    for (auto& w : t->words) needAnchors = needAnchors || w.anchor < 0;          // take salvati da una versione senza appoggi
     if (t->words.empty())
     {
         t->words = wordsFromEnergy (t->audio, 48000.0, t->text);
         snapWordsToValleys (t->words, t->audio, 48000.0);
+        needAnchors = true;
     }
+    if (needAnchors) findAnchors (t->words, makeProfile (t->audio, 48000.0), 48000.0);
+    for (auto& w : t->words) w.anchor = juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), w.anchor);
     t->buildPhrases();
     return t;
 }

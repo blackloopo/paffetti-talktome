@@ -21,7 +21,7 @@ void Engine::reset()
 
 //======================================================================================
 Engine::Voice* Engine::startVoice (const Take* t, int kind, int note, int rStart, int rEnd, double semis,
-                                   float gain, const PlaySettings& ps, int gateSamples)
+                                   float gain, const PlaySettings& ps, int gateSamples, int startAt)
 {
     if (t == nullptr) return nullptr;
     rStart = juce::jlimit (0, t->length(), rStart);
@@ -43,7 +43,13 @@ Engine::Voice* Engine::startVoice (const Take* t, int kind, int note, int rStart
     v->pos = ps.reverse ? (double) (rEnd - 2) : (double) rStart;
     v->gain = gain;
     v->env = 0.0f;
-    v->attInc = 1.0f / (float) (juce::jmax (0.4f, ps.attackMs) * 0.001 * sr);
+    float attackMs = juce::jmax (0.4f, ps.attackMs);
+    if (! ps.reverse && startAt > rStart + 8 && startAt < rEnd - 16)
+    {
+        v->pos = (double) startAt;                    // si entra a metà dell'attacco: un fade un po' più lungo
+        attackMs = juce::jmax (attackMs, 4.0f);
+    }
+    v->attInc = 1.0f / (float) (attackMs * 0.001 * sr);
     v->relInc = 1.0f / (float) (juce::jmax (2.0f, ps.releaseMs) * 0.001 * sr);
     v->gateLeft = gateSamples;
     v->age = ++ageCounter;
@@ -125,7 +131,9 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
             if (unitCount >= maxUnits) break;
             auto& u = units[unitCount++];
             u.start = p.start; u.end = p.end; u.sentenceEnd = true;
-            u.tSec = (double) p.start / t->sampleRate; u.offStep = 0;
+            u.anchor = p.start;
+            if (p.firstWord >= 0 && p.firstWord < (int) t->words.size()) u.anchor = juce::jlimit (u.start, juce::jmax (u.start, u.end - 1), t->words[(size_t) p.firstWord].anchor);
+            u.tSec = (double) u.anchor / t->sampleRate; u.offStep = 0;
         }
     }
     else
@@ -135,14 +143,27 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
             if (unitCount >= maxUnits) break;
             auto& u = units[unitCount++];
             u.start = w.start; u.end = w.end; u.sentenceEnd = w.sentenceEnd;
-            u.tSec = (double) w.start / t->sampleRate; u.offStep = 0;
+            u.anchor = juce::jlimit (u.start, juce::jmax (u.start, u.end - 1), w.anchor);
+            u.tSec = (double) u.anchor / t->sampleRate; u.offStep = 0;       // sul beat va l'appoggio (l'attacco della voce), non l'inizio del soffio
         }
     }
     if (unitCount == 0 && t->length() > 64)
     {
         auto& u = units[unitCount++];
-        u.start = 0; u.end = t->length(); u.sentenceEnd = true; u.tSec = 0; u.offStep = 0;
+        u.start = 0; u.end = t->length(); u.anchor = 0; u.sentenceEnd = true; u.tSec = 0; u.offStep = 0;
     }
+}
+
+double Engine::preBeatsFor (const Take* t, const Unit& u, const PlaySettings& ps, const Transport& tr, double gapBeats) const
+{
+    // la parola parte prima del suo passo quanto basta perché sul passo cada la vocale; mai più di 300 ms,
+    // e mai più di metà dello spazio dalla parola precedente (a ritmi fitti l'attacco si accorcia)
+    if (t == nullptr || ps.reverse || u.anchor <= u.start) return 0.0;
+    const double rate = std::pow (2.0, ((double) (flow.note >= 0 ? flow.note - 60 : 0) + ps.pitch) / 12.0);
+    const double preSec = juce::jmin (0.30, (double) (u.anchor - u.start) / t->sampleRate / rate);
+    double pre = preSec * juce::jmax (20.0, tr.bpm) / 60.0;
+    if (gapBeats > 0.0) pre = juce::jmin (pre, 0.5 * gapBeats);
+    return juce::jmax (0.0, pre);
 }
 
 void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& ps, const Transport& tr, int samplePos)
@@ -195,6 +216,7 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
     }
     flow.next = 0;
     flow.active = true;
+    flow.pre = preBeatsFor (t, units[0], ps, tr, 0.0);
     lastPattern = ps.pattern; lastRate = ps.rate; lastUnit = ps.unit;
 }
 
@@ -214,13 +236,15 @@ void Engine::resyncFlow (double now)
     }
 }
 
-void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport& tr)
+void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport& tr, int samplePos)
 {
     const auto& u = units[flow.next];
-    const double here = flow.nextBeat;
+    const double here = flow.nextBeat;                    // il passo della griglia: qui deve cadere l'appoggio
+    const double nowBeat = beatAt (samplePos);            // adesso (di norma un po' prima del passo)
     const double semis = (double) (flow.note >= 0 ? flow.note - 60 : 0) + ps.pitch;
     const double pitchRate = std::pow (2.0, semis / 12.0);
-    const double durBeats = (double) (u.end - u.start) / t->sampleRate / pitchRate * tr.bpm / 60.0;
+    const int anchor = ps.reverse ? u.start : u.anchor;
+    const double durBeats = (double) (u.end - anchor) / t->sampleRate / pitchRate * tr.bpm / 60.0;
     const double bar = juce::jmax (1.0, tr.barBeats);
 
     bool ended = false, accent = true;
@@ -274,18 +298,40 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
         nextBeat = clock.timeOf (m);
     }
 
-    // durata della parola: fino al prossimo attacco × GATE (oppure intera)
+    // di quanto partirà in anticipo la parola dopo
+    double preNext = 0.0;
+    if (! ended)
+    {
+        nextBeat = juce::jmax (nextBeat, here + 1.0e-4);
+        preNext = preBeatsFor (t, units[nextIdx], ps, tr, nextBeat - here);
+    }
+
+    // da dove si entra nella parola: quello che c'è prima dell'appoggio deve stare nel tempo che manca al passo.
+    // Se il tempo non c'è (la prima parola, suonata dal vivo) si tengono al massimo 60 ms di attacco.
+    const double leadBeats = juce::jmax (0.0, here - nowBeat);
+    const double srcPerBeat = 60.0 / juce::jmax (20.0, tr.bpm) * pitchRate * t->sampleRate;       // campioni del take per battito
+    const double preSrc = (double) (anchor - u.start);
+    double keepLate = juce::jmin (preSrc, 0.060 * pitchRate * t->sampleRate);
+    if (! ended) keepLate = juce::jmin (keepLate, 0.25 * (nextBeat - here) * srcPerBeat);          // a ritmi fitti ancora meno
+    const double keepSrc = juce::jmax (leadBeats * srcPerBeat, keepLate);
+    const int startAt = juce::jmax (u.start, anchor - (int) std::lround (keepSrc));
+    const double anchorBeat = nowBeat + (double) (anchor - startAt) / srcPerBeat;                 // quando suonerà davvero l'appoggio
+
+    // durata della parola: fino all'attacco della prossima × GATE (oppure intera)
     int gateSamples = -1;
     const bool full = ps.gate >= 1.95f;
     if (! full && ! ended)
-        gateSamples = juce::jmax (32, (int) ((nextBeat - here) * (double) ps.gate / beatsPerSample));
+    {
+        const double fromAnchor = juce::jmax (0.0, (nextBeat - preNext) - anchorBeat) * (double) ps.gate;
+        gateSamples = juce::jmax (32, (int) ((juce::jmax (0.0, anchorBeat - nowBeat) + fromAnchor) / beatsPerSample));
+    }
     if (ps.gate < 1.45f) releaseVoices (kFlow, -1, 6.0f);     // la parola nuova taglia la precedente
 
     const float g = flow.vel * (accent ? 1.0f : 1.0f - 0.55f * juce::jlimit (0.0f, 1.0f, ps.accent));
-    startVoice (t, kFlow, flow.note, u.start, u.end, semis, g, ps, gateSamples);
+    startVoice (t, kFlow, flow.note, u.start, u.end, semis, g, ps, gateSamples, startAt);
 
-    if (ended) { flow.active = false; }
-    else       { flow.next = nextIdx; flow.nextBeat = juce::jmax (nextBeat, here + 1.0e-4); }
+    if (ended) { flow.active = false; flow.pre = 0.0; }
+    else       { flow.next = nextIdx; flow.nextBeat = nextBeat; flow.pre = preNext; }
 }
 
 //======================================================================================
@@ -411,11 +457,11 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
 
         if (flow.active && take != nullptr)
         {
-            const double delta = (flow.nextBeat - beatAt (pos)) / beatsPerSample;
+            const double delta = (flow.nextBeat - flow.pre - beatAt (pos)) / beatsPerSample;
             const int at = pos + (int) std::ceil (delta - 1.0e-6);
             if (at <= pos)
             {
-                if (++guard < 256) { flowTrigger (take, ps, tr); continue; }
+                if (++guard < 256) { flowTrigger (take, ps, tr, pos); continue; }
             }
             else if (at < segEnd) segEnd = at;
         }

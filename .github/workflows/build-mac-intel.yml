@@ -32,6 +32,16 @@ jobs:
           set -o pipefail
           cmake --build build --config Release -j 3 2>&1 | tee log-compila.txt
 
+      - name: Controllo breve sul Mac (decoder mp3, mappa delle parole)
+        id: check
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -o pipefail
+          cmake -B build-check -DCMAKE_BUILD_TYPE=Release -DTTM_BUILD_PLUGIN=OFF -DTTM_BUILD_CHECK=ON > log-controllo-configura.txt 2>&1
+          cmake --build build-check --target TTMMacCheck -j 3 > log-controllo-compila.txt 2>&1
+          build-check/TTMMacCheck_artefacts/Release/TTMMacCheck Tests 2>&1 | tee log-controllo.txt
+
       - name: Firma
         id: sign
         run: |
@@ -132,6 +142,7 @@ jobs:
             echo "configura=${{ steps.cfg.outcome }} compila=${{ steps.build.outcome }} firma=${{ steps.sign.outcome }}"
             echo "auval=${{ steps.auval.outcome }} pluginval=${{ steps.pluginval.outcome }} zip=${{ steps.zip.outcome }}"
             echo "installer=${{ steps.pkg.outcome }} prova_installer=${{ steps.pkgtest.outcome }}"
+            echo "controllo_mac=${{ steps.check.outcome }}"
           } > out/esito.txt
           ls -la out
           cd out

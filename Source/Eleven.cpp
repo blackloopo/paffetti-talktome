@@ -179,6 +179,9 @@ std::vector<VoiceInfo> Eleven::searchLibrary (const juce::String& query, const j
             i.category = x["category"].toString();
             i.previewUrl = x["preview_url"].toString();
             i.desc = describe (x, x["description"].toString().substring (0, 140));
+            // certe voci della libreria costano il doppio o il triplo dei crediti: meglio saperlo prima
+            const double rate = (double) x["rate"];
+            if (rate > 1.01) i.desc = "x" + juce::String (rate, std::abs (rate - std::round (rate)) < 0.05 ? 0 : 1) + " CREDITS | " + i.desc;
             i.shared = true;
             if (i.isValid()) out.push_back (i);
         }
@@ -231,7 +234,17 @@ bool Eleven::parseSpeech (const HttpResult& r, bool json, SpeechResult& res)
             al.starts.push_back ((double) (*st)[i]);
             al.ends.push_back ((double) (*en)[i]);
         }
-        if (al.isValid()) { res.alignment = al; break; }
+        if (al.isValid())
+        {
+            // nei dialoghi i caratteri delle battute arrivano attaccati ("...there?I'm here."): qui si segna dove cambia la voce
+            if (auto* segs = v["voice_segments"].getArray())
+                for (auto& g : *segs)
+                {
+                    const int idx = (int) g["character_start_index"];
+                    if (idx > 0 && idx < al.chars.size()) al.lineStarts.push_back (idx);
+                }
+            res.alignment = al; break;
+        }
     }
     return res.audio.getSize() > 256;
 }

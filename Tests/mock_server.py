@@ -95,6 +95,10 @@ def synth_real(text, jitter=0.0):
         audio.append(x)
         truth.append({"text": word, "start": t, "end": t + dur})
         js, je = (rng.uniform(-jitter, jitter), rng.uniform(-jitter, jitter)) if jitter else (0.0, 0.0)
+        if os.environ.get('MOCK_LATE'):
+            # come ElevenLabs: l'inizio dichiarato sta vicino alla vocale, quindi in ritardo (di più se la parola comincia con un soffio)
+            late = rng.uniform(0.0, 0.09) + (0.07 if word[0].lower() in 'sfhckptqx' else 0.0)
+            js += min(late, dur * 0.45)
         for k, ch in enumerate(word):
             chars.append(ch); starts.append(max(0.0, t + js + dur * k / len(word))); ends.append(max(0.0, t + je + dur * (k + 1) / len(word)))
         t += dur
@@ -103,6 +107,8 @@ def synth_real(text, jitter=0.0):
         i = j
     audio.append(np.zeros(int(0.25 * SR)))
     json.dump(truth, open('/tmp/mock_truth.json', 'w'))
+    synth_real.count = getattr(synth_real, 'count', 0) + 1
+    json.dump(truth, open('/tmp/mock_truth_%d.json' % synth_real.count, 'w'))
     return np.concatenate(audio), {"characters": chars, "character_start_times_seconds": starts, "character_end_times_seconds": ends}
 
 def encode(audio, fmt):
@@ -243,13 +249,33 @@ class H(BaseHTTPRequestHandler):
             return self.err(400, "invalid_stability", "Invalid stability value for v3: must be one of 0.0, 0.5, 1.0")
         if not text.strip():
             return self.send(422, {"detail": [{"loc": ["body", "text"], "msg": "text must not be empty", "type": "value_error"}]})
-        if os.environ.get('MOCK_REAL'):
-            audio, al = synth_real(text, float(os.environ.get('MOCK_JITTER', '0')))
+        make = (lambda tx: synth_real(tx, float(os.environ.get('MOCK_JITTER', '0')))) if os.environ.get('MOCK_REAL') else synth
+        extra = {}
+        if dm:
+            # come ElevenLabs: i caratteri delle battute arrivano attaccati, senza separatore; "voice_segments" dice dove
+            # cambia la voce; e fra una voce e l'altra c'è una pausa che i tempi dichiarati NON contano
+            parts, chars, st, en, segs = [], [], [], [], []
+            tdecl = 0.0
+            for k, inp in enumerate(inputs):
+                a, al1 = make(inp.get('text', ''))
+                c0 = len(chars)
+                chars += al1["characters"]
+                st += [tdecl + x for x in al1["character_start_times_seconds"]]
+                en += [tdecl + x for x in al1["character_end_times_seconds"]]
+                dur = len(a) / SR
+                segs.append({"voice_id": inp.get('voice_id', ''), "start_time_seconds": tdecl, "end_time_seconds": tdecl + dur,
+                             "character_start_index": c0, "character_end_index": len(chars), "dialogue_input_index": k})
+                parts.append(a)
+                if k < len(inputs) - 1: parts.append(np.zeros(int(0.45 * SR)))
+                tdecl += dur
+            audio = np.concatenate(parts)
+            al = {"characters": chars, "character_start_times_seconds": st, "character_end_times_seconds": en}
+            extra = {"voice_segments": segs}
         else:
-            audio, al = synth(text)
+            audio, al = make(text)
         data = encode(audio, fmt)
         if timed:
-            return self.send(200, {"audio_base64": base64.b64encode(data).decode(), "alignment": al, "normalized_alignment": al})
+            return self.send(200, dict({"audio_base64": base64.b64encode(data).decode(), "alignment": al, "normalized_alignment": al}, **extra))
         return self.send(200, raw=data, ctype='audio/mpeg')
 
 if __name__ == '__main__':

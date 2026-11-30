@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.1.0
+TALKTOME  –  versione 0.2.0
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -35,14 +35,19 @@ IN TRE MOSSE
                diverso.
 2  THE SCRIPT  il testo si può correggere a mano, o scrivere da zero (anche in italiano).
                Le parole fra [parentesi quadre] non vengono dette: dirigono la voce
-               ([whispering], [tired], [gradually building]...).
+               ([whispering], [tired], [gradually building]...). Quelle che fanno un
+               suono ([laughs], [sighs]...) diventano una fetta a sé, come una parola.
                Le righe che cominciano con A: e B: diventano un dialogo a due voci.
 3  THE VOICE   clic sulla casella A (o B) per scegliere la voce. MY VOICES = quelle del
                tuo account. VOICE LIBRARY = tutta la libreria di ElevenLabs (migliaia
-               di voci): a sinistra 74 tipi di voce pronti (predicatore, conduttore
-               notturno, soul, ghiaia, poeta, strada, giamaicano, nigeriano, italiano,
-               brasiliano, macchina fredda...), oppure la ricerca a parole.
-               PLAY la fa sentire, USE la sceglie.
+               di voci): a sinistra 96 tipi di voce pronti. In testa il gruppo
+               AFRICAN AMERICAN (maschili, femminili, profonde, roche, anziane,
+               pastore, sermone...), poi predicatori, radio notturna, soul, strada,
+               poeti e sussurri, accenti (giamaicano, nigeriano, londinese...), altre
+               lingue (italiano, brasiliano...) e macchine. Oppure la ricerca a parole.
+               PLAY la fa sentire, USE la sceglie. Le voci della libreria si usano
+               subito, senza aggiungerle all'account. Se nella descrizione c'è scritto
+               "x2 CREDITS" o "x3 CREDITS", quella voce costa il doppio o il triplo.
                INTENSITY: basso = voce ferma, alto = la voce si lascia andare.
                Premi TALK. Il take compare nella lista TAKES ed è già salvato come WAV
                48 kHz / 24 bit.
@@ -66,6 +71,11 @@ Clic su una parola nella forma d'onda = la senti da sola. PLAY = senti il take s
 
 
 FLOW: LE PAROLE SUL BEAT
+Sul passo non cade l'inizio della parola ma il punto dove attacca la voce piena (la
+vocale): la consonante parte un attimo prima, come fa chi parla a tempo. Così "Sssay"
+o "Frrreedom" non arrivano in ritardo. Quel punto è il triangolino arancione sopra la
+forma d'onda. A ritmi fitti l'attacco si accorcia da solo per non mangiare la parola
+prima; la primissima parola (che non può partire in anticipo) tiene 60 ms di attacco.
 Scegli la metrica con le frecce (clic sul nome = elenco completo):
   NATURAL 1/16, 1/8, TRIPLET  la voce tiene il suo fraseggio, ma ogni parola si aggancia
                               al passo più vicino
@@ -111,6 +121,16 @@ ogni testo da Claude, partendo dal significato della parola.
 DOVE FINISCONO I FILE
 I take stanno in ~/Library/Application Support/Black Loops/TALKTOME/Takes.
 In SETUP puoi scegliere un'altra cartella (per esempio sull'SSD dei sample).
+
+
+COME VENGONO TAGLIATE LE PAROLE
+I tempi che ElevenLabs dichiara per ogni parola sono approssimativi, quindi TALKTOME
+guarda il suono vero: dove c'è voce e dove c'è silenzio, dove attacca ogni vocale, dove
+comincia il soffio di una S o lo scoppio di una T. Ogni fetta parte dall'inizio vero
+della parola, consonante compresa. Nel parlato tutto legato (senza pause) un confine
+può cadere qualche centesimo prima o dopo: se una fetta non ti convince, in CLASSIC o
+1-SHOT puoi sempre ritagliare a mano con le due maniglie azzurre.
+I take fatti con la versione 0.1.0 restano validi: per avere i tagli nuovi rigenerali.
 
 
 SE QUALCOSA NON VA

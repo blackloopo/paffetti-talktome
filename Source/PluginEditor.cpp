@@ -354,6 +354,19 @@ void WaveView::paint (juce::Graphics& g)
         lastRight = x0 + tw;
     }
 
+    // l'appoggio di ogni parola (dove attacca la voce): è il punto che in FLOW va sul beat
+    {
+        g.setColour (mode == modeFlow ? col::orange : col::orange.withAlpha (0.45f));
+        for (auto& wd : take->words)
+        {
+            if (wd.anchor <= wd.start + 96) continue;                  // attacco immediato: niente da segnare
+            const float xa = xOf (wd.anchor);
+            juce::Path tri;
+            tri.addTriangle (xa - 3.5f, 2.0f, xa + 3.5f, 2.0f, xa, 8.0f);
+            g.fillPath (tri);
+        }
+    }
+
     // in SLICE: il tasto di ogni fetta
     if (mode == modeSlice)
     {
@@ -644,7 +657,7 @@ void VoiceBrowser::paint (juce::Graphics& g)
     g.setFont (bebas (26.0f)); g.setColour (col::cream);
     g.drawText (juce::String ("VOICE ") + (targetB ? "B" : "A"), 18, 10, 200, 30, juce::Justification::centredLeft);
     g.setFont (courier (12.0f)); g.setColour (col::dim);
-    juce::String hint = library ? "Pick a type on the left, or search. PLAY = listen, USE = pick it (library voices join your ElevenLabs account at first use)"
+    juce::String hint = library ? "Pick a type on the left, or search. PLAY = listen, USE = pick it. A voice marked x2 / x3 CREDITS costs that much more."
                                 : "PLAY = listen   USE = pick it        More voices: VOICE LIBRARY";
     if (proc.elevenKey.isEmpty()) hint = "No ElevenLabs key yet: open SETUP and paste it there.";
     else if (current().empty())   hint = proc.isWorking() ? "Loading..." : (library ? (proc.libraryError.isNotEmpty() ? proc.libraryError : juce::String ("Nothing found. Try other words.")) : juce::String ("No voices loaded yet."));

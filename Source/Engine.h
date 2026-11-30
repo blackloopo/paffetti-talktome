@@ -63,19 +63,20 @@ private:
         float gain = 1, env = 0, attInc = 1, relInc = 0.01f;
         juce::uint32 age = 0;
     };
-    struct Unit { int start = 0, end = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; };
+    struct Unit { int start = 0, end = 0, anchor = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; };
 
     enum { kKey = 0, kFlow = 1, kAudition = 2 };
     enum { maxVoices = 16, maxUnits = 1024 };
 
-    Voice* startVoice (const Take*, int kind, int note, int rStart, int rEnd, double semis, float gain, const PlaySettings&, int gateSamples);
+    Voice* startVoice (const Take*, int kind, int note, int rStart, int rEnd, double semis, float gain, const PlaySettings&, int gateSamples, int startAt = -1);
     void render (juce::AudioBuffer<float>& out, int from, int to);
     void releaseVoices (int kind, int note, float releaseMs);
     void noteOn (int note, float vel, const Take*, const PlaySettings&, const Transport&, int samplePos);
     void noteOff (int note, const PlaySettings&);
     void buildUnits (const Take*, const PlaySettings&);
     void startFlow (int note, float vel, const Take*, const PlaySettings&, const Transport&, int samplePos);
-    void flowTrigger (const Take*, const PlaySettings&, const Transport&);
+    void flowTrigger (const Take*, const PlaySettings&, const Transport&, int samplePos);
+    double preBeatsFor (const Take*, const Unit&, const PlaySettings&, const Transport&, double gapBeats) const;
     double beatAt (int samplePos) const noexcept          { return blockBeat0 + (double) samplePos * beatsPerSample; }
 
     double sr = 48000.0;
@@ -93,6 +94,7 @@ private:
         int note = -1, next = 0; float vel = 1;
         juce::int64 step = 0, startStep = 0;
         double nextBeat = 0;
+        double pre = 0;              // di quanti battiti la prossima parola parte prima del suo passo (la consonante prima della vocale)
     } flow;
     StepClock clock;
     Unit units[maxUnits];

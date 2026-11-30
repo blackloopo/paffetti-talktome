@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TalkToMe VERSION 0.1.0)
+project(TalkToMe VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,6 +12,7 @@ add_subdirectory(${JUCE_DIR} JUCE)
 
 option(TTM_BUILD_PLUGIN "Compila il plugin" ON)
 option(TTM_BUILD_TESTS  "Compila il banco di prova (solo Linux)" OFF)
+option(TTM_BUILD_CHECK  "Compila il controllo breve (decoder mp3, mappa delle parole)" OFF)
 
 juce_add_binary_data(TTMBinary SOURCES
     Resources/Fonts/BebasNeue-Regular.ttf
@@ -80,4 +81,12 @@ if(TTM_BUILD_TESTS)
         JucePlugin_Name="TALKTOME" JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1
         JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0 JucePlugin_VersionString="${PROJECT_VERSION}")
     target_link_libraries(TTMTest PRIVATE ${TTM_LIBS})
+endif()
+
+if(TTM_BUILD_CHECK)
+    juce_add_console_app(TTMMacCheck PRODUCT_NAME "TTMMacCheck")
+    target_sources(TTMMacCheck PRIVATE Source/Takes.cpp Tests/MacCheck.cpp)
+    target_compile_definitions(TTMMacCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
+    target_link_libraries(TTMMacCheck PRIVATE juce::juce_audio_formats juce::juce_data_structures
+        juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
