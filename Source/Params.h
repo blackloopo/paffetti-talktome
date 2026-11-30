@@ -24,6 +24,7 @@ namespace id
     static const char* const accent   = "accent";
     static const char* const flowLoop = "flowLoop";
     static const char* const unit     = "unit";      // WORDS / PHRASES
+    static const char* const fit      = "fit";       // parole intere (aspetta la fine) oppure tagliate sulla griglia
     // carattere
     static const char* const loCut    = "loCut";
     static const char* const hiCut    = "hiCut";

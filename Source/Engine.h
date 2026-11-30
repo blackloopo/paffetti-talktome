@@ -18,6 +18,7 @@ struct PlaySettings
     int   pattern = 0, rate = 1, breath = 0, unit = 0;
     float swing = 0, gate = 1.0f, accent = 0.3f;
     bool  loop = false;
+    bool  fit = false;              // true: la parola successiva aspetta che quella in corso sia finita
 };
 
 struct Transport

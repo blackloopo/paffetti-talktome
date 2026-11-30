@@ -23,6 +23,15 @@ namespace col
 juce::Font bebas (float height);
 juce::Font courier (float height, bool bold = false);
 
+/** I font incorporati. Vivono finché è aperta almeno un'interfaccia e vengono liberati alla chiusura
+    dell'ultima: mai in variabili statiche, che verrebbero distrutte all'uscita del programma, quando
+    JUCE ha già smontato le sue strutture (ed è un crash alla chiusura di Live). */
+struct Fonts
+{
+    Fonts();
+    juce::Typeface::Ptr bebas, courier, courierBold;
+};
+
 struct Refreshable
 {
     virtual ~Refreshable() = default;
@@ -42,6 +51,8 @@ public:
     void fillTextEditorBackground (juce::Graphics&, int, int, juce::TextEditor&) override;
     void drawTextEditorOutline (juce::Graphics&, int, int, juce::TextEditor&) override;
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
+private:
+    juce::SharedResourcePointer<Fonts> fonts;
 };
 
 //======================================================================================
@@ -271,7 +282,7 @@ private:
     ui::Stepper patStep;
     ui::PatternView patView;
     ui::Seg unitSeg, rateSeg, breathSeg;
-    juce::TextButton loopBtn { "LOOP" };
+    juce::TextButton loopBtn { "LOOP" }, fitBtn { "WHOLE WORDS" };
     ui::Knob swingKnob, gateKnob, accentKnob;
     // carattere
     ui::Stepper charStep, noiseStep, echoStep;

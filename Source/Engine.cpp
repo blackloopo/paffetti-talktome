@@ -257,7 +257,13 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
             }
             else ended = true;
         }
-        else if (u.sentenceEnd && ps.breath != 0)
+        else if (ps.fit && durBeats > (clock.timeOf (m) - here) + 0.35 * clock.stepBeats)
+        {
+            // parola più lunga del suo spazio: la prossima va sul primo pallino dopo la sua fine
+            // (con un po' di tolleranza: la coda di una parola si può coprire)
+            m = juce::jmax (m, clock.onsetAtOrAfter (clock.stepAtOrAfterBeat (here + durBeats - 0.35 * clock.stepBeats)));
+        }
+        if (nextIdx < unitCount && nextIdx != 0 && u.sentenceEnd && ps.breath != 0)
         {
             // respiro a fine frase: si riparte dal prossimo battito (o dalla prossima battuta)
             const double grid = ps.breath == 1 ? 1.0 : bar;

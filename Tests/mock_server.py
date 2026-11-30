@@ -52,6 +52,59 @@ def synth(text):
     audio.append(np.zeros(int(0.25 * SR)))
     return np.concatenate(audio), {"characters": chars, "character_start_times_seconds": starts, "character_end_times_seconds": ends}
 
+_ES = {}
+def espeak_word(word):
+    """Una parola vera (eSpeak), a 44.1 kHz, senza silenzi in testa e in coda."""
+    if word in _ES: return _ES[word]
+    import wave
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, 'w.wav')
+        subprocess.run(['espeak-ng', '-v', 'en-us', '-s', '145', '-w', f, word], check=True)
+        w = wave.open(f); raw = w.readframes(w.getnframes()); sr = w.getframerate(); w.close()
+    x = np.frombuffer(raw, dtype='<i2').astype(np.float64) / 32768.0
+    n = int(len(x) * SR / sr)
+    x = np.interp(np.arange(n) * sr / SR, np.arange(len(x)), x)
+    loud = np.where(np.abs(x) > 0.02 * max(1e-9, np.abs(x).max()))[0]
+    if len(loud): x = x[max(0, loud[0] - 40): loud[-1] + 200]
+    x = 0.5 * x / max(1e-9, np.abs(x).max())
+    _ES[word] = x
+    return x
+
+def synth_real(text, jitter=0.0):
+    """Parlato vero parola per parola, quasi senza pause fra le parole; restituisce anche la verità sui confini."""
+    chars, starts, ends = [], [], []
+    audio = [np.zeros(int(0.06 * SR))]
+    t = 0.06; depth = 0; i = 0; truth = []
+    rng = np.random.default_rng(7)
+    while i < len(text):
+        c = text[i]
+        if c == '[': depth += 1
+        if depth > 0 or c in ' \n\t':
+            chars.append(c); starts.append(t); ends.append(t)
+            if c == ']': depth -= 1
+            i += 1; continue
+        if not (c.isalnum() or c in "'’"):
+            pause = 0.30 if c in '.!?' else (0.14 if c in ',;:' else 0.0)
+            chars.append(c); starts.append(t); ends.append(t)
+            if pause: audio.append(np.zeros(int(pause * SR))); t += pause
+            i += 1; continue
+        j = i
+        while j < len(text) and (text[j].isalnum() or text[j] in "'’-"): j += 1
+        word = text[i:j]
+        x = espeak_word(word); dur = len(x) / SR
+        audio.append(x)
+        truth.append({"text": word, "start": t, "end": t + dur})
+        js, je = (rng.uniform(-jitter, jitter), rng.uniform(-jitter, jitter)) if jitter else (0.0, 0.0)
+        for k, ch in enumerate(word):
+            chars.append(ch); starts.append(max(0.0, t + js + dur * k / len(word))); ends.append(max(0.0, t + je + dur * (k + 1) / len(word)))
+        t += dur
+        gap = 0.008
+        audio.append(np.zeros(int(gap * SR))); t += gap
+        i = j
+    audio.append(np.zeros(int(0.25 * SR)))
+    json.dump(truth, open('/tmp/mock_truth.json', 'w'))
+    return np.concatenate(audio), {"characters": chars, "character_start_times_seconds": starts, "character_end_times_seconds": ends}
+
 def encode(audio, fmt):
     pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2').tobytes()
     if fmt.startswith('pcm_'):
@@ -176,7 +229,10 @@ class H(BaseHTTPRequestHandler):
             return self.err(400, "invalid_stability", "Invalid stability value for v3: must be one of 0.0, 0.5, 1.0")
         if not text.strip():
             return self.send(422, {"detail": [{"loc": ["body", "text"], "msg": "text must not be empty", "type": "value_error"}]})
-        audio, al = synth(text)
+        if os.environ.get('MOCK_REAL'):
+            audio, al = synth_real(text, float(os.environ.get('MOCK_JITTER', '0')))
+        else:
+            audio, al = synth(text)
         data = encode(audio, fmt)
         if timed:
             return self.send(200, {"audio_base64": base64.b64encode(data).decode(), "alignment": al, "normalized_alignment": al})

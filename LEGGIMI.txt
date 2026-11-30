@@ -67,6 +67,9 @@ ONE HIT   WORD = un pallino una parola; PHRASE = un pallino una frase intera
 SPEED     metà / normale / doppio
 BREATH    a fine frase aspetta il prossimo battito (BEAT) o la prossima battuta (BAR)
 LOOP      finita la frase, ricomincia dalla battuta dopo
+WHOLE WORDS  acceso = ogni parola si sente fino in fondo e la successiva aspetta il
+          pallino dopo (si capisce tutto); spento = una parola per pallino, tagliata
+          sulla griglia (effetto spezzato, percussivo)
 SWING, GATE (quanto dura ogni parola: al massimo = intera), ACCENT (differenza fra i
 pallini grandi e i piccoli)
 Per le metriche a tempo funzionano bene lo stile CHANT e le frasi con parole corte.

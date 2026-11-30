@@ -33,6 +33,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
     F (id::accent, "Flow Accent", { 0.0f, 1.0f }, 0.35f);
     B (id::flowLoop, "Flow Loop", false);
     C (id::unit, "Flow Unit", unitNames(), 0);
+    B (id::fit, "Flow Whole Words", true);
 
     F (id::loCut, "Low Cut", logRange (20.0f, 2000.0f, 250.0f), 45.0f);
     F (id::hiCut, "High Cut", logRange (800.0f, 20000.0f, 5000.0f), 11000.0f);
@@ -123,6 +124,7 @@ PlaySettings TalkProcessor::readPlaySettings() const
     s.accent   = pv (id::accent)->load();
     s.loop     = pv (id::flowLoop)->load() > 0.5f;
     s.unit     = (int) pv (id::unit)->load();
+    s.fit      = pv (id::fit)->load() > 0.5f;
     return s;
 }
 
@@ -622,7 +624,7 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
     // stesse regolazioni = stesso file: trascinare due volte la stessa cosa non riempie la cartella di doppioni
     juce::String sig;
     sig << t->id << "|" << ps.mode << "|" << ps.pitch << "|" << ps.start << "|" << ps.end << "|" << (int) ps.reverse << "|" << ps.attackMs << "|"
-        << ps.pattern << "|" << ps.rate << "|" << ps.swing << "|" << ps.gate << "|" << ps.breath << "|" << ps.accent << "|" << ps.unit << "|" << bpm << "|" << (int) dragWet;
+        << ps.pattern << "|" << ps.rate << "|" << ps.swing << "|" << ps.gate << "|" << ps.breath << "|" << ps.accent << "|" << ps.unit << "|" << (int) ps.fit << "|" << bpm << "|" << (int) dragWet;
     if (dragWet)
         sig << "|" << fp.loCut << "|" << fp.hiCut << "|" << fp.grit << "|" << fp.drive << "|" << fp.wobble << "|" << fp.squash << "|" << fp.noise << "|" << fp.noiseType
             << "|" << fp.echo << "|" << fp.echoDiv << "|" << fp.echoFb << "|" << fp.space << "|" << fp.size << "|" << fp.outDb;

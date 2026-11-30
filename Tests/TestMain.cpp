@@ -121,8 +121,34 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     juce::File outDir (argc > 1 ? argv[1] : "/tmp/ttm_test");
     outDir.createDirectory();
-    bool mock = false, shots = false, printTexts = false;
-    for (int i = 2; i < argc; ++i) { juce::String a (argv[i]); mock = mock || a == "--mock"; shots = shots || a == "--shots"; printTexts = printTexts || a == "--texts"; }
+    bool mock = false, shots = false, printTexts = false, real = false;
+    for (int i = 2; i < argc; ++i) { juce::String a (argv[i]); mock = mock || a == "--mock"; shots = shots || a == "--shots"; printTexts = printTexts || a == "--texts"; real = real || a == "--real"; }
+
+    if (real)
+    {
+        // parlato vero dal finto server (eSpeak): un take, poi qualche stampa a tempo da ascoltare e misurare
+        auto proc = std::make_unique<TalkProcessor>();
+        auto& p = *proc;
+        p.takesFolder = outDir.getChildFile ("real").getFullPathName();
+        outDir.getChildFile ("real").deleteRecursively();
+        p.elevenKey = "good"; p.refreshAccount(); p.refreshVoices(); waitIdle (p);
+        p.script.text = argc > 3 && juce::String (argv[3]) != "--real" ? juce::String (argv[3])
+                        : juce::String ("[low] I want to talk to you tonight about freedom.\nYou can't buy it. You can't borrow it. You can't download it.\nNobody in here is a stranger. Not tonight. Not on this floor.\nNow say it with me. Freedom.");
+        p.talk(); waitIdle (p);
+        auto t = p.currentTake();
+        if (t == nullptr) { std::cout << "nessun take: " << p.getStatus() << std::endl; return 1; }
+        std::cout << "take " << t->file.getFullPathName() << "  " << t->words.size() << " parole, " << t->phrases.size() << " frasi, tempi=" << (int) t->wordsFromAlignment << std::endl;
+        for (auto name : { "NATURAL 1/16", "STRAIGHT 8", "PREACHER", "TRESILLO", "THE ONE" })
+        {
+            PlaySettings ps; ps.mode = modeFlow; ps.pattern = patternNames().indexOf (name); ps.gate = 1.0f;
+            if (juce::String (name) == "THE ONE") { ps.unit = 1; ps.gate = 2.0f; }
+            auto buf = renderOffline (*t, ps, nullptr, 122.0, 48000.0);
+            juce::String err;
+            TakeStore::writeWav (outDir.getChildFile ("real").getChildFile (juce::String ("flow_") + TakeStore::safeName (name) + ".wav"), buf, 48000.0, err);
+            std::cout << "  " << name << ": " << juce::String (buf.getNumSamples() / 48000.0, 2) << " s" << std::endl;
+        }
+        return 0;
+    }
 
     //----------------------------------------------------------------------------------
     std::cout << "\n== SCRITTORE ==" << std::endl;
@@ -313,6 +339,14 @@ int main (int argc, char** argv)
             check (std::abs (lastLoud (g) - 0.53) < 0.04, "ONE-SHOT spento: rilasciando il tasto la voce si ferma");
             bool finite = true; for (auto* buf : { &a, &b, &c, &d2, &g }) for (int i = 0; i < buf->getNumSamples(); ++i) finite = finite && std::isfinite (buf->getSample (0, i));
             check (finite, "nessun valore non valido in uscita dal motore");
+        }
+        {
+            // WHOLE WORDS: sui sedicesimi (125 ms) una parola da 240 ms occupa due passi invece di essere tagliata
+            PlaySettings pw; pw.mode = modeFlow; pw.pattern = find ("SIXTEENS"); pw.gate = 1.0f; pw.fit = true;
+            auto out = runEngine (*take, pw, 120.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            double worst = 0, minGap = 10; for (size_t i = 0; i < on.size(); ++i) { const double q = on[i] / 0.125; worst = juce::jmax (worst, std::abs (q - std::round (q)) * 0.125); if (i > 0) minGap = juce::jmin (minGap, on[i] - on[i - 1]); }
+            check (on.size() == 12 && worst < 0.003 && minGap > 0.24, "WHOLE WORDS: nessuna parola tagliata, attacchi sempre in griglia (distanza minima " + juce::String (minGap * 1000.0, 0) + " ms)");
         }
         {
             // stampa offline del flow: battute intere

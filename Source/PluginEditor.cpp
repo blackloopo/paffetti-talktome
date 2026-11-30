@@ -6,16 +6,17 @@ using namespace ttm;
 namespace ui
 {
 //======================================================================================
+Fonts::Fonts()
+{
+    bebas       = juce::Typeface::createSystemTypefaceFor (BinaryData::BebasNeueRegular_ttf, BinaryData::BebasNeueRegular_ttfSize);
+    courier     = juce::Typeface::createSystemTypefaceFor (BinaryData::CourierPrimeRegular_ttf, BinaryData::CourierPrimeRegular_ttfSize);
+    courierBold = juce::Typeface::createSystemTypefaceFor (BinaryData::CourierPrimeBold_ttf, BinaryData::CourierPrimeBold_ttfSize);
+}
+
 static juce::Typeface::Ptr typeface (int which)
 {
-    static juce::Typeface::Ptr tf[3];
-    if (tf[0] == nullptr)
-    {
-        tf[0] = juce::Typeface::createSystemTypefaceFor (BinaryData::BebasNeueRegular_ttf, BinaryData::BebasNeueRegular_ttfSize);
-        tf[1] = juce::Typeface::createSystemTypefaceFor (BinaryData::CourierPrimeRegular_ttf, BinaryData::CourierPrimeRegular_ttfSize);
-        tf[2] = juce::Typeface::createSystemTypefaceFor (BinaryData::CourierPrimeBold_ttf, BinaryData::CourierPrimeBold_ttfSize);
-    }
-    return tf[juce::jlimit (0, 2, which)];
+    juce::SharedResourcePointer<Fonts> f;      // l'interfaccia aperta ne tiene già uno: qui è solo un riferimento in più
+    return which == 0 ? f->bebas : (which == 1 ? f->courier : f->courierBold);
 }
 
 juce::Font bebas (float h)              { return juce::Font (juce::FontOptions (typeface (0)).withHeight (h)); }
@@ -962,6 +963,8 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     breathSeg.items = breathNames(); breathSeg.getIndex = choiceGet (id::breath); breathSeg.setIndex = choiceSet (id::breath);
     for (auto* s : { &unitSeg, &rateSeg, &breathSeg }) addAndMakeVisible (*s);
     attachToggle (loopBtn, id::flowLoop);
+    attachToggle (fitBtn, id::fit);
+    fitBtn.setTooltip ("ON: every word is heard to its end, the next one waits for the next dot. OFF: one word per dot, cut on the grid.");
     for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) addAndMakeVisible (*k);
 
     //---- carattere
@@ -1084,13 +1087,14 @@ void TalkEditor::resized()
     {
         const int y = rFlow.getY();
         patStep.setBounds (20, y + 24, 204, 26);
-        patView.setBounds (232, y + 8, 320, 68);
-        unitSeg.setBounds (606, y + 12, 136, 24);
-        breathSeg.setBounds (606, y + 46, 136, 24);
-        rateSeg.setBounds (790, y + 12, 100, 24);
-        loopBtn.setBounds (790, y + 46, 100, 24);
-        int x = 900;
-        for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) { k->setBounds (x, y + 8, 48, 68); x += 49; }
+        patView.setBounds (232, y + 8, 256, 68);
+        unitSeg.setBounds (550, y + 12, 130, 24);
+        breathSeg.setBounds (550, y + 46, 130, 24);
+        rateSeg.setBounds (728, y + 12, 96, 24);
+        loopBtn.setBounds (688, y + 46, 52, 24);
+        fitBtn.setBounds (744, y + 46, 80, 24);
+        int x = 842;
+        for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) { k->setBounds (x, y + 8, 56, 68); x += 62; }
     }
     // carattere
     {
@@ -1225,9 +1229,9 @@ void TalkEditor::paint (juce::Graphics& g)
         g.drawFittedText (flowOn ? juce::String (pat.hint) : juce::String ("pick FLOW above to hear it: hold a key and the words follow the beat"),
                           20, rFlow.getY() + 52, 206, 28, juce::Justification::topLeft, 2);
         g.setFont (bebas (13.0f)); g.setColour (col::dim);
-        g.drawText ("ONE HIT =", 548, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
-        g.drawText ("BREATH", 556, rFlow.getY() + 46, 46, 24, juce::Justification::centredRight);
-        g.drawText ("SPEED", 748, rFlow.getY() + 12, 38, 24, juce::Justification::centredRight);
+        g.drawText ("ONE HIT =", 492, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
+        g.drawText ("BREATH", 492, rFlow.getY() + 46, 54, 24, juce::Justification::centredRight);
+        g.drawText ("SPEED", 686, rFlow.getY() + 12, 38, 24, juce::Justification::centredRight);
     }
     panel (g, rChar, "CHARACTER", col::orange);
 }

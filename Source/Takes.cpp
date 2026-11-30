@@ -350,7 +350,7 @@ void snapWordsToValleys (std::vector<Word>& words, const juce::AudioBuffer<float
         for (int f = f0; f <= f1; ++f)
         {
             // preferisce i punti vicini a quello dichiarato
-            const float pen = 1.0f + 0.015f * (float) std::abs (f - sample / hop);
+            const float pen = 1.0f + 0.05f * (float) std::abs (f - sample / hop);
             const float v = (sm[(size_t) f] + 1.0e-6f) * pen;
             if (v < bv) { bv = v; best = f; }
         }
@@ -361,7 +361,7 @@ void snapWordsToValleys (std::vector<Word>& words, const juce::AudioBuffer<float
     {
         const int lo = (i == 0) ? 0 : words[i - 1].start + 64;
         const int hi = words[i].end - 64;
-        if (hi > lo) words[i].start = juce::jlimit (lo, hi, valleyNear (words[i].start, 40, 28, lo, hi));
+        if (hi > lo) words[i].start = juce::jlimit (lo, hi, valleyNear (words[i].start, 30, 24, lo, hi));
     }
     // dal punto più silenzioso si avanza fino a dove il suono parte davvero: così, messa su un passo
     // della griglia, la parola si sente esattamente lì (e non qualche decina di ms dopo)
@@ -373,7 +373,7 @@ void snapWordsToValleys (std::vector<Word>& words, const juce::AudioBuffer<float
             const int f0 = juce::jlimit (0, (int) sm.size() - 1, w.start / hop);
             const int f1 = juce::jlimit (f0, (int) sm.size() - 1, juce::jmin (w.end - 64, w.start + (int) (0.14 * sr)) / hop);
             float localPeak = 0; for (int f = f0; f <= juce::jlimit (f0, (int) sm.size() - 1, w.end / hop); ++f) localPeak = juce::jmax (localPeak, sm[(size_t) f]);
-            const float thr = juce::jmax (localPeak * 0.10f, peakAll * 0.02f);
+            const float thr = juce::jmax (localPeak * 0.012f, peakAll * 0.006f);
             int f = f0;
             while (f < f1 && sm[(size_t) f] < thr) ++f;
             if (f > f0 && f < f1) w.start = juce::jmax (w.start, f * hop - pre);
@@ -400,6 +400,50 @@ void snapWordsToValleys (std::vector<Word>& words, const juce::AudioBuffer<float
     }
 }
 
+/** Di quanto (in secondi) i tempi dichiarati sono in anticipo o in ritardo rispetto all'audio.
+    Si confronta "dove dovrebbe esserci voce" con "dove c'è davvero": le pause fra le frasi fanno da riferimento. */
+static double alignmentOffset (const Alignment& al, const juce::AudioBuffer<float>& mono, double sr)
+{
+    const int hop = juce::jmax (8, (int) (sr * 0.0025));
+    auto env = audio::envelope (mono, hop);
+    if (env.size() < 40 || ! al.isValid()) return 0.0;
+    float peak = 0; for (auto e : env) peak = juce::jmax (peak, e);
+    if (peak < 1.0e-5f) return 0.0;
+    const int n = (int) env.size();
+    std::vector<float> voiced ((size_t) n), mask ((size_t) n, -1.0f);
+    for (int i = 0; i < n; ++i) voiced[(size_t) i] = env[(size_t) i] > peak * 0.04f ? 1.0f : -1.0f;
+
+    // maschera dai tempi: +1 dentro le parole (i tag fra parentesi non contano)
+    int depth = 0; bool any = false;
+    for (int i = 0; i < al.chars.size(); ++i)
+    {
+        const auto c = al.chars[i].isEmpty() ? (juce::juce_wchar) ' ' : al.chars[i][0];
+        if (c == '[') { ++depth; continue; }
+        if (c == ']') { depth = juce::jmax (0, depth - 1); continue; }
+        if (depth > 0 || ! isWordChar (c)) continue;
+        const int a = (int) (al.starts[(size_t) i] * sr / hop), b = (int) (al.ends[(size_t) i] * sr / hop);
+        for (int f = juce::jmax (0, a); f <= b && f < n; ++f) { mask[(size_t) f] = 1.0f; any = true; }
+    }
+    if (! any) return 0.0;
+    // le pause brevi fra parole legate restano "voce": si chiudono i buchi sotto i 60 ms
+    {
+        const int close = (int) (0.06 * sr / hop);
+        int lastOn = -1000;
+        for (int f = 0; f < n; ++f)
+            if (mask[(size_t) f] > 0) { if (f - lastOn <= close) for (int k = lastOn + 1; k < f; ++k) mask[(size_t) k] = 1.0f; lastOn = f; }
+    }
+    const int minLag = (int) (-0.06 * sr / hop), maxLag = (int) (0.16 * sr / hop);
+    double best = -1.0e18; int bestLag = 0;
+    for (int lag = minLag; lag <= maxLag; ++lag)
+    {
+        double sc = 0;
+        for (int f = 0; f < n; ++f) { const int m = f - lag; sc += (double) voiced[(size_t) f] * (m >= 0 && m < n ? mask[(size_t) m] : -1.0f); }
+        sc -= 0.0005 * std::abs (lag) * n;       // a parità, lo scarto più piccolo
+        if (sc > best) { best = sc; bestLag = lag; }
+    }
+    return (double) bestLag * hop / sr;
+}
+
 //======================================================================================
 Take::Ptr buildTake (const juce::MemoryBlock& data, const juce::String& hint, const Alignment* al,
                      const juce::String& text, juce::String& error)
@@ -412,6 +456,7 @@ Take::Ptr buildTake (const juce::MemoryBlock& data, const juce::String& hint, co
     t->sampleRate = 48000.0;
     const double tsr = 48000.0;
     int n = t->audio.getNumSamples();
+    const double codecShift = (al != nullptr && al->isValid()) ? alignmentOffset (*al, t->audio, tsr) : 0.0;
     auto* d = t->audio.getWritePointer (0);
 
     // via la continua
@@ -441,7 +486,7 @@ Take::Ptr buildTake (const juce::MemoryBlock& data, const juce::String& hint, co
     if (al != nullptr && al->isValid())
     {
         Alignment shifted = *al;
-        const double off = (double) lead / tsr;
+        const double off = (double) lead / tsr - codecShift;
         for (auto& s : shifted.starts) s -= off;
         for (auto& e : shifted.ends)   e -= off;
         t->words = wordsFromAlignment (shifted, tsr, n);
