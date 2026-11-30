@@ -74,7 +74,7 @@ jobs:
           set -e
           exec > >(tee log-installer.txt) 2>&1
           ART=build/TalkToMe_artefacts/Release
-          VER=$(grep -m1 -oE 'VERSION [0-9.]+' CMakeLists.txt | cut -d' ' -f2)
+          VER=$(grep -m1 -oE 'project\([A-Za-z]+ VERSION [0-9.]+' CMakeLists.txt | grep -oE '[0-9.]+$')
           rm -rf pkgroot && mkdir -p "pkgroot/vst3/Library/Audio/Plug-Ins/VST3" "pkgroot/au/Library/Audio/Plug-Ins/Components"
           cp -R "$ART/VST3/TALKTOME.vst3" "pkgroot/vst3/Library/Audio/Plug-Ins/VST3/"
           cp -R "$ART/AU/TALKTOME.component" "pkgroot/au/Library/Audio/Plug-Ins/Components/"
@@ -114,7 +114,7 @@ jobs:
         id: zip
         run: |
           set -e
-          VER=$(grep -m1 -oE 'VERSION [0-9.]+' CMakeLists.txt | cut -d' ' -f2)
+          VER=$(grep -m1 -oE 'project\([A-Za-z]+ VERSION [0-9.]+' CMakeLists.txt | grep -oE '[0-9.]+$')
           mkdir -p "inst/TALKTOME $VER"
           cp "TALKTOME Installer.pkg" "inst/TALKTOME $VER/"
           cp LEGGIMI.txt "inst/TALKTOME $VER/LEGGIMI.txt"
