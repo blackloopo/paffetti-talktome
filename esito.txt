@@ -1,0 +1,4 @@
+commit 6e0ecb6d1722d166c0fe1a136d74930fb8f75b6e
+configura=success compila=cancelled firma=skipped
+auval=skipped pluginval=skipped zip=skipped
+installer=skipped prova_installer=skipped
