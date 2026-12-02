@@ -26,14 +26,17 @@ def synth(text):
             i += 1
             continue
         if not (c.isalnum() or c in "'’"):
-            pause = 0.32 if c in '.!?' else (0.16 if c in ',;:' else 0.0)
+            pause = 0.32 if c in '.!?。！？' else (0.16 if c in ',;:、，；：' else 0.0)
             chars.append(c); starts.append(t); ends.append(t)
             if pause:
                 audio.append(np.zeros(int(pause * SR))); t += pause
             i += 1
             continue
         j = i
-        while j < len(text) and (text[j].isalnum() or text[j] in "'’-"): j += 1
+        cjk = lambda ch: '\u3040' <= ch <= '\u30ff' or '\u4e00' <= ch <= '\u9fff'
+        if cjk(c): j = i + 1                       # giapponese / cinese: ogni carattere è una sillaba a sé
+        else:
+            while j < len(text) and (text[j].isalnum() or text[j] in "'’-") and not cjk(text[j]): j += 1
         word = text[i:j]
         dur = max(0.13, 0.062 * len(word))
         n = int(dur * SR)
@@ -89,7 +92,10 @@ def synth_real(text, jitter=0.0):
             if pause: audio.append(np.zeros(int(pause * SR))); t += pause
             i += 1; continue
         j = i
-        while j < len(text) and (text[j].isalnum() or text[j] in "'’-"): j += 1
+        cjk = lambda ch: '\u3040' <= ch <= '\u30ff' or '\u4e00' <= ch <= '\u9fff'
+        if cjk(c): j = i + 1                       # giapponese / cinese: ogni carattere è una sillaba a sé
+        else:
+            while j < len(text) and (text[j].isalnum() or text[j] in "'’-") and not cjk(text[j]): j += 1
         word = text[i:j]
         x = espeak_word(word); dur = len(x) / SR
         audio.append(x)

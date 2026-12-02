@@ -209,6 +209,59 @@ int main (int argc, char** argv)
                 }
         check (bad == 0, "testi validi per ogni stile/lunghezza/mood (" + juce::String (bad) + " difettosi)");
         check (lineWithout == 0, "una riga sola contiene sempre la parola");
+
+        // le altre lingue: per ogni lingua, stile e lunghezza un testo pulito, con la parola tradotta
+        {
+            const auto langsN = Writer::languageNames();
+            static const char* const freedomIn[] = { "freedom", "freedom", "liberdade", "\xe8\x87\xaa\xe7\x94\xb1", "\xe8\x87\xaa\xe7\x94\xb1", "libert", "libertad", "libert" };
+            int badL = 0, missing = 0;
+            juce::StringArray samples;
+            for (int lg = 1; lg < langsN.size(); ++lg)
+                for (int st = 0; st < styles.size(); ++st)
+                    for (int len = 0; len < 3; ++len)
+                        for (int seed = 1; seed <= 6; ++seed)
+                        {
+                            WriterRequest rq { "freedom", st, seed % 8, len, seed * 104729 + st * 31 + lg };
+                            rq.language = lg;
+                            auto t = Writer::write (rq);
+                            if (t.isEmpty() || t.contains ("{") || t.contains ("di la ") || t.contains (" de le ")) ++badL;
+                            if (! t.containsIgnoreCase (juce::String::fromUTF8 (freedomIn[lg]))) { if (missing++ < 3) std::cout << "  senza parola: " << langsN[lg] << " stile " << st << " lung " << len << ": " << t.replace ("\n", " / ") << std::endl; }
+                            if (st == 0 && len == 1 && seed == 1) samples.add (langsN[lg] + ": " + t.replace ("\n", " / "));
+                        }
+            for (auto& x : samples) std::cout << "  " << x << std::endl;
+            check (langsN.size() == 8 && badL == 0, "7 lingue oltre all'inglese: testi puliti (" + juce::String (badL) + " difettosi)");
+            check (missing == 0, "la parola digitata in inglese arriva tradotta (freedom -> liberdade, \xe8\x87\xaa\xe7\x94\xb1...): mancante in " + juce::String (missing));
+            WriterRequest it { "night", 0, 0, 1, 7 }; it.language = 5;
+            bool okIt = true;
+            for (int sd = 1; sd < 60; ++sd) { it.seed = sd; auto t = Writer::write (it); okIt = okIt && ! t.contains ("di la notte"); }
+            check (okIt, "italiano: \"parlarti della notte\", non \"di la notte\"");
+            check (Writer::aiSystemPrompt (3).contains ("Japanese") && Writer::aiSystemPrompt (1).contains ("Patwa") && Writer::aiSystemPrompt (0).contains ("Black American"),
+                   "lo scrittore AI riceve la lingua giusta");
+        }
+
+        // giapponese e cinese: senza spazi, il taglio va per sillabe (non una frase intera come "parola")
+        {
+            auto mk = [] (const juce::String& txt, double step)
+            {
+                Alignment al; double t = 0.1;
+                for (int i = 0; i < txt.length(); ++i)
+                {
+                    const auto c = txt[i];
+                    al.chars.add (juce::String::charToString (c));
+                    const bool punct = c == 0x3002 || c == 0x3001 || c == 0xFF1F || c == 0xFF0C;
+                    al.starts.push_back (t); al.ends.push_back (punct ? t : t + step);
+                    t += punct ? 0.25 : step;
+                }
+                return declaredWords (al);
+            };
+            auto ja = mk (juce::String::fromUTF8 ("\xe4\xbd\x8e\xe9\x9f\xb3\xe3\x81\xaf\xe5\x98\x98\xe3\x82\x92\xe3\x81\xa4\xe3\x81\x8b\xe3\x81\xaa\xe3\x81\x84\xe3\x80\x82"), 0.11);   // 低音は嘘をつかない。
+            auto zh = mk (juce::String::fromUTF8 ("\xe4\xbd\x8e\xe9\x9f\xb3\xe4\xb8\x8d\xe4\xbc\x9a\xe8\xaf\xb4\xe8\xb0\x8e\xe3\x80\x82"), 0.21);               // 低音不会说谎。
+            juce::String jt, zt; for (auto& w : ja) jt << w.text << "|"; for (auto& w : zh) zt << w.text << "|";
+            std::cout << "  giapponese: " << jt << "   cinese: " << zt << std::endl;
+            bool punctInside = jt.containsChar (0x3002) || zt.containsChar (0x3002);
+            check (ja.size() >= 4 && ja.size() <= 6 && zh.size() == 6 && ! punctInside && ja.back().sentenceEnd && zh.back().sentenceEnd,
+                   "giapponese a pezzi di due more, cinese una sillaba per fetta, punteggiatura fuori dalle fette");
+        }
         if (printTexts)
         {
             const char* words[] = { "freedom", "the night", "sweat", "my mother's house", "concrete" };
@@ -326,6 +379,31 @@ int main (int argc, char** argv)
     }
 
     //----------------------------------------------------------------------------------
+    std::cout << "\n== MOTORE: FLUID ==" << std::endl;
+    {
+        // parlato continuo: un tono che non si ferma mai, diviso in 8 parole attaccate da 250 ms (a 120 BPM = un ottavo)
+        const double sr = 48000.0;
+        Take::Ptr t = new Take();
+        const int wl = (int) (0.25 * sr), n = 8;
+        t->audio.setSize (1, wl * n + 4800); t->audio.clear();
+        for (int i = 0; i < wl * n; ++i) t->audio.setSample (0, i, (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * 180.0 * i / sr)));
+        for (int w = 0; w < n; ++w) { Word wd; wd.start = w * wl; wd.end = (w + 1) * wl; wd.anchor = wd.start; wd.text = "w" + juce::String (w); wd.sentenceEnd = w == n - 1; t->words.push_back (wd); }
+        t->buildPhrases();
+        auto dips = [&] (float fluid)
+        {
+            PlaySettings ps; ps.mode = modeFlow; ps.pattern = patternNames().indexOf ("STRAIGHT 8"); ps.gate = 1.0f; ps.fluid = fluid; ps.accent = 0.0f;
+            auto out = runEngine (*t, ps, 120.0, 2.2, 60);
+            // finestre da 2 ms: quante scendono sotto metà del livello pieno, fra 0.1 s e 1.9 s
+            int d = 0; const int win = 96;
+            for (int i = (int) (0.10 * sr); i + win < (int) (1.90 * sr); i += win)
+                if (out.getRMSLevel (0, i, win) < 0.5f * 0.5f * 0.7071f) ++d;
+            return d;
+        };
+        const int d0 = dips (0.0f), d1 = dips (1.0f);
+        std::cout << "  buchi nel suono: FLUID 0 -> " << d0 << ", FLUID 1 -> " << d1 << std::endl;
+        check (d0 > 0 && d1 == 0, "FLUID: dove il parlato era continuo resta continuo (nessuna cucitura)");
+    }
+
     std::cout << "\n== MOTORE: L'APPOGGIO SUL BEAT ==" << std::endl;
     {
         // parole fatte di un soffio piano (la consonante, 100 ms) e poi un tono forte (la vocale): sul beat deve cadere il tono
@@ -665,6 +743,7 @@ int main (int argc, char** argv)
         p.voiceB = p.myVoices[1];
         p.talk(); waitIdle (p);
         check (p.takes.size() == 2 && p.takes.getLast()->words.size() == 20, "dialogo A/B: take creato con " + juce::String ((int) p.takes.getLast()->words.size()) + " parole");
+
         if (p.takes.size() == 2)
         {
             // le battute arrivano attaccate ("...FreedomWhere...") e con pause non dichiarate fra le voci: i tagli devono reggere
@@ -746,6 +825,35 @@ int main (int argc, char** argv)
         p.aiKey = "bad"; p.writeScript(); waitIdle (p);
         check (p.script.text.isNotEmpty() && p.statusIsError(), "scrittore AI non disponibile: ripiega sullo scrittore interno");
         p.script.useAi = false;
+
+        {
+            // voce B accesa (interruttore) con un testo normale: le righe si alternano fra A e B
+            const auto before = p.takes.size();
+            p.script.text = "[low] One word.\nOne room.\nOne sound."; p.script.duo = true;
+            p.talk(); waitIdle (p);
+            auto tk = p.takes.getLast();
+            check (p.takes.size() == before + 1 && tk != nullptr && tk->voiceName.contains ("+"), "voce B ON senza A:/B: le righe si alternano fra le due voci (" + (tk != nullptr ? tk->voiceName : juce::String()) + ")");
+            p.script.duo = false;
+            p.talk(); waitIdle (p);
+            tk = p.takes.getLast();
+            check (tk != nullptr && ! tk->voiceName.contains ("+"), "voce B OFF: parla solo la A");
+
+            // i tagli spostati a mano, salvati, e ripristinati
+            p.selectTake (p.takes.size() - 1);
+            tk = p.currentTake();
+            const int s1 = tk->words[1].start, e0 = tk->words[0].end;
+            const int moved = p.moveCut (1, false, s1 - 2400);
+            const bool joined = std::abs (e0 - s1) < 480;
+            p.saveTakeMap();
+            auto back = TakeStore::load (tk->file);
+            check (moved == s1 - 2400 && tk->words[1].start == moved && (! joined || tk->words[0].end == moved) && back != nullptr && back->words[1].start == moved && ! back->autoWords.empty(),
+                   "taglio spostato a mano (50 ms prima): la parola prima si accorcia, e il take riaperto lo ricorda");
+            p.restoreCuts();
+            check (tk->words[1].start == s1 && tk->autoWords.empty(), "RESTORE: tornano i tagli automatici");
+            const int clamped = p.moveCut (1, false, -100000);
+            check (clamped > tk->words[0].start, "un taglio non può scavalcare la parola prima");
+            p.restoreCuts();
+        }
 
         // anteprima di una voce
         p.previewVoice (p.myVoices[0]); waitIdle (p);
@@ -832,6 +940,7 @@ int main (int argc, char** argv)
             if (auto* te = dynamic_cast<TalkEditor*> (ed.get()))
             {
                 p.searchLibrary ("", "", "", "en", 0); waitIdle (p);
+                std::cout << "  clic sulla voce B arriva a: " << te->testHitB() << std::endl;
                 te->testOpen (1); pump (300);
                 savePng (*ed, outDir.getChildFile ("ui_voices.png"));
                 te->testOpen (2); pump (300);
@@ -839,6 +948,12 @@ int main (int argc, char** argv)
                 te->testOpen (3); pump (300);
                 savePng (*ed, outDir.getChildFile ("ui_setup.png"));
                 te->testOpen (0);
+                // giapponese: i caratteri devono vedersi (non quadratini) nel testo e sotto la forma d'onda
+                p.script.language = 3; p.script.word = "time"; p.writeScript(); waitIdle (p);
+                p.talk(); waitIdle (p); p.selectTake (p.takes.size() - 1);
+                te->testOpen (4); pump (400);
+                savePng (*ed, outDir.getChildFile ("ui_japanese_zoom.png"));
+                te->testOpen (0); p.script.language = 0;
             }
             ed.reset();
             // prima apertura: niente chiave, niente take

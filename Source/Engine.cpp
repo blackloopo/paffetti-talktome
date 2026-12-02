@@ -325,10 +325,44 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
         const double fromAnchor = juce::jmax (0.0, (nextBeat - preNext) - anchorBeat) * (double) ps.gate;
         gateSamples = juce::jmax (32, (int) ((juce::jmax (0.0, anchorBeat - nowBeat) + fromAnchor) / beatsPerSample));
     }
-    if (ps.gate < 1.45f) releaseVoices (kFlow, -1, 6.0f);     // la parola nuova taglia la precedente
-
+    const float fl = ps.reverse ? 0.0f : juce::jlimit (0.0f, 1.0f, ps.fluid);
     const float g = flow.vel * (accent ? 1.0f : 1.0f - 0.55f * juce::jlimit (0.0f, 1.0f, ps.accent));
-    startVoice (t, kFlow, flow.note, u.start, u.end, semis, g, ps, gateSamples, startAt);
+    if (gateSamples > 0 && fl > 0.0f && ! ended)
+        gateSamples += (int) (juce::jmin (0.5 * (nextBeat - here), 0.12 * tr.bpm / 60.0) * fl / beatsPerSample);    // un filo di coda in più
+
+    // FLUID: se nel parlato originale la parola dopo segue questa senza stacco, la voce può continuare un po'
+    // oltre la fine della parola (invece di sfumare sul confine)
+    const int glueWin = (int) ((0.015 + 0.075 * fl) * t->sampleRate * pitchRate);
+    const int contiguous = (int) (0.012 * t->sampleRate);
+    int playEnd = u.end;
+    if (fl > 0.05f && ! ended && nextIdx > 0 && nextIdx < unitCount && std::abs (units[nextIdx].start - u.end) < contiguous)
+        playEnd = juce::jmin (t->length(), u.end + glueWin);
+
+    // FLUID, 1: dove nel parlato originale questa parola segue l'altra senza stacco, e la voce che suona è già
+    // arrivata quasi lì, non si riparte: la stessa voce prosegue nella parola nuova (nessuna cucitura)
+    if (fl > 0.05f && flow.next > 0)
+    {
+        const auto& prev = units[flow.next - 1];
+        if (std::abs (prev.end - u.start) < contiguous)
+            for (auto& v : voices)
+                if (v.on && (! v.releasing || v.env > 0.3f) && v.kind == kFlow && v.take == t && ! v.reverse
+                    && v.rEnd >= prev.end - 64 && std::abs ((int) v.pos - startAt) <= glueWin)
+                {
+                    v.releasing = false;
+                    v.rEnd = playEnd;
+                    v.gateLeft = gateSamples;
+                    for (auto& o : voices) if (&o != &v && o.on && o.kind == kFlow) { o.releasing = true; o.relInc = juce::jmax (o.relInc, 1.0f / (float) (0.04 * sr)); }
+                    if (ended) { flow.active = false; flow.pre = 0.0; }
+                    else       { flow.next = nextIdx; flow.nextBeat = nextBeat; flow.pre = preNext; }
+                    return;
+                }
+    }
+
+    // FLUID, 2: la parola prima non si taglia di colpo, sfuma sotto la nuova (fino a 170 ms); attacco più morbido
+    if (ps.gate < 1.45f) releaseVoices (kFlow, -1, 6.0f + 165.0f * fl * fl);
+    auto pf = ps;
+    pf.attackMs = juce::jmax (ps.attackMs, 1.5f + 9.0f * fl);
+    startVoice (t, kFlow, flow.note, u.start, playEnd, semis, g, pf, gateSamples, startAt);
 
     if (ended) { flow.active = false; flow.pre = 0.0; }
     else       { flow.next = nextIdx; flow.nextBeat = nextBeat; flow.pre = preNext; }

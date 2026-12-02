@@ -20,6 +20,7 @@ struct PlaySettings
     float swing = 0, gate = 1.0f, accent = 0.3f;
     bool  loop = false;
     bool  fit = false;              // true: la parola successiva aspetta che quella in corso sia finita
+    float fluid = 0.0f;             // FLOW: 0 = parole staccate, 1 = legate (sfumano, e dove il parlato è continuo non si taglia)
 };
 
 struct Transport

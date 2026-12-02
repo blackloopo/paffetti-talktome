@@ -57,6 +57,8 @@ public:
         int style = 0, mood = 0, length = 1, takesPerGo = 1;
         float intensity = 0.5f;
         bool useAi = false;
+        int language = 0;            // 0 = inglese; poi patois, brasiliano, giapponese, cinese, italiano, spagnolo, francese
+        bool duo = false;            // voce B accesa: anche senza A:/B: le righe si alternano fra A e B
     } script;
     ttm::VoiceInfo voiceA, voiceB;
     int characterIndex = 1;
@@ -89,6 +91,11 @@ public:
     juce::ReferenceCountedArray<ttm::Take> takes;
     int selectedTake = -1;
     ttm::Take::Ptr currentTake() const   { return takes[selectedTake]; }
+    /** Sposta a mano un taglio del take corrente (inizio o fine di una parola). Torna il valore applicato. */
+    int moveCut (int wordIndex, bool isEnd, int newSample);
+    /** Rimette i tagli automatici del take corrente. */
+    void restoreCuts();
+    void saveTakeMap();
     void selectTake (int index);
     void deleteTake (int index);
     void importTake (const juce::File& wav);

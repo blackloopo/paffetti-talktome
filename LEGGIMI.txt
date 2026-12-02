@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.2.0
+TALKTOME  –  versione 0.3.0
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -33,6 +33,11 @@ IN TRE MOSSE
                DIALOGUE), il tono (LOW & SLOW, WHISPER, BUILDING, PREACHING...) e la
                lunghezza (LINE / VERSE / SPEECH). Premi WRITE: ogni volta esce un testo
                diverso.
+               LINGUA: la casella accanto a DIALOGUE (ENGLISH, PATOIS giamaicano,
+               BRAZILIAN, JAPANESE, CHINESE, ITALIAN, SPANISH, FRENCH). La parola puoi
+               scriverla in inglese: se la conosce la traduce da sola (night -> la notte,
+               夜, 夜晚...), altrimenti la usa così com'è. Per un accento giusto scegli una
+               voce di quella lingua: VOICE LIBRARY > OTHER LANGUAGES (o JAMAICAN / PATOIS).
 2  THE SCRIPT  il testo si può correggere a mano, o scrivere da zero (anche in italiano).
                Le parole fra [parentesi quadre] non vengono dette: dirigono la voce
                ([whispering], [tired], [gradually building]...). Quelle che fanno un
@@ -40,14 +45,18 @@ IN TRE MOSSE
                Le righe che cominciano con A: e B: diventano un dialogo a due voci.
 3  THE VOICE   clic sulla casella A (o B) per scegliere la voce. MY VOICES = quelle del
                tuo account. VOICE LIBRARY = tutta la libreria di ElevenLabs (migliaia
-               di voci): a sinistra 96 tipi di voce pronti. In testa il gruppo
+               di voci): a sinistra 100 tipi di voce pronti. In testa il gruppo
                AFRICAN AMERICAN (maschili, femminili, profonde, roche, anziane,
                pastore, sermone...), poi predicatori, radio notturna, soul, strada,
                poeti e sussurri, accenti (giamaicano, nigeriano, londinese...), altre
-               lingue (italiano, brasiliano...) e macchine. Oppure la ricerca a parole.
+               lingue (italiano, brasiliano, giapponese, cinese...) e macchine. Oppure la ricerca a parole.
                PLAY la fa sentire, USE la sceglie. Le voci della libreria si usano
                subito, senza aggiungerle all'account. Se nella descrizione c'è scritto
                "x2 CREDITS" o "x3 CREDITS", quella voce costa il doppio o il triplo.
+               VOCE B: l'interruttore ON / OFF sulla casella B. ON = la voce B risponde
+               alla A, una riga a testa (con una riga sola, una frase a testa); se il
+               testo ha righe A: e B:, la B dice le sue. OFF = parla solo la A.
+               Scegliere una voce B la accende da sola.
                INTENSITY: basso = voce ferma, alto = la voce si lascia andare.
                Premi TALK. Il take compare nella lista TAKES ed è già salvato come WAV
                48 kHz / 24 bit.
@@ -66,8 +75,19 @@ SLICE     un tasto per fetta, da C1 in su (il nome del tasto è scritto sopra og
           TRIGGER = la fetta intera; GATE = finché tieni il tasto;
           THRU = parte da lì e prosegue con le fette dopo finché tieni il tasto.
 FLOW      le parole cadono a tempo col progetto: tieni premuto un tasto (C3 = originale).
+          FLUID (manopola nella fascia FLOW): a zero ogni parola è staccata sul suo
+          pallino; alzandola le parole si legano, sfumano una nell'altra, e dove nel
+          parlato originale non c'era pausa la voce prosegue senza cucitura.
 PITCH intona tutto di semitoni, REVERSE lo suona al contrario.
 Clic su una parola nella forma d'onda = la senti da sola. PLAY = senti il take senza MIDI.
+
+ZOOM E TAGLI A MANO
+Rotella del mouse (o due dita su e giù sul trackpad, o il pizzico) = zoom dove c'è il
+mouse; due dita a destra e sinistra = scorri. I pulsanti - + ALL in alto a destra fanno
+lo stesso; doppio clic su una parola = zoom su di lei, di nuovo = tutto il take.
+I tagli fra le parole sono le lineette in basso: prendile e trascinale dove vuoi (anche
+"sbagliate" apposta). La parola si riascolta da sola quando lasci, e il take lo ricorda.
+Tasto destro sulla forma d'onda > Restore the automatic cuts = tornano i tagli originali.
 
 
 FLOW: LE PAROLE SUL BEAT
@@ -105,7 +125,8 @@ L'eco è a tempo col progetto.
 
 PORTARLO IN LIVE
 Trascina il tasto verde DRAG TO LIVE su una traccia audio.
-- In CLASSIC / 1-SHOT / SLICE trascini il take (con o senza carattere: WITH CHARACTER).
+- In CLASSIC / 1-SHOT / SLICE trascini il take. Il pulsante sotto DRAG TO LIVE decide
+  come esce: DRAG WITH FX: ON = con il CHARACTER (nastro, radio, chiesa...), OFF = pulito.
 - In FLOW trascini la frase già messa a tempo, lunga un numero intero di battute al
   BPM del progetto.
 Puoi anche trascinare un tuo WAV dentro la finestra di TALKTOME: lo taglia a pezzi e lo
@@ -115,7 +136,9 @@ puoi suonare e mettere a tempo come un take.
 SCRITTORE AI (facoltativo)
 Lo scrittore interno funziona senza rete e senza altri account. Se in SETUP metti anche
 una chiave Anthropic (console.anthropic.com), il tasto AI accanto a WRITE fa scrivere
-ogni testo da Claude, partendo dal significato della parola.
+ogni testo da Claude, partendo dal significato della parola, anche nelle altre lingue.
+La chiave API si crea nella Claude Console ed è a pagamento a parte: l'abbonamento
+all'app Claude non la comprende. Senza chiave il tasto AI non serve, WRITE funziona uguale.
 
 
 DOVE FINISCONO I FILE

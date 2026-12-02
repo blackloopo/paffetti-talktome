@@ -34,6 +34,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
     B (id::flowLoop, "Flow Loop", false);
     C (id::unit, "Flow Unit", unitNames(), 0);
     B (id::fit, "Flow Whole Words", true);
+    F (id::fluid, "Flow Fluid", { 0.0f, 1.0f }, 0.45f);
 
     F (id::loCut, "Low Cut", logRange (20.0f, 2000.0f, 250.0f), 45.0f);
     F (id::hiCut, "High Cut", logRange (800.0f, 20000.0f, 5000.0f), 11000.0f);
@@ -125,6 +126,7 @@ PlaySettings TalkProcessor::readPlaySettings() const
     s.loop     = pv (id::flowLoop)->load() > 0.5f;
     s.unit     = (int) pv (id::unit)->load();
     s.fit      = pv (id::fit)->load() > 0.5f;
+    s.fluid    = pv (id::fluid)->load();
     return s;
 }
 
@@ -413,7 +415,7 @@ void TalkProcessor::stopPreview() { previewEngine.audition (false); }
 void TalkProcessor::writeScript()
 {
     WriterRequest rq;
-    rq.word = script.word; rq.style = script.style; rq.mood = script.mood; rq.length = script.length;
+    rq.word = script.word; rq.style = script.style; rq.mood = script.mood; rq.length = script.length; rq.language = script.language;
     rq.seed = juce::Random::getSystemRandom().nextInt64();
 
     if (script.useAi && aiKey.isNotEmpty())
@@ -427,7 +429,7 @@ void TalkProcessor::writeScript()
         runJob ([this, weak, rq, forFlow, patName, key, model]
         {
             juce::String err;
-            auto text = Writer::tidy (eleven.aiWrite (key, model, Writer::aiSystemPrompt(), Writer::aiUserPrompt (rq, forFlow, patName), err));
+            auto text = Writer::tidy (eleven.aiWrite (key, model, Writer::aiSystemPrompt (rq.language), Writer::aiUserPrompt (rq, forFlow, patName), err));
             const bool failed = text.isEmpty();
             if (failed) text = Writer::write (rq);
             juce::MessageManager::callAsync ([weak, text, failed, err, rq]
@@ -455,6 +457,68 @@ static juce::String formatForTier (const juce::String& tier)
     return "mp3_44100_128";
 }
 
+int TalkProcessor::moveCut (int idx, bool isEnd, int ns)
+{
+    auto t = currentTake();
+    if (t == nullptr || ! juce::isPositiveAndBelow (idx, (int) t->words.size())) return ns;
+    auto& W = t->words;
+    if (t->autoWords.empty()) t->autoWords = W;                    // la prima modifica: si conservano i tagli automatici
+    const int minLen = (int) (0.010 * t->sampleRate);
+    auto& w = W[(size_t) idx];
+    if (! isEnd)
+    {
+        const int lo = idx > 0 ? W[(size_t) (idx - 1)].start + minLen : 0;
+        const int hi = juce::jmax (lo, w.end - minLen);
+        ns = juce::jlimit (lo, hi, ns);
+        const bool joined = idx > 0 && std::abs (W[(size_t) (idx - 1)].end - w.start) < minLen;
+        if (idx > 0 && (joined || W[(size_t) (idx - 1)].end > ns)) W[(size_t) (idx - 1)].end = ns;
+        for (auto& p : t->phrases)
+        {
+            if (p.firstWord == idx) p.start = ns;
+            if (p.lastWord == idx - 1 && (joined || p.end > ns)) p.end = ns;
+        }
+        w.start = ns;
+    }
+    else
+    {
+        const int lo = w.start + minLen;
+        const int hi = idx + 1 < (int) W.size() ? W[(size_t) (idx + 1)].end - minLen : t->length();
+        ns = juce::jlimit (lo, juce::jmax (lo, hi), ns);
+        const bool joined = idx + 1 < (int) W.size() && std::abs (W[(size_t) (idx + 1)].start - w.end) < minLen;
+        if (idx + 1 < (int) W.size() && (joined || W[(size_t) (idx + 1)].start < ns)) W[(size_t) (idx + 1)].start = ns;
+        for (auto& p : t->phrases)
+        {
+            if (p.lastWord == idx) p.end = ns;
+            if (p.firstWord == idx + 1 && (joined || p.start < ns)) p.start = ns;
+        }
+        w.end = ns;
+    }
+    for (auto& x : W) x.anchor = juce::jlimit (x.start, juce::jmax (x.start, x.end - 1), x.anchor);
+    return ns;
+}
+
+void TalkProcessor::restoreCuts()
+{
+    auto t = currentTake();
+    if (t == nullptr || t->autoWords.empty()) return;
+    if (t->autoWords.size() != t->words.size()) return;
+    // stesso numero di parole: si copiano i numeri al loro posto (nessuna riallocazione mentre il suono legge)
+    for (size_t i = 0; i < t->words.size(); ++i) t->words[i] = t->autoWords[i];
+    for (auto& p : t->phrases)
+        if (juce::isPositiveAndBelow (p.firstWord, (int) t->words.size()) && juce::isPositiveAndBelow (p.lastWord, (int) t->words.size()))
+        { p.start = t->words[(size_t) p.firstWord].start; p.end = t->words[(size_t) p.lastWord].end; }
+    t->autoWords.clear();
+    saveTakeMap();
+    setStatus ("Automatic cuts restored.");
+}
+
+void TalkProcessor::saveTakeMap()
+{
+    auto t = currentTake();
+    if (t == nullptr || ! t->file.existsAsFile()) return;
+    t->file.withFileExtension ("json").replaceWithText (juce::JSON::toString (t->toJson()));
+}
+
 void TalkProcessor::talk()
 {
     if (isWorking()) return;
@@ -469,8 +533,33 @@ void TalkProcessor::talk()
     bool dialogue = false;
     for (auto& l : raw) { auto t = l.trim(); if (t.startsWithIgnoreCase ("A:") || t.startsWithIgnoreCase ("B:")) dialogue = true; }
 
+    const bool haveB = voiceB.isValid() && voiceB.id != voiceA.id;
+    if (! dialogue && script.duo && haveB)
+    {
+        // voce B accesa ma testo senza A:/B: le righe si alternano (una riga sola: si alternano le frasi)
+        juce::StringArray parts;
+        for (auto& l : raw) if (l.trim().isNotEmpty()) parts.add (l.trim());
+        if (parts.size() == 1)
+        {
+            juce::StringArray sent; juce::String cur;
+            const auto one = parts[0];
+            for (int i = 0; i < one.length(); ++i)
+            {
+                const auto c = one[i];
+                cur << juce::String::charToString (c);
+                const bool end = c == '.' || c == '?' || c == '!' || c == 0x3002 || c == 0xFF1F || c == 0xFF01;
+                if (end && (i + 1 >= one.length() || one[i + 1] == ' ' || c > 0x7f)) { if (cur.trim().isNotEmpty()) sent.add (cur.trim()); cur.clear(); }
+            }
+            if (cur.trim().isNotEmpty()) sent.add (cur.trim());
+            if (sent.size() > 1) parts = sent;
+        }
+        raw.clear();
+        for (int i = 0; i < parts.size(); ++i) raw.add ((i % 2 == 0 ? "A: " : "B: ") + parts[i]);
+        dialogue = parts.size() > 1;
+    }
+
     SpeechRequest rq;
-    if (dialogue && voiceB.isValid() && voiceB.id != voiceA.id)
+    if (dialogue && haveB)
     {
         bool speakerB = false;
         for (auto& l : raw)
@@ -660,6 +749,8 @@ void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
     x.setProperty ("length", script.length, nullptr); x.setProperty ("takesPerGo", script.takesPerGo, nullptr);
     x.setProperty ("intensity", script.intensity, nullptr);
     x.setProperty ("useAi", script.useAi, nullptr);
+    x.setProperty ("language", script.language, nullptr);
+    x.setProperty ("duo", script.duo, nullptr);
     x.setProperty ("voiceA", juce::JSON::toString (voiceA.toVar(), true), nullptr);
     x.setProperty ("voiceB", juce::JSON::toString (voiceB.toVar(), true), nullptr);
     x.setProperty ("character", characterIndex, nullptr);
@@ -689,6 +780,8 @@ void TalkProcessor::setStateInformation (const void* data, int size)
         script.takesPerGo = juce::jlimit (1, 3, x.hasProperty ("takesPerGo") ? (int) x["takesPerGo"] : 1);
         script.intensity = x.hasProperty ("intensity") ? (float) x["intensity"] : 0.5f;
         script.useAi = (bool) x["useAi"];
+        script.language = juce::jlimit (0, Writer::languageNames().size() - 1, (int) x["language"]);
+        script.duo = (bool) x["duo"];
         auto a = VoiceInfo::fromVar (juce::JSON::parse (x["voiceA"].toString()));
         auto b = VoiceInfo::fromVar (juce::JSON::parse (x["voiceB"].toString()));
         if (a.isValid()) voiceA = a;

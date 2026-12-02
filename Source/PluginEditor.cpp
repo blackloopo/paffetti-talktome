@@ -20,8 +20,14 @@ static juce::Typeface::Ptr typeface (int which)
     return which == 0 ? f->bebas : (which == 1 ? f->courier : f->courierBold);
 }
 
-juce::Font bebas (float h)              { return juce::Font (juce::FontOptions (typeface (0)).withHeight (h)); }
-juce::Font courier (float h, bool bold) { return juce::Font (juce::FontOptions (typeface (bold ? 2 : 1)).withHeight (h)); }
+// giapponese, cinese, coreano: i caratteri che i nostri font non hanno vengono dai font del sistema
+static juce::FontOptions withCJK (juce::FontOptions o)
+{
+    return o.withFallbacks ({ "Hiragino Sans", "Hiragino Kaku Gothic ProN", "PingFang SC", "Apple SD Gothic Neo",
+                              "Noto Sans CJK JP", "Noto Sans CJK SC", "Arial Unicode MS" }).withFallbackEnabled (true);
+}
+juce::Font bebas (float h)              { return juce::Font (withCJK (juce::FontOptions (typeface (0)).withHeight (h))); }
+juce::Font courier (float h, bool bold) { return juce::Font (withCJK (juce::FontOptions (typeface (bold ? 2 : 1)).withHeight (h))); }
 
 static juce::String pct (double v)      { return juce::String ((int) std::lround (v * 100.0)) + " %"; }
 static juce::String hz (double v)       { return v >= 1000.0 ? juce::String (v / 1000.0, 1) + " k" : juce::String ((int) std::lround (v)) + " Hz"; }
@@ -240,10 +246,19 @@ void VoiceSlot::paint (juce::Graphics& g)
     g.setColour ((letter == "A" ? col::orange : col::aqua).withAlpha (a)); g.fillEllipse (badge);
     g.setColour (col::bg0); g.setFont (bebas (20.0f)); g.drawText (letter, badge.toNearestInt(), juce::Justification::centred);
     auto t = r.reduced (2.0f, 4.0f).toNearestInt();
+    if (hasSwitch)
+    {
+        t.removeFromRight (54);
+        auto sw = switchRect().toFloat();
+        g.setColour (switchOn ? col::aqua : col::bg2); g.fillRoundedRectangle (sw, 10.0f);
+        g.setColour (switchOn ? col::aqua : col::line); g.drawRoundedRectangle (sw.reduced (0.5f), 10.0f, 1.0f);
+        g.setColour (switchOn ? col::bg0 : col::dim); g.setFont (bebas (14.0f));
+        g.drawText (switchOn ? "ON" : "OFF", sw.toNearestInt(), juce::Justification::centred);
+    }
     g.setColour (col::cream.withAlpha (a)); g.setFont (bebas (18.0f));
     g.drawFittedText (name.isEmpty() ? juce::String ("CHOOSE A VOICE") : name.toUpperCase(), t.removeFromTop (t.getHeight() / 2 + 2), juce::Justification::centredLeft, 1);
-    g.setColour (col::dim.withAlpha (a)); g.setFont (courier (11.5f));
-    g.drawText (desc.isEmpty() ? juce::String ("click to browse") : desc, t, juce::Justification::centredLeft, true);
+    g.setColour (note.isNotEmpty() ? col::aqua.withAlpha (0.9f) : col::dim.withAlpha (a)); g.setFont (courier (11.5f));
+    g.drawText (note.isNotEmpty() ? note : (desc.isEmpty() ? juce::String ("click to browse") : desc), t, juce::Justification::centredLeft, true);
 }
 
 //======================================================================================
@@ -251,6 +266,7 @@ void WaveView::setTake (Take::Ptr t)
 {
     if (t == take) return;
     take = t;
+    v0 = 0.0; v1 = 1.0;                                  // un take nuovo si vede intero
     rebuild();
     repaint();
 }
@@ -259,8 +275,30 @@ void WaveView::setPlayhead (float p)
 {
     if (std::abs (p - playhead) < 1.0e-5f) return;
     playhead = p;
+    // zoomati: la vista segue la testina se esce dallo schermo
+    if (p >= 0.0f && (v1 - v0) < 0.999 && dragging == 0 && ((double) p > v1 || (double) p < v0))
+        setView ((double) p - 0.1 * (v1 - v0), (double) p + 0.9 * (v1 - v0));
     repaint();
 }
+
+void WaveView::setView (double a, double b)
+{
+    const double minSpan = take != nullptr && take->length() > 0 ? juce::jmin (1.0, 0.020 * take->sampleRate / take->length()) : 0.01;   // fino a 20 ms sullo schermo
+    double span = juce::jlimit (minSpan, 1.0, b - a);
+    a = juce::jlimit (0.0, 1.0 - span, a);
+    v0 = a; v1 = a + span;
+    rebuild();
+    repaint();
+}
+
+void WaveView::zoomBy (float factor, float atX)
+{
+    const double at = posOfX (atX), span = (v1 - v0) / (double) factor;
+    const double frac = (double) atX / juce::jmax (1, getWidth());
+    setView (at - frac * span, at - frac * span + span);
+}
+
+void WaveView::zoomFit() { setView (0.0, 1.0); }
 
 void WaveView::rebuild()
 {
@@ -269,11 +307,12 @@ void WaveView::rebuild()
     if (take == nullptr || take->length() < 2) return;
     const int n = take->length();
     auto* d = take->audio.getReadPointer (0);
+    const double a0 = v0 * n, span = (v1 - v0) * n;
     for (int x = 0; x < w; ++x)
     {
-        const int a = (int) ((juce::int64) x * n / w), b = juce::jmax (a + 1, (int) ((juce::int64) (x + 1) * n / w));
+        const int a = (int) (a0 + span * x / w), b = juce::jmax (a + 1, (int) (a0 + span * (x + 1) / w));
         float mn = 0, mx = 0;
-        for (int i = a; i < b && i < n; ++i) { mn = juce::jmin (mn, d[i]); mx = juce::jmax (mx, d[i]); }
+        for (int i = juce::jmax (0, a); i < b && i < n; ++i) { mn = juce::jmin (mn, d[i]); mx = juce::jmax (mx, d[i]); }
         lo[(size_t) x] = mn; hi[(size_t) x] = mx;
     }
 }
@@ -285,6 +324,39 @@ int WaveView::wordAt (float p) const
     for (int i = 0; i < (int) take->words.size(); ++i)
         if (s >= take->words[(size_t) i].start && s < take->words[(size_t) i].end) return i;
     return -1;
+}
+
+juce::Rectangle<int> WaveView::buttonRect (int i) const
+{
+    const int x0 = getWidth() - 6 - (20 + 3 + 20 + 3 + 30);
+    static const int xs[] = { 0, 23, 46 }, ws[] = { 20, 20, 30 };
+    return { x0 + xs[juce::jlimit (0, 2, i)], 4, ws[juce::jlimit (0, 2, i)], 15 };
+}
+
+int WaveView::buttonAt (juce::Point<int> p) const
+{
+    if (take == nullptr) return -1;
+    for (int i = 0; i < 3; ++i) if (buttonRect (i).expanded (2).contains (p)) return i;
+    return -1;
+}
+
+int WaveView::cutAt (float x, float y) const
+{
+    // i tagli si prendono nella fascia bassa (dove ci sono i nomi delle parole) o con lo zoom in qualunque punto
+    if (take == nullptr) return -1;
+    const bool zoomed = (v1 - v0) < 0.6;
+    if (! zoomed && y < getHeight() * 0.62f) return -1;
+    const int n = take->length();
+    int best = -1; float bd = 6.0f;
+    for (int i = 0; i < (int) take->words.size(); ++i)
+    {
+        const auto& w = take->words[(size_t) i];
+        const float xs = xOfPos ((double) w.start / n), xe = xOfPos ((double) w.end / n);
+        if (std::abs (x - xs) < bd) { bd = std::abs (x - xs); best = i * 2; }
+        const bool gapAfter = i + 1 >= (int) take->words.size() || take->words[(size_t) (i + 1)].start - w.end > (int) (0.010 * take->sampleRate);
+        if (gapAfter && std::abs (x - xe) < bd) { bd = std::abs (x - xe); best = i * 2 + 1; }
+    }
+    return best;
 }
 
 void WaveView::paint (juce::Graphics& g)
@@ -301,10 +373,12 @@ void WaveView::paint (juce::Graphics& g)
         return;
     }
 
+    g.saveState();
+    g.reduceClipRegion (getLocalBounds().reduced (1));
     const int n = take->length();
     const int mode = (int) proc.getParam (id::mode);
     const float mid = (float) h * 0.46f, amp = (float) h * 0.40f;
-    auto xOf = [&] (int sample) { return (float) sample / (float) n * (float) w; };
+    auto xOf = [&] (int sample) { return xOfPos ((double) sample / (double) n); };
 
     // fasce delle parole (o delle frasi)
     const int cur = wordAt (playhead);
@@ -333,11 +407,27 @@ void WaveView::paint (juce::Graphics& g)
     const float s0 = proc.getParam (id::start), s1 = proc.getParam (id::end);
     for (int x = 0; x < w && x < (int) lo.size(); ++x)
     {
-        const float p = (float) x / (float) w;
+        const double p = posOfX ((float) x);
         const bool inside = mode > modeOneShot || (p >= s0 && p <= s1);
         g.setColour (inside ? col::amber : col::amber.withAlpha (0.25f));
         const float y0 = mid - hi[(size_t) x] * amp, y1 = mid - lo[(size_t) x] * amp;
         g.fillRect ((float) x, y0, 1.0f, juce::jmax (1.0f, y1 - y0));
+    }
+
+    // i tagli delle parole: segni in basso (più visibili sotto il mouse o mentre si trascinano)
+    for (int i = 0; i < (int) take->words.size(); ++i)
+    {
+        const auto& wd = take->words[(size_t) i];
+        for (int e = 0; e < 2; ++e)
+        {
+            if (e == 1 && ! (i + 1 >= (int) take->words.size() || take->words[(size_t) (i + 1)].start - wd.end > (int) (0.010 * take->sampleRate))) continue;
+            const float x = xOf (e == 0 ? wd.start : wd.end);
+            if (x < -2.0f || x > (float) w + 2.0f) continue;
+            const bool hot = hoverCut == i * 2 + e || (dragging == 3 && dragCut == i * 2 + e);
+            g.setColour (hot ? col::cream : col::cream.withAlpha (0.28f));
+            if (hot) g.fillRect (x - 0.75f, 2.0f, 1.5f, (float) h - 4.0f);
+            else     g.fillRect (x - 0.5f, (float) h - 18.0f, 1.0f, 16.0f);
+        }
     }
 
     // parole scritte sotto
@@ -347,11 +437,13 @@ void WaveView::paint (juce::Graphics& g)
     {
         const auto& wd = take->words[i];
         const float x0 = xOf (wd.start);
+        if (xOf (wd.end) < 0.0f || x0 > (float) w) continue;
         const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), wd.text) + 4.0f;
-        if (x0 < lastRight + 2.0f) continue;
+        if (x0 < lastRight + 2.0f && x0 > 0.0f) continue;
+        const float xl = juce::jmax (x0, 0.0f);
         g.setColour ((int) i == cur ? col::cream : col::dim);
-        g.drawText (wd.text, juce::Rectangle<float> (x0 + 2.0f, (float) h - 15.0f, tw, 13.0f), juce::Justification::centredLeft, false);
-        lastRight = x0 + tw;
+        g.drawText (wd.text, juce::Rectangle<float> (xl + 2.0f, (float) h - 15.0f, tw, 13.0f), juce::Justification::centredLeft, false);
+        lastRight = xl + tw;
     }
 
     // l'appoggio di ogni parola (dove attacca la voce): è il punto che in FLOW va sul beat
@@ -376,11 +468,10 @@ void WaveView::paint (juce::Graphics& g)
         for (int i = 0; i < count && i < 92; ++i)
         {
             const float x0 = xOf (byPhrase ? take->phrases[(size_t) i].start : take->words[(size_t) i].start);
-            // il numero d'ottava solo sui DO: così c'è posto per il nome di ogni tasto
             const int note = Engine::baseNote + i;
             const auto name = juce::MidiMessage::getMidiNoteName (note, true, note % 12 == 0, 3);
             const float need = note % 12 == 0 ? 18.0f : 15.0f;
-            if (x0 < lastX + need) continue;
+            if (x0 < lastX + need || x0 > (float) w) continue;
             g.setColour (note % 12 == 0 ? col::cream : col::aqua);
             g.drawText (name, juce::Rectangle<float> (x0 + 2.0f, 3.0f, 24.0f, 11.0f), juce::Justification::centredLeft, false);
             lastX = x0;
@@ -393,7 +484,8 @@ void WaveView::paint (juce::Graphics& g)
         g.setColour (col::aqua);
         for (float p : { s0, s1 })
         {
-            const float x = juce::jlimit (1.0f, (float) w - 2.0f, p * (float) w);
+            const float x = juce::jlimit (1.0f, (float) w - 2.0f, xOfPos (p));
+            if (xOfPos (p) < -4.0f || xOfPos (p) > (float) w + 4.0f) continue;
             g.fillRect (x - 0.75f, 2.0f, 1.5f, (float) h - 4.0f);
             g.fillRoundedRectangle (x - 4.0f, 2.0f, 8.0f, 10.0f, 2.0f);
         }
@@ -403,13 +495,32 @@ void WaveView::paint (juce::Graphics& g)
     if (playhead >= 0.0f)
     {
         g.setColour (col::cream);
-        g.fillRect (playhead * (float) w - 0.75f, 2.0f, 1.5f, (float) h - 4.0f);
+        g.fillRect (xOfPos (playhead) - 0.75f, 2.0f, 1.5f, (float) h - 4.0f);
         if (cur >= 0)
         {
             g.setFont (bebas (26.0f)); g.setColour (col::cream);
-            g.drawText (take->words[(size_t) cur].text.toUpperCase(), 10, 14, w - 20, 28, juce::Justification::topLeft, true);
+            g.drawText (take->words[(size_t) cur].text.toUpperCase(), 10, 14, w - 120, 28, juce::Justification::topLeft, true);
         }
     }
+
+    // zoom: barra che mostra la parte visibile + pulsanti
+    const bool zoomed = (v1 - v0) < 0.999;
+    if (zoomed)
+    {
+        g.setColour (col::bg0.withAlpha (0.85f)); g.fillRect (0.0f, (float) h - 4.0f, (float) w, 4.0f);
+        g.setColour (col::aqua.withAlpha (0.8f));
+        g.fillRoundedRectangle ((float) (v0 * w), (float) h - 4.0f, juce::jmax (6.0f, (float) ((v1 - v0) * w)), 3.0f, 1.5f);
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        auto br = buttonRect (i).toFloat();
+        const bool on = hoverBtn == i;
+        g.setColour ((on ? col::bg2 : col::bg0).withAlpha (0.92f)); g.fillRoundedRectangle (br, 3.0f);
+        g.setColour (on ? col::amber : col::line); g.drawRoundedRectangle (br.reduced (0.5f), 3.0f, 1.0f);
+        g.setColour (i == 2 && ! zoomed ? col::dim : col::cream); g.setFont (bebas (14.0f));
+        g.drawText (i == 0 ? "-" : (i == 1 ? "+" : "ALL"), br.toNearestInt(), juce::Justification::centred);
+    }
+    g.restoreState();
     g.setColour (col::line); g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
 }
 
@@ -417,25 +528,62 @@ void WaveView::mouseMove (const juce::MouseEvent& e)
 {
     if (take == nullptr) return;
     const int mode = (int) proc.getParam (id::mode);
-    const float w = (float) getWidth();
-    const bool nearHandle = mode <= modeOneShot && (std::abs ((float) e.x - proc.getParam (id::start) * w) < 7.0f || std::abs ((float) e.x - proc.getParam (id::end) * w) < 7.0f);
-    setMouseCursor (nearHandle ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+    const int btn = buttonAt (e.getPosition());
+    const bool nearHandle = btn < 0 && mode <= modeOneShot
+                            && (std::abs ((float) e.x - xOfPos (proc.getParam (id::start))) < 7.0f || std::abs ((float) e.x - xOfPos (proc.getParam (id::end))) < 7.0f);
+    const int cut = (btn < 0 && ! nearHandle) ? cutAt ((float) e.x, (float) e.y) : -1;
+    if (cut != hoverCut || btn != hoverBtn) { hoverCut = cut; hoverBtn = btn; repaint(); }
+    setMouseCursor (btn >= 0 ? juce::MouseCursor::PointingHandCursor
+                             : ((nearHandle || cut >= 0) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor));
 }
 
 void WaveView::mouseDown (const juce::MouseEvent& e)
 {
     if (take == nullptr) return;
     const int mode = (int) proc.getParam (id::mode);
-    const float w = (float) juce::jmax (1, getWidth());
-    dragging = 0;
+    dragging = 0; dragCut = -1;
+
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Restore the automatic cuts", ! take->autoWords.empty());
+        m.addItem (2, "Show the whole take", (v1 - v0) < 0.999);
+        m.addSeparator();
+        m.addItem (3, "Zoom: mouse wheel or pinch. Drag a cut (line at the bottom) to move it.", false);
+        juce::Component::SafePointer<WaveView> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe] (int r)
+        {
+            if (safe == nullptr) return;
+            if (r == 1) { safe->proc.restoreCuts(); safe->repaint(); }
+            if (r == 2) safe->zoomFit();
+        });
+        return;
+    }
+
+    const int btn = buttonAt (e.getPosition());
+    if (btn == 0) { zoomBy (0.5f, getWidth() * 0.5f); return; }
+    if (btn == 1)
+    {
+        // con la testina o una parola accesa si zooma lì, altrimenti al centro
+        float at = getWidth() * 0.5f;
+        if (playhead >= 0.0f && xOfPos (playhead) >= 0.0f && xOfPos (playhead) <= getWidth()) at = xOfPos (playhead);
+        zoomBy (2.0f, at); return;
+    }
+    if (btn == 2) { zoomFit(); return; }
+
     if (mode <= modeOneShot)
     {
-        if (std::abs ((float) e.x - proc.getParam (id::start) * w) < 7.0f) dragging = 1;
-        else if (std::abs ((float) e.x - proc.getParam (id::end) * w) < 7.0f) dragging = 2;
-        if (dragging != 0) return;
+        if (std::abs ((float) e.x - xOfPos (proc.getParam (id::start))) < 7.0f) { dragging = 1; return; }
+        if (std::abs ((float) e.x - xOfPos (proc.getParam (id::end))) < 7.0f)   { dragging = 2; return; }
     }
+    const int cut = cutAt ((float) e.x, (float) e.y);
+    if (cut >= 0) { dragging = 3; dragCut = cut; return; }
+
+    // trascinare con Alt (o con la barra in basso) scorre la vista
+    if ((v1 - v0) < 0.999 && (e.mods.isAltDown() || e.y > getHeight() - 6)) { dragging = 4; dragViewStart = v0; return; }
+
     // clic su una parola (o frase): la fa sentire
-    const int s = (int) ((float) e.x / w * (float) take->length());
+    const int s = (int) (posOfX ((float) e.x) * (double) take->length());
     if ((mode == modeSlice || mode == modeFlow) && (int) proc.getParam (id::unit) == 1)
     {
         for (auto& p : take->phrases) if (s >= p.start && s < p.end) { proc.engine.auditionRegion (p.start, p.end); return; }
@@ -449,11 +597,66 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
 
 void WaveView::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragging == 0) return;
-    const float p = juce::jlimit (0.0f, 1.0f, (float) e.x / (float) juce::jmax (1, getWidth()));
-    if (dragging == 1) proc.setParam (id::start, juce::jmin (p, proc.getParam (id::end) - 0.01f));
-    else               proc.setParam (id::end, juce::jmax (p, proc.getParam (id::start) + 0.01f));
+    if (dragging == 0 || take == nullptr) return;
+    const float p = (float) juce::jlimit (0.0, 1.0, posOfX ((float) e.x));
+    if (dragging == 1) proc.setParam (id::start, juce::jmin (p, proc.getParam (id::end) - 0.002f));
+    else if (dragging == 2) proc.setParam (id::end, juce::jmax (p, proc.getParam (id::start) + 0.002f));
+    else if (dragging == 3)
+        proc.moveCut (dragCut / 2, (dragCut & 1) != 0, (int) std::lround ((double) p * take->length()));
+    else if (dragging == 4)
+    {
+        const double d = (double) e.getDistanceFromDragStartX() / juce::jmax (1, getWidth()) * (v1 - v0);
+        setView (dragViewStart - d, dragViewStart - d + (v1 - v0));
+    }
     repaint();
+}
+
+void WaveView::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging == 3 && take != nullptr && dragCut >= 0)
+    {
+        // si fa sentire la parola appena ritagliata e si salva la mappa
+        proc.saveTakeMap();
+        const auto& w = take->words[(size_t) juce::jlimit (0, (int) take->words.size() - 1, dragCut / 2)];
+        proc.engine.auditionRegion (w.start, w.end);
+    }
+    dragging = 0; dragCut = -1;
+    repaint();
+}
+
+void WaveView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wd)
+{
+    if (take == nullptr) return;
+    // rotella su/giù = zoom (dove c'è il mouse); trackpad a destra/sinistra (o Shift + rotella) = scorrere
+    const float dx = wd.deltaX, dy = wd.deltaY;
+    if (std::abs (dx) > std::abs (dy) || e.mods.isShiftDown())
+    {
+        const float d = std::abs (dx) > std::abs (dy) ? dx : dy;
+        const double move = -(double) d * (wd.isReversed ? -1.0 : 1.0) * 0.5 * (v1 - v0);
+        setView (v0 + move, v1 + move);
+    }
+    else if (std::abs (dy) > 1.0e-6f)
+        zoomBy (std::exp (dy * (wd.isReversed ? -1.0f : 1.0f) * 1.6f), (float) e.x);
+}
+
+void WaveView::mouseMagnify (const juce::MouseEvent& e, float scale)
+{
+    if (take != nullptr && scale > 0.0f) zoomBy (scale, (float) e.x);
+}
+
+void WaveView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    // doppio clic su una parola: zoom su di lei (con un po' d'aria attorno); di nuovo: tutto il take
+    if (take == nullptr || buttonAt (e.getPosition()) >= 0 || cutAt ((float) e.x, (float) e.y) >= 0) return;
+    if ((v1 - v0) < 0.25) { zoomFit(); return; }
+    const int s = (int) (posOfX ((float) e.x) * (double) take->length());
+    for (auto& wd : take->words)
+        if (s >= wd.start && s < wd.end)
+        {
+            const double n = take->length(), a = wd.start / n, b = wd.end / n, pad = juce::jmax (0.15 * (b - a), 0.06 * take->sampleRate / n);
+            setView (a - pad, b + pad);
+            return;
+        }
 }
 
 //======================================================================================
@@ -740,6 +943,7 @@ void VoiceBrowser::choose (int row)
     const auto& v = current();
     if (! juce::isPositiveAndBelow (row, (int) v.size())) return;
     (targetB ? proc.voiceB : proc.voiceA) = v[(size_t) row];
+    if (targetB) proc.script.duo = true;                  // scegliere una voce B la accende
     proc.setStatus (juce::String ("Voice ") + (targetB ? "B" : "A") + ": " + v[(size_t) row].name);
     list.repaint();
 }
@@ -899,6 +1103,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
       swingKnob (p, id::swing, "SWING", col::amber),
       gateKnob (p, id::gate, "GATE", col::amber, [] (double v) { return v >= 1.95 ? juce::String ("FULL") : pct (v); }),
       accentKnob (p, id::accent, "ACCENT", col::amber),
+      fluidKnob (p, id::fluid, "FLUID", col::aqua),
       loKnob (p, id::loCut, "LOW CUT", col::green, hz),
       hiKnob (p, id::hiCut, "HIGH CUT", col::green, hz),
       gritKnob (p, id::grit, "GRIT", col::orange),
@@ -952,6 +1157,19 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     moodStep.getIndex = [this] { return proc.script.mood; };
     moodStep.setIndex = [this] (int i) { proc.script.mood = i; proc.changed(); };
     addAndMakeVisible (moodStep);
+    langStep.items = Writer::languageNames();
+    langStep.fontHeight = 13.0f;
+    langStep.textColour = col::aqua;
+    langStep.getIndex = [this] { return proc.script.language; };
+    langStep.setIndex = [this] (int i)
+    {
+        proc.script.language = i;
+        static const char* const tip[] = { "", "JAMAICAN / PATOIS", "BRAZILIAN", "JAPANESE", "CHINESE", "ITALIAN", "SPANISH", "FRENCH" };
+        if (i > 0) proc.setStatus (juce::String ("Language: ") + Writer::languageNames()[i] + ". Press WRITE. Sounds best with a matching voice: VOICE LIBRARY > " + tip[juce::jlimit (0, 7, i)] + ".");
+        else       proc.setStatus ("Language: English.");
+        proc.changed();
+    };
+    addAndMakeVisible (langStep);
     lengthSeg.items = Writer::lengthNames();
     lengthSeg.getIndex = [this] { return proc.script.length; };
     lengthSeg.setIndex = [this] (int i) { proc.script.length = i; proc.changed(); };
@@ -967,7 +1185,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
         if (aiBtn.getToggleState() && proc.aiKey.isEmpty())
         {
             aiBtn.setToggleState (false, juce::dontSendNotification);
-            proc.setStatus ("The AI writer needs an Anthropic key: open SETUP. The built-in writer works without it.", true);
+            proc.setStatus ("The AI writer is optional and needs an Anthropic API key in SETUP. The built-in writer works without it.", false);
             return;
         }
         proc.script.useAi = aiBtn.getToggleState();
@@ -990,6 +1208,15 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     slotA.letter = "A"; slotB.letter = "B";
     slotA.onClick = [this] { setup.setVisible (false); browser.open (false); };
     slotB.onClick = [this] { setup.setVisible (false); browser.open (true); };
+    slotB.hasSwitch = true;
+    slotB.onSwitch = [this]
+    {
+        proc.script.duo = ! proc.script.duo;
+        if (proc.script.duo && ! proc.voiceB.isValid()) { setup.setVisible (false); browser.open (true); }
+        proc.setStatus (proc.script.duo ? "Voice B ON: it answers voice A line by line (or the B: lines, if you write them)."
+                                        : "Voice B OFF: voice A says everything (unless the text has A: / B: lines).");
+        sync();
+    };
     addAndMakeVisible (slotA); addAndMakeVisible (slotB);
     intensity.slider.setValue (proc.script.intensity, juce::dontSendNotification);
     intensity.slider.onValueChange = [this] { proc.script.intensity = (float) intensity.slider.getValue(); intensity.repaint(); };
@@ -1021,7 +1248,8 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     addChildComponent (slicePlaySeg);
     wetBtn.setClickingTogglesState (true);
     wetBtn.setToggleState (proc.dragWet, juce::dontSendNotification);
-    wetBtn.onClick = [this] { proc.dragWet = wetBtn.getToggleState(); };
+    wetBtn.setTooltip ("What DRAG TO LIVE gives you: ON = the take printed with the CHARACTER section (tape, radio, church...). OFF = the clean voice.");
+    wetBtn.onClick = [this] { proc.dragWet = wetBtn.getToggleState(); sync(); };
     addAndMakeVisible (wetBtn);
     addAndMakeVisible (dragHandle);
     addAndMakeVisible (pitchKnob); addAndMakeVisible (releaseKnob);
@@ -1041,7 +1269,8 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     attachToggle (loopBtn, id::flowLoop);
     attachToggle (fitBtn, id::fit);
     fitBtn.setTooltip ("ON: every word is heard to its end, the next one waits for the next dot. OFF: one word per dot, cut on the grid.");
-    for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) addAndMakeVisible (*k);
+    fluidKnob.slider.setTooltip ("FLUID: 0 = every word cut clean on its dot. Up = the words melt into each other, and where the voice was speaking without a break it keeps going.");
+    for (auto* k : { &swingKnob, &gateKnob, &accentKnob, &fluidKnob }) addAndMakeVisible (*k);
 
     //---- carattere
     { int n; auto* tab = characterTable (n); for (int i = 0; i < n; ++i) charStep.items.add (tab[i].name); }
@@ -1056,7 +1285,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     for (auto* k : { &loKnob, &hiKnob, &gritKnob, &driveKnob, &wobbleKnob, &squashKnob, &noiseKnob, &echoKnob, &fbKnob, &spaceKnob, &sizeKnob, &outKnob })
         addAndMakeVisible (*k);
 
-    refreshables = { &moodStep, &lengthSeg, &takesSeg, &modeSeg, &patStep, &unitSeg, &slicePlaySeg, &rateSeg, &breathSeg, &charStep, &noiseStep, &echoStep };
+    refreshables = { &moodStep, &langStep, &lengthSeg, &takesSeg, &modeSeg, &patStep, &unitSeg, &slicePlaySeg, &rateSeg, &breathSeg, &charStep, &noiseStep, &echoStep };
 
     //---- pannelli sopra
     browser.onClose = [this] { browser.setVisible (false); sync(); };
@@ -1109,6 +1338,8 @@ void TalkEditor::resized()
         const int cw = (grid.getWidth() - 4) / 2;
         for (int i = 0; i < styleBtns.size(); ++i)
             styleBtns[i]->setBounds (grid.getX() + (i % 2) * (cw + 4), grid.getY() + (i / 2) * 21, cw, 19);
+        const int li = styleBtns.size();                      // la casella libera accanto a DIALOGUE: la lingua
+        langStep.setBounds (grid.getX() + (li % 2) * (cw + 4), grid.getY() + (li / 2) * 21, cw, 19);
         r.removeFromTop (6);
         auto row = r.removeFromTop (24);
         moodStep.setBounds (row.removeFromLeft (150)); row.removeFromLeft (4);
@@ -1165,13 +1396,13 @@ void TalkEditor::resized()
     {
         const int y = rFlow.getY();
         patStep.setBounds (20, y + 24, 204, 26);
-        patView.setBounds (232, y + 8, 256, 68);
-        breathSeg.setBounds (550, y + 12, 130, 24);
-        rateSeg.setBounds (728, y + 12, 96, 24);
-        loopBtn.setBounds (550, y + 46, 62, 24);
-        fitBtn.setBounds (618, y + 46, 110, 24);
-        int x = 842;
-        for (auto* k : { &swingKnob, &gateKnob, &accentKnob }) { k->setBounds (x, y + 8, 56, 68); x += 62; }
+        patView.setBounds (232, y + 8, 226, 68);
+        breathSeg.setBounds (516, y + 12, 130, 24);
+        rateSeg.setBounds (692, y + 12, 96, 24);
+        loopBtn.setBounds (516, y + 46, 62, 24);
+        fitBtn.setBounds (584, y + 46, 110, 24);
+        int x = 808;
+        for (auto* k : { &swingKnob, &gateKnob, &accentKnob, &fluidKnob }) { k->setBounds (x, y + 8, 56, 68); x += 60; }
     }
     // carattere
     {
@@ -1306,8 +1537,8 @@ void TalkEditor::paint (juce::Graphics& g)
         g.drawFittedText (flowOn ? juce::String (pat.hint) : juce::String ("pick FLOW above to hear it: hold a key and the words follow the beat"),
                           20, rFlow.getY() + 52, 206, 28, juce::Justification::topLeft, 2);
         g.setFont (bebas (13.0f)); g.setColour (col::dim);
-        g.drawText ("BREATH", 492, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
-        g.drawText ("SPEED", 686, rFlow.getY() + 12, 38, 24, juce::Justification::centredRight);
+        g.drawText ("BREATH", 458, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
+        g.drawText ("SPEED", 650, rFlow.getY() + 12, 38, 24, juce::Justification::centredRight);
     }
     panel (g, rChar, "CHARACTER", col::orange);
 }
@@ -1371,7 +1602,12 @@ void TalkEditor::sync()
     slotB.name = proc.voiceB.name; slotB.desc = proc.voiceB.desc;
     bool dialogue = false;
     { juce::StringArray ls; ls.addLines (proc.script.text); for (auto& l : ls) { auto t = l.trim(); dialogue = dialogue || t.startsWithIgnoreCase ("A:") || t.startsWithIgnoreCase ("B:"); } }
-    slotB.active = dialogue;
+    slotB.switchOn = proc.script.duo || dialogue;
+    slotB.active = slotB.switchOn;
+    slotB.note = dialogue ? juce::String ("speaks the B: lines")
+               : (proc.script.duo ? juce::String ("answers A, line by line") : juce::String ("OFF: voice A says it all"));
+    if (! proc.voiceB.isValid()) slotB.note = {};
+    wetBtn.setButtonText (proc.dragWet ? "DRAG WITH FX: ON" : "DRAG WITH FX: OFF (CLEAN)");
     slotA.repaint(); slotB.repaint();
 
     takeList.updateContent();
@@ -1413,6 +1649,16 @@ void TalkEditor::testOpen (int which)
     if (which == 1) { browser.open (false); browser.showLibrary (false); }
     if (which == 2) { browser.open (true);  browser.showLibrary (true); }
     if (which == 3) setup.open();
+    if (which == 4) { wave.zoomFit(); wave.zoomBy (3.0f, wave.getWidth() * 0.3f); }
+    if (which == 0) wave.zoomFit();
+}
+
+juce::String TalkEditor::testHitB()
+{
+    auto c = slotB.getBounds().getCentre();
+    auto* hit = getComponentAt (c);
+    juce::String who = hit == &slotB ? "slotB" : (hit == nullptr ? "nulla" : hit->getName() + " / " + juce::String (typeid (*hit).name()));
+    return who + "  visibile=" + juce::String ((int) slotB.isShowing()) + "  bounds=" + slotB.getBounds().toString();
 }
 
 void TalkEditor::updateModeControls()

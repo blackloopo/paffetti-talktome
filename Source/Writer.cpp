@@ -442,12 +442,469 @@ struct Picker
         return s;
     }
 };
+
+//======================================================================================
+// ALTRE LINGUE
+// Lo scrittore interno in lingue e dialetti diversi dall'inglese. Le direzioni fra [parentesi] restano in inglese:
+// il modello vocale le capisce così in ogni lingua. La parola digitata viene tradotta se è nel dizionario
+// (night -> la notte, 夜, 夜晚...), altrimenti resta com'è (si può anche digitarla già nella lingua scelta).
+//======================================================================================
+struct Lang
+{
+    const char* name;
+    const char* aiName;
+    const char* aiNotes;
+    Pool open, body, close;
+    std::vector<Pool> scenes;          // battute che cominciano con 'A' o 'B'
+};
+
+const std::vector<Lang>& langs()
+{
+    static const std::vector<Lang> l = {
+    //----------------------------------------------------------------------------------
+    { "ENGLISH", "English", "", {}, {}, {}, {} },
+    //----------------------------------------------------------------------------------
+    { "PATOIS", "Jamaican Patois (Patwa)",
+      "Write it the way Jamaicans write Patwa today (mi, yuh, nuh, di, dem, cyaan, weh, deh, pon, inna, likkle, seh, wah). "
+      "The tradition is the sound system, the selector on the mic, the dub poet, the yard, the old people's proverbs. "
+      "Authentic and respectful: no caricature, no stacked Rasta cliches, no lines from existing songs.",
+      { "Mi waan talk to yuh bout {w}.",
+        "Listen mi now. Dis a fi di ones weh still awake.",
+        "Hear wah mi a seh. {W}.",
+        "Nuh badda rush. Tek yuh time an hear mi.",
+        "Every man an every woman inna di dance, listen.",
+        "Mi nah go long. Jus one word: {w}." },
+      { "{W} nuh business wid who yuh faada be.",
+        "Dem cyaan sell yuh {w}. Dem cyaan tek it weh.",
+        "Di bass a talk, an di bass nuh tell lie.",
+        "Mi see {w} walk inna di yard an change di whole vibes.",
+        "One one coco full basket.",
+        "Likkle by likkle, di riddim build di house.",
+        "Di sound system a mi church. Di speaker box a mi pulpit.",
+        "Nuh watch di clock. Feel di drum.",
+        "Wi did deh yah from long time, an wi still deh yah.",
+        "Mi heart a beat pon di one drop.",
+        "When di rain fall, it nuh fall pon one man roof.",
+        "Nuff a dem talk. Few a dem know.",
+        "Mi carry {w} inna mi pocket like a ole coin.",
+        "Tun it up. Mek di wall dem shake.",
+        "Bredda, di ting deep. Deeper dan di sea.",
+        "Di dark nuh fi frighten yuh. A deh so di light start.",
+        "Wah fi yuh cyaan be un-fi yuh.",
+        "Slow down. Di message deh inna di bottom end." },
+      { "Seh it wid mi now. {W}.",
+        "Walk good. An carry {w} wid yuh.",
+        "Dat a di whole message. {W}.",
+        "Nuh clap. Jus nod if yuh hear mi.",
+        "Respect. Mi gone.",
+        "Hold it deh. Hold it." },
+      { { "AYuh hear dat?", "BA di bass a call wi.", "ACall wi weh?", "BBack to {w}." },
+        { "AWeh yuh did deh all night?", "BInna di dance. Inna {w}.", "AAn yuh come back?", "BMi nuh come back yet." },
+        { "AWah {w} mean to yuh?", "BEveryting, bredda.", "AEveryting?", "BEveryting." } } },
+    //----------------------------------------------------------------------------------
+    { "BRAZILIAN", "Brazilian Portuguese",
+      "Brazilian Portuguese as people speak it today in Rio, Sao Paulo or Salvador (ta, pra, a gente, mano, ce), never European Portuguese. "
+      "The tradition is the baile, the roda, late-night radio, street poetry, the terreiro drum. Natural, not a tourist postcard.",
+      { "Escuta só. Eu quero falar de {w}.",
+        "Três da manhã, e você ainda tá aqui.",
+        "Chega mais. Isso aqui é pra quem ficou.",
+        "Presta atenção. Uma palavra só: {w}.",
+        "Não precisa ter pressa. A noite é nossa.",
+        "Ó, vou falar baixinho. Só pra você." },
+      { "{W} não tem dono, mano.",
+        "{W} não se compra. Não se empresta.",
+        "O grave fala, e o grave não mente.",
+        "A cidade dorme, mas o tambor não.",
+        "Eu vi {w} entrar na sala e mudar tudo.",
+        "O suor na pele é a nossa oração.",
+        "Devagar. A mensagem tá no grave.",
+        "Fecharam a igreja, a gente desceu pro porão.",
+        "Cada batida é uma porta aberta.",
+        "Seu corpo lembrou antes de você.",
+        "Saudade também dança.",
+        "Quem não se mexe não sente a corrente.",
+        "Tô carregando {w} no bolso, feito moeda velha.",
+        "A luz vai acender. Mas ainda não.",
+        "Aqui ninguém é estranho. Hoje não.",
+        "Fica. Só mais uma.",
+        "O mar lá fora e o mar aqui dentro.",
+        "É no escuro que a gente se reconhece." },
+      { "Agora fala comigo: {w}.",
+        "Leva {w} pra casa.",
+        "É isso. {W}. Só isso.",
+        "Não aplaude. Só balança a cabeça.",
+        "Fica com Deus. E fica com o grave.",
+        "Segura. Segura aí." },
+      { { "ATá ouvindo isso?", "BÉ o grave chamando.", "AChamando pra onde?", "BPra {w}." },
+        { "AOnde você tava a noite toda?", "BNo meio da pista.", "AE voltou?", "BAinda não." },
+        { "AO que é {w} pra você?", "BTudo.", "ATudo?", "BTudo, irmão." } } },
+    //----------------------------------------------------------------------------------
+    { "JAPANESE", "Japanese",
+      "Natural spoken Japanese, mostly plain form, written normally with kanji and kana (never romaji). "
+      "Spare and cool, like a late-night radio voice or a poet reading in a small bar. Short sentences.",
+      { "聞いてくれ。{w}の話をしよう。",
+        "午前三時。まだ起きてるんだな。",
+        "急がなくていい。夜はまだ長い。",
+        "ひとことだけ。{w}。",
+        "灯りが点く前に、少しだけ。",
+        "ここにいる全員に言いたい。" },
+      { "{w}は、誰のものでもない。",
+        "{w}は買えない。借りることもできない。",
+        "低音は嘘をつかない。",
+        "街は眠っても、太鼓は眠らない。",
+        "{w}が部屋に入ってきて、空気が変わった。",
+        "ゆっくりでいい。答えは低音の中にある。",
+        "体のほうが先に覚えていた。",
+        "ここに他人はいない。今夜は。",
+        "汗が祈りの代わりだ。",
+        "雨を待つなら、泥を嫌うな。",
+        "ポケットの中に{w}をしまっておけ。",
+        "暗闇は怖くない。光はそこから始まる。",
+        "止まるな。でも急ぐな。",
+        "一歩ずつ。一拍ずつ。",
+        "音が消えても、揺れは残る。",
+        "許可はいらない。最初から。",
+        "壁が震えてる。それでいい。",
+        "目を閉じて。低いところを聴け。" },
+      { "一緒に言ってくれ。{w}。",
+        "{w}を持って帰れ。",
+        "それだけだ。{w}。",
+        "拍手はいらない。うなずくだけでいい。",
+        "また夜に会おう。",
+        "そのまま。そのまま。" },
+      { { "A聞こえるか？", "B低音が呼んでる。", "Aどこへ？", "B{w}へ。" },
+        { "Aどこにいたんだ？", "Bフロアの真ん中。", "A戻ってきたのか？", "Bまだだ。" },
+        { "A{w}って、何だと思う？", "B全部だよ。", "A全部？", "B全部。" } } },
+    //----------------------------------------------------------------------------------
+    { "CHINESE", "Mandarin Chinese (simplified characters)",
+      "Natural spoken Mandarin, simplified characters, no pinyin. Spare and cool, like a late-night radio host or a poet. Short sentences.",
+      { "听我说。我们来聊聊{w}。",
+        "凌晨三点，你还醒着。",
+        "别急。夜还很长。",
+        "只说一个词：{w}。",
+        "灯亮之前，再听我说一句。",
+        "这里的每一个人，听好了。" },
+      { "{w}不属于任何人。",
+        "{w}买不到，也借不到。",
+        "低音不会说谎。",
+        "城市睡了，鼓声没睡。",
+        "{w}走进房间，空气就变了。",
+        "慢一点。答案在低音里。",
+        "身体比你先记住了。",
+        "今晚这里没有陌生人。",
+        "汗水就是我们的祈祷。",
+        "把{w}放在口袋里，像一枚旧硬币。",
+        "黑暗不可怕。光从那里开始。",
+        "别停。但也别急。",
+        "一步一步。一拍一拍。",
+        "声音消失了，震动还在。",
+        "你不需要谁的允许。",
+        "墙在抖。这就对了。",
+        "闭上眼睛。听最低的地方。",
+        "雨落下来，不只落在一个人的屋顶。" },
+      { "跟我一起说：{w}。",
+        "把{w}带回家。",
+        "就这样。{w}。",
+        "不用鼓掌。点头就好。",
+        "夜里再见。",
+        "别动。就这样。" },
+      { { "A你听到了吗？", "B低音在叫我们。", "A叫我们去哪儿？", "B去{w}。" },
+        { "A你整晚去哪儿了？", "B舞池中间。", "A回来了吗？", "B还没有。" },
+        { "A{w}对你来说是什么？", "B一切。", "A一切？", "B一切。" } } },
+    //----------------------------------------------------------------------------------
+    { "ITALIAN", "Italian",
+      "Everyday spoken Italian, dry and concrete, like a night radio voice or a poet in a basement. No pompous or operatic tone.",
+      { "Ascoltami. Voglio parlarti di {w}.",
+        "Sono le tre del mattino e sei ancora qui.",
+        "Non c'è fretta. La notte è lunga.",
+        "Una parola sola: {w}.",
+        "Prima che accendano le luci, un'ultima cosa.",
+        "A tutti quelli che sono rimasti." },
+      { "{W} non ha padrone.",
+        "{W} non si compra. Non si presta.",
+        "Il basso parla, e il basso non mente.",
+        "La città dorme, il tamburo no.",
+        "Ho visto {w} entrare in una stanza e cambiare l'aria.",
+        "Piano. Il messaggio sta nelle basse.",
+        "Il corpo se lo ricordava prima di te.",
+        "Stanotte qui nessuno è straniero.",
+        "Il sudore è la nostra preghiera.",
+        "Hanno chiuso la chiesa, siamo scesi in cantina.",
+        "Il buio non fa paura. La luce comincia lì.",
+        "Non fermarti. Ma non correre.",
+        "Un passo alla volta. Un colpo alla volta.",
+        "Il suono finisce, la vibrazione resta.",
+        "Non ti serve il permesso di nessuno.",
+        "I muri tremano. Va bene così.",
+        "Chiudi gli occhi. Ascolta in basso.",
+        "Porto {w} in tasca come una moneta vecchia." },
+      { "Dillo con me: {w}.",
+        "Portati {w} a casa.",
+        "È tutto qui. {W}.",
+        "Non applaudire. Fai solo sì con la testa.",
+        "Ci vediamo stanotte.",
+        "Resta lì. Resta." },
+      { { "ALo senti?", "BÈ il basso che ci chiama.", "ADove?", "BVerso {w}." },
+        { "ADov'eri tutta la notte?", "BIn mezzo alla pista.", "AE sei tornato?", "BNon ancora." },
+        { "ACos'è {w} per te?", "BTutto.", "ATutto?", "BTutto." } } },
+    //----------------------------------------------------------------------------------
+    { "SPANISH", "Spanish (Caribbean / Latin American)",
+      "Everyday Latin American and Caribbean Spanish (Havana, San Juan, Santo Domingo, Mexico City), not Castilian. "
+      "Dry, close, like a night radio voice or a street poet. No telenovela drama.",
+      { "Escúchame. Quiero hablarte de {w}.",
+        "Son las tres de la mañana y sigues aquí.",
+        "No hay prisa. La noche es larga.",
+        "Una sola palabra: {w}.",
+        "Antes de que prendan las luces, una cosa más.",
+        "Para todos los que se quedaron." },
+      { "{W} no tiene dueño.",
+        "{W} no se compra. No se presta.",
+        "El bajo habla, y el bajo no miente.",
+        "La ciudad duerme, el tambor no.",
+        "Cuando llega {w}, cambia el aire.",
+        "Despacio. El mensaje está en lo grave.",
+        "Tu cuerpo se acordó antes que tú.",
+        "Esta noche aquí nadie es extraño.",
+        "El sudor es nuestra oración.",
+        "Cerraron la iglesia y bajamos al sótano.",
+        "La oscuridad no asusta. Ahí empieza la luz.",
+        "No pares. Pero no corras.",
+        "Paso a paso. Golpe a golpe.",
+        "El sonido se va, la vibración se queda.",
+        "No necesitas permiso de nadie.",
+        "Las paredes tiemblan. Así está bien.",
+        "Cierra los ojos. Escucha abajo.",
+        "Llevo {w} en el bolsillo, como una moneda vieja." },
+      { "Dilo conmigo: {w}.",
+        "Llévate {w} a casa.",
+        "Eso es todo. {W}.",
+        "No aplaudas. Solo asiente.",
+        "Nos vemos en la noche.",
+        "Quédate ahí. Quédate." },
+      { { "A¿Lo oyes?", "BEs el bajo que nos llama.", "A¿Adónde?", "BHacia {w}." },
+        { "A¿Dónde estuviste toda la noche?", "BEn medio de la pista.", "A¿Y volviste?", "BTodavía no." },
+        { "A¿Qué es {w} para ti?", "BTodo.", "A¿Todo?", "BTodo." } } },
+    //----------------------------------------------------------------------------------
+    { "FRENCH", "French",
+      "Everyday spoken French, dry and close, like a night radio voice or a slam poet. No literary pomp.",
+      { "Écoute-moi. Je veux te parler de {w}.",
+        "Il est trois heures du matin et tu es encore là.",
+        "Rien ne presse. La nuit est longue.",
+        "Un seul mot : {w}.",
+        "Avant qu'on rallume, encore une chose.",
+        "À tous ceux qui sont restés." },
+      { "{W} n'appartient à personne.",
+        "{W}, ça ne s'achète pas. Ça ne se prête pas.",
+        "La basse parle, et la basse ne ment pas.",
+        "La ville dort, le tambour non.",
+        "Quand {w} entre, l'air change.",
+        "Doucement. Le message est dans les graves.",
+        "Ton corps s'en souvenait avant toi.",
+        "Ce soir, ici, personne n'est étranger.",
+        "La sueur, c'est notre prière.",
+        "Ils ont fermé l'église, on est descendus à la cave.",
+        "Le noir ne fait pas peur. C'est là que la lumière commence.",
+        "Ne t'arrête pas. Mais ne cours pas.",
+        "Pas à pas. Coup après coup.",
+        "Le son s'en va, la vibration reste.",
+        "Tu n'as besoin de la permission de personne.",
+        "Les murs tremblent. C'est bien.",
+        "Ferme les yeux. Écoute en bas.",
+        "Je garde {w} dans ma poche, comme une vieille pièce." },
+      { "Dis-le avec moi : {w}.",
+        "Ramène {w} chez toi.",
+        "C'est tout. {W}.",
+        "N'applaudis pas. Hoche juste la tête.",
+        "On se revoit cette nuit.",
+        "Reste là. Reste." },
+      { { "ATu entends ça ?", "BC'est la basse qui nous appelle.", "AOù ça ?", "BVers {w}." },
+        { "AOù tu étais toute la nuit ?", "BAu milieu de la piste.", "AEt tu es revenu ?", "BPas encore." },
+        { "AC'est quoi, {w}, pour toi ?", "BTout.", "ATout ?", "BTout." } } },
+    };
+    return l;
+}
+
+// la parola digitata, tradotta: inglese -> patois, portoghese, giapponese, cinese, italiano, spagnolo, francese
+struct DictRow { const char* en; const char* t[7]; };
+const DictRow dict[] = {
+    { "night",    { "night", "noite", "夜", "夜晚", "la notte", "la noche", "la nuit" } },
+    { "time",     { "time", "tempo", "時間", "时间", "il tempo", "el tiempo", "le temps" } },
+    { "love",     { "love", "amor", "愛", "爱", "l'amore", "el amor", "l'amour" } },
+    { "body",     { "body", "corpo", "体", "身体", "il corpo", "el cuerpo", "le corps" } },
+    { "city",     { "city", "cidade", "街", "城市", "la città", "la ciudad", "la ville" } },
+    { "freedom",  { "freedom", "liberdade", "自由", "自由", "la libertà", "la libertad", "la liberté" } },
+    { "spirit",   { "spirit", "espírito", "魂", "灵魂", "lo spirito", "el espíritu", "l'esprit" } },
+    { "soul",     { "soul", "alma", "魂", "灵魂", "l'anima", "el alma", "l'âme" } },
+    { "money",    { "money", "dinheiro", "金", "钱", "i soldi", "el dinero", "l'argent" } },
+    { "water",    { "wata", "água", "水", "水", "l'acqua", "el agua", "l'eau" } },
+    { "fire",     { "fyah", "fogo", "火", "火", "il fuoco", "el fuego", "le feu" } },
+    { "home",     { "yaad", "casa", "家", "家", "casa", "la casa", "la maison" } },
+    { "music",    { "music", "música", "音楽", "音乐", "la musica", "la música", "la musique" } },
+    { "truth",    { "truth", "verdade", "真実", "真相", "la verità", "la verdad", "la vérité" } },
+    { "silence",  { "silence", "silêncio", "沈黙", "沉默", "il silenzio", "el silencio", "le silence" } },
+    { "light",    { "light", "luz", "光", "光", "la luce", "la luz", "la lumière" } },
+    { "dark",     { "dark", "escuro", "闇", "黑暗", "il buio", "la oscuridad", "le noir" } },
+    { "darkness", { "dark", "escuro", "闇", "黑暗", "il buio", "la oscuridad", "le noir" } },
+    { "heart",    { "heart", "coração", "心", "心", "il cuore", "el corazón", "le cœur" } },
+    { "rain",     { "rain", "chuva", "雨", "雨", "la pioggia", "la lluvia", "la pluie" } },
+    { "sun",      { "sun", "sol", "太陽", "太阳", "il sole", "el sol", "le soleil" } },
+    { "moon",     { "moon", "lua", "月", "月亮", "la luna", "la luna", "la lune" } },
+    { "dance",    { "dance", "dança", "ダンス", "舞", "il ballo", "el baile", "la danse" } },
+    { "sound",    { "sound", "som", "音", "声音", "il suono", "el sonido", "le son" } },
+    { "dream",    { "dream", "sonho", "夢", "梦", "il sogno", "el sueño", "le rêve" } },
+    { "god",      { "Jah", "Deus", "神", "神", "Dio", "Dios", "Dieu" } },
+    { "life",     { "life", "vida", "命", "生命", "la vita", "la vida", "la vie" } },
+    { "street",   { "street", "rua", "路地", "街头", "la strada", "la calle", "la rue" } },
+    { "road",     { "road", "estrada", "道", "路", "la strada", "el camino", "la route" } },
+    { "sky",      { "sky", "céu", "空", "天空", "il cielo", "el cielo", "le ciel" } },
+    { "sea",      { "sea", "mar", "海", "大海", "il mare", "el mar", "la mer" } },
+    { "ocean",    { "sea", "oceano", "海", "大海", "l'oceano", "el océano", "l'océan" } },
+    { "blood",    { "blood", "sangue", "血", "血", "il sangue", "la sangre", "le sang" } },
+    { "peace",    { "peace", "paz", "平和", "和平", "la pace", "la paz", "la paix" } },
+    { "war",      { "war", "guerra", "戦争", "战争", "la guerra", "la guerra", "la guerre" } },
+    { "faith",    { "faith", "fé", "信仰", "信念", "la fede", "la fe", "la foi" } },
+    { "memory",   { "memory", "memória", "記憶", "记忆", "la memoria", "la memoria", "la mémoire" } },
+    { "tomorrow", { "tomorrow", "amanhã", "明日", "明天", "domani", "mañana", "demain" } },
+    { "morning",  { "mawnin", "manhã", "朝", "早晨", "il mattino", "la mañana", "le matin" } },
+    { "bass",     { "bass", "grave", "低音", "低音", "il basso", "el bajo", "la basse" } },
+    { "rhythm",   { "riddim", "ritmo", "リズム", "节奏", "il ritmo", "el ritmo", "le rythme" } },
+    { "riddim",   { "riddim", "ritmo", "リズム", "节奏", "il ritmo", "el ritmo", "le rythme" } },
+    { "voice",    { "voice", "voz", "声", "声音", "la voce", "la voz", "la voix" } },
+    { "fear",     { "fraid", "medo", "恐れ", "恐惧", "la paura", "el miedo", "la peur" } },
+    { "hope",     { "hope", "esperança", "希望", "希望", "la speranza", "la esperanza", "l'espoir" } },
+    { "power",    { "powa", "poder", "力", "力量", "il potere", "el poder", "le pouvoir" } },
+    { "people",   { "people", "povo", "人々", "人们", "la gente", "la gente", "les gens" } },
+    { "earth",    { "earth", "terra", "大地", "大地", "la terra", "la tierra", "la terre" } },
+    { "room",     { "room", "sala", "部屋", "房间", "la stanza", "el cuarto", "la pièce" } },
+    { "drum",     { "drum", "tambor", "太鼓", "鼓", "il tamburo", "el tambor", "le tambour" } },
+    { "floor",    { "floor", "pista", "フロア", "舞池", "la pista", "la pista", "la piste" } },
+    { "home",     { "yaad", "casa", "家", "家", "casa", "la casa", "la maison" } },
+    { "patience", { "patience", "paciência", "忍耐", "耐心", "la pazienza", "la paciencia", "la patience" } },
+    { "gold",     { "gold", "ouro", "金", "金子", "l'oro", "el oro", "l'or" } },
+    { "wind",     { "breeze", "vento", "風", "风", "il vento", "el viento", "le vent" } },
+    { "smoke",    { "smoke", "fumaça", "煙", "烟", "il fumo", "el humo", "la fumée" } },
+    { "summer",   { "summer", "verão", "夏", "夏天", "l'estate", "el verano", "l'été" } },
+    { "winter",   { "winter", "inverno", "冬", "冬天", "l'inverno", "el invierno", "l'hiver" } },
+};
+
+/** l'inglese digitato -> la lingua scelta (se c'è nel dizionario); "the night" vale come "night" */
+juce::String translateWord (const juce::String& word, int lang)
+{
+    if (lang <= 0) return word;
+    auto key = word.trim().toLowerCase();
+    for (auto* lead : { "the ", "a ", "an " }) if (key.startsWith (lead)) { key = key.substring ((int) std::strlen (lead)); break; }
+    for (auto& r : dict)
+        if (key == r.en) return juce::String::fromUTF8 (r.t[juce::jlimit (0, 6, lang - 1)]);
+    return word.trim();
+}
+
+/** le preposizioni articolate che la parola inserita richiede (di la notte -> della notte, de le temps -> du temps) */
+juce::String fixGrammar (juce::String s, int lang)
+{
+    const auto L = juce::String (langs()[(size_t) lang].name);
+    if (L == "ITALIAN")
+    {
+        for (auto* pre : { "di", "Di" })
+        {
+            const juce::String p (pre);
+            s = s.replace (p + " il ", p == "Di" ? "Del " : "del ").replace (p + " lo ", p == "Di" ? "Dello " : "dello ")
+                 .replace (p + " la ", p == "Di" ? "Della " : "della ").replace (p + " l'", p == "Di" ? "Dell'" : "dell'")
+                 .replace (p + " i ", p == "Di" ? "Dei " : "dei ").replace (p + " le ", p == "Di" ? "Delle " : "delle ");
+        }
+    }
+    else if (L == "FRENCH")
+        s = s.replace (" de le ", " du ").replace (" de les ", " des ");
+    else if (L == "SPANISH")
+        s = s.replace (" de el ", " del ").replace (" a el ", " al ");
+    else if (L == "BRAZILIAN")
+        s = s.replace (" de o ", " do ").replace (" de a ", " da ");
+    return s;
+}
+
+juce::String writeOtherLanguage (const WriterRequest& rq, int lang, bool dialogue, const juce::String& moodStart,
+                                 const char* moodMid, const char* moodEnd)
+{
+    juce::Random r (rq.seed);
+    const auto& L = langs()[(size_t) lang];
+    auto word = translateWord (rq.word.trim().isEmpty() ? juce::String ("night") : rq.word, lang);
+    auto fillL = [&] (const char* tpl) { return fixGrammar (fill (tpl, word), lang); };
+    const int length = juce::jlimit (0, 2, rq.length);
+    juce::StringArray lines;
+
+    if (dialogue)
+    {
+        auto all = L.scenes;
+        std::vector<const char*> seq;
+        const int n = length == 2 ? 2 : 1;
+        for (int k = 0; k < n && ! all.empty(); ++k)
+        {
+            // la prima scena deve contenere la parola
+            std::vector<int> ok;
+            for (int i = 0; i < (int) all.size(); ++i)
+            {
+                bool slot = false; for (auto* x : all[(size_t) i]) slot = slot || hasSlot (x);
+                if (k > 0 || slot) ok.push_back (i);
+            }
+            if (ok.empty()) for (int i = 0; i < (int) all.size(); ++i) ok.push_back (i);
+            const int pick = ok[(size_t) r.nextInt ((int) ok.size())];
+            auto sc = all[(size_t) pick]; all.erase (all.begin() + pick);
+            if (length == 0 && sc.size() > 2)
+            {
+                // due battute di fila, con dentro quella che ha la parola
+                int at = 0;
+                for (int i = 0; i < (int) sc.size(); ++i) if (hasSlot (sc[(size_t) i])) { at = i; break; }
+                const int from = juce::jlimit (0, (int) sc.size() - 2, at - (at % 2));
+                sc = { sc[(size_t) from], sc[(size_t) from + 1] };
+            }
+            seq.insert (seq.end(), sc.begin(), sc.end());
+        }
+        bool firstA = true, firstB = true;
+        for (auto* l : seq)
+        {
+            const bool isA = l[0] == 'A';
+            juce::String line = isA ? "A: " : "B: ";
+            if (isA && firstA)   { line << moodStart << " "; firstA = false; }
+            if (! isA && firstB) { line << moodStart << " "; firstB = false; }
+            line << fillL (l + 1);
+            lines.add (line);
+        }
+        return lines.joinIntoString ("\n");
+    }
+
+    std::vector<const char*> seq;
+    if (length == 0)
+    {
+        Pool with; for (auto* l : L.body) if (hasSlot (l)) with.push_back (l);
+        seq.push_back (with[(size_t) r.nextInt ((int) with.size())]);
+    }
+    else
+    {
+        Picker open (r, L.open), body (r, L.body), close (r, L.close);
+        const int nBody = length == 1 ? 2 : 5 + r.nextInt (2);
+        int slots = 0;
+        if (auto* o = open.take (-1)) { seq.push_back (o); slots += hasSlot (o) ? 1 : 0; }
+        for (int i = 0; i < nBody; ++i)
+            if (auto* b = body.take (slots >= (nBody + 3) / 2 ? 0 : -1)) { seq.push_back (b); slots += hasSlot (b) ? 1 : 0; }
+        if (auto* c = close.take (slots == 0 ? 1 : -1)) seq.push_back (c);
+    }
+    for (size_t i = 0; i < seq.size(); ++i)
+    {
+        juce::String line;
+        if (i == 0) line << moodStart << " ";
+        else if (moodMid != nullptr && seq.size() >= 4 && i == seq.size() / 2) line << moodMid << " ";
+        else if (moodEnd != nullptr && seq.size() >= 3 && i == seq.size() - 1) line << moodEnd << " ";
+        line << fillL (seq[i]);
+        lines.add (line);
+    }
+    return lines.joinIntoString ("\n");
+}
 }
 
 //======================================================================================
 juce::StringArray Writer::styleNames()   { juce::StringArray a; for (auto& s : styles()) a.add (s.name); return a; }
 juce::StringArray Writer::moodNames()    { juce::StringArray a; for (auto& m : moods) a.add (m.name); return a; }
 juce::StringArray Writer::lengthNames()  { return { "LINE", "VERSE", "SPEECH" }; }
+juce::StringArray Writer::languageNames() { juce::StringArray a; for (auto& l : langs()) a.add (l.name); return a; }
 juce::String Writer::styleHint (int i)   { return styles()[(size_t) juce::jlimit (0, (int) styles().size() - 1, i)].hint; }
 bool Writer::isDialogue (int i)          { return juce::jlimit (0, (int) styles().size() - 1, i) == (int) styles().size() - 1; }
 float Writer::moodIntensity (int m)      { return moods[juce::jlimit (0, numMoods - 1, m)].intensity; }
@@ -460,6 +917,10 @@ juce::String Writer::write (const WriterRequest& rq)
     const auto& mood = moods[juce::jlimit (0, numMoods - 1, rq.mood)];
     const int styleIdx = juce::jlimit (0, (int) styles().size() - 1, rq.style);
     const int length = juce::jlimit (0, 2, rq.length);
+
+    const int lang = juce::jlimit (0, (int) langs().size() - 1, rq.language);
+    if (lang > 0)
+        return writeOtherLanguage (rq, lang, isDialogue (styleIdx), mood.start, mood.mid, mood.end);
 
     juce::StringArray lines;
 
@@ -585,6 +1046,29 @@ juce::String Writer::aiSystemPrompt()
         "with 'A: ' or 'B: '.");
 }
 
+juce::String Writer::aiSystemPrompt (int language)
+{
+    const int lang = juce::jlimit (0, (int) langs().size() - 1, language);
+    if (lang == 0) return aiSystemPrompt();
+    const auto& L = langs()[(size_t) lang];
+    return juce::String::fromUTF8 (
+        "You write short scripts for a voice that will be sampled into underground house, deep house, dub techno, "
+        "dub and techno records. Write the script in ") + L.aiName + ". " + juce::String::fromUTF8 (L.aiNotes) + juce::String::fromUTF8 (
+        "\n\nBefore writing, think about the word you are given (translate it if it is in another language): its "
+        "meaning, its weight, where it lives in a body or a city, who would say it and why. Pick ONE unexpected angle "
+        "and stay on it. Do not explain the word; show it.\n\n"
+        "Craft rules:\n"
+        "- Plain, concrete, physical images. Dry, unhurried, sure of itself. A little wit is welcome.\n"
+        "- One sentence per line, short enough to be looped on its own.\n"
+        "- The word should appear, but in less than half of the lines.\n"
+        "- Never: club slogans, motivational-poster language, rhyming couplets, exclamation marks, emojis, hashtags, "
+        "brand names, names of real people, quotes or paraphrases of existing songs, sermons or poems. Everything must be original.\n\n"
+        "Delivery directions go in square brackets and stay IN ENGLISH, as audio tags for the speech model, e.g. "
+        "[low, unhurried], [whispering], [gradually building], [sighs]. Two or three at most.\n\n"
+        "Output ONLY the script: no title, no translation, no quotation marks, no commentary. For a dialogue, start "
+        "every line with 'A: ' or 'B: '.");
+}
+
 juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const juce::String& patternName)
 {
     const int styleIdx = juce::jlimit (0, (int) styles().size() - 1, rq.style);
@@ -597,6 +1081,7 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
     p << "Form: " << st.name << " (" << st.hint << ")\n";
     p << "Delivery: " << mood.name << ", open with the tag " << mood.start << "\n";
     p << "Length: " << len[juce::jlimit (0, 2, rq.length)] << "\n";
+    if (rq.language > 0) p << "Language: " << langs()[(size_t) juce::jlimit (0, (int) langs().size() - 1, rq.language)].aiName << "\n";
     if (forFlow)
         p << "The words will be dropped one by one on a rhythmic grid (pattern: " << patternName << "). Prefer short, "
              "hard words of one or two syllables, and lines of 4 to 8 words, so each word can sit on its own step.\n";

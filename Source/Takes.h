@@ -36,6 +36,7 @@ struct Take : public juce::ReferenceCountedObject
     juce::AudioBuffer<float> audio;       // 1 canale
     double sampleRate = 48000.0;
     std::vector<Word>   words;
+    std::vector<Word>   autoWords;        // i tagli automatici, conservati quando si spostano a mano (per ripristinarli)
     std::vector<Phrase> phrases;
     bool wordsFromAlignment = false;
     juce::File file;                      // WAV su disco
@@ -66,6 +67,7 @@ struct DeclaredWord
     double start = 0, end = 0;
     bool sentenceEnd = false, clauseEnd = false;
     bool sound = false;              // non è una parola: è il suono di un tag ([laughs], [sighs])
+    bool cjk = false;                // pezzo di giapponese / cinese / coreano (senza spazi)
 };
 /** Profilo del suono ogni 5 ms: tutta la banda e sotto i 900 Hz (dove sta la voce piena). */
 struct Profile { double hop = 0.005; std::vector<float> bb, lo; };

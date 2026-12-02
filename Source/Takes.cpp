@@ -4,9 +4,23 @@
 namespace ttm
 {
 //======================================================================================
-static bool isSentenceMark (juce::juce_wchar c) { return c == '.' || c == '!' || c == '?' || c == 0x2026; }
-static bool isClauseMark   (juce::juce_wchar c) { return c == ',' || c == ';' || c == ':' || c == 0x2014 || c == 0x2013; }
-static bool isWordChar     (juce::juce_wchar c) { return juce::CharacterFunctions::isLetterOrDigit (c) || c > 0x7f; }
+static bool isSentenceMark (juce::juce_wchar c) { return c == '.' || c == '!' || c == '?' || c == 0x2026 || c == 0x3002 || c == 0xFF01 || c == 0xFF1F || c == 0xFF0E; }
+static bool isClauseMark   (juce::juce_wchar c) { return c == ',' || c == ';' || c == ':' || c == 0x2014 || c == 0x2013 || c == 0x3001 || c == 0xFF0C || c == 0xFF1B || c == 0xFF1A; }
+/** punteggiatura e simboli "larghi" (giapponese, cinese) e virgolette tipografiche: non sono lettere */
+static bool isWidePunct    (juce::juce_wchar c)
+{
+    if (c == 0x3005) return false;                                    // 々 (ripetizione) è una lettera
+    return (c >= 0x3000 && c <= 0x303F) || (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20)
+        || (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65) || c == 0x2018 || (c >= 0x201A && c <= 0x201F)
+        || c == 0x00AB || c == 0x00BB || c == 0x00BF || c == 0x00A1;   // « » ¿ ¡
+}
+/** ideogrammi e sillabari: lingue senza spazi fra le parole */
+static bool isCJK          (juce::juce_wchar c)
+{
+    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x3040 && c <= 0x30FF)
+        || (c >= 0xFF66 && c <= 0xFF9F) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xAC00 && c <= 0xD7AF) || c == 0x3005;
+}
+static bool isWordChar     (juce::juce_wchar c) { return juce::CharacterFunctions::isLetterOrDigit (c) || (c > 0x7f && ! isWidePunct (c)); }
 
 juce::String stripTags (const juce::String& text)
 {
@@ -59,15 +73,20 @@ juce::var Take::toJson() const
     o->setProperty ("model", model);    o->setProperty ("style", style);
     o->setProperty ("created", createdMs);
     o->setProperty ("aligned", wordsFromAlignment);
-    juce::Array<juce::var> ws;
-    for (auto& w : words)
+    auto pack = [] (const std::vector<Word>& src)
     {
-        auto* wo = new juce::DynamicObject();
-        wo->setProperty ("s", w.start); wo->setProperty ("e", w.end); wo->setProperty ("a", w.anchor); wo->setProperty ("t", w.text);
-        wo->setProperty ("f", (w.sentenceEnd ? 1 : 0) | (w.clauseEnd ? 2 : 0) | (w.clear ? 4 : 0));
-        ws.add (juce::var (wo));
-    }
-    o->setProperty ("words", ws);
+        juce::Array<juce::var> ws;
+        for (auto& w : src)
+        {
+            auto* wo = new juce::DynamicObject();
+            wo->setProperty ("s", w.start); wo->setProperty ("e", w.end); wo->setProperty ("a", w.anchor); wo->setProperty ("t", w.text);
+            wo->setProperty ("f", (w.sentenceEnd ? 1 : 0) | (w.clauseEnd ? 2 : 0) | (w.clear ? 4 : 0));
+            ws.add (juce::var (wo));
+        }
+        return ws;
+    };
+    o->setProperty ("words", pack (words));
+    if (! autoWords.empty()) o->setProperty ("autoWords", pack (autoWords));
     return juce::var (o);
 }
 
@@ -78,15 +97,20 @@ void Take::fromJson (const juce::var& v)
     model = v["model"].toString();      style = v["style"].toString();
     createdMs = (juce::int64) v["created"];
     wordsFromAlignment = (bool) v["aligned"];
-    words.clear();
-    if (auto* arr = v["words"].getArray())
-        for (auto& wv : *arr)
-        {
-            Word w; w.start = (int) wv["s"]; w.end = (int) wv["e"]; w.text = wv["t"].toString();
-            const int f = (int) wv["f"]; w.sentenceEnd = (f & 1) != 0; w.clauseEnd = (f & 2) != 0; w.clear = (f & 4) != 0;
-            w.anchor = wv.hasProperty ("a") ? juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), (int) wv["a"]) : -1;
-            if (w.end > w.start) words.push_back (w);
-        }
+    auto unpack = [] (const juce::var& arrVar, std::vector<Word>& dst)
+    {
+        dst.clear();
+        if (auto* arr = arrVar.getArray())
+            for (auto& wv : *arr)
+            {
+                Word w; w.start = (int) wv["s"]; w.end = (int) wv["e"]; w.text = wv["t"].toString();
+                const int f = (int) wv["f"]; w.sentenceEnd = (f & 1) != 0; w.clauseEnd = (f & 2) != 0; w.clear = (f & 4) != 0;
+                w.anchor = wv.hasProperty ("a") ? juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), (int) wv["a"]) : -1;
+                if (w.end > w.start) dst.push_back (w);
+            }
+    };
+    unpack (v["words"], words);
+    unpack (v["autoWords"], autoWords);
 }
 
 //======================================================================================
@@ -245,6 +269,16 @@ std::vector<DeclaredWord> declaredWords (const Alignment& al)
 
             if (juce::CharacterFunctions::isWhitespace (c)) { flush(); continue; }
 
+            if (isCJK (c))
+            {
+                // giapponese, cinese, coreano: ogni carattere è un pezzo, poi i pezzi corti si uniscono (sotto)
+                flush();
+                open = true; hasChar = true; cur.start = a; cur.end = b; cur.cjk = true;
+                cur.text = juce::String::charToString (c);
+                flush();
+                continue;
+            }
+
             const bool wc = isWordChar (c);
             const bool joiner = (c == '\'' || c == 0x2019 || c == '-');
             if (wc || (joiner && hasChar))
@@ -272,6 +306,26 @@ std::vector<DeclaredWord> declaredWords (const Alignment& al)
         }
     }
     flush();
+
+    // i caratteri CJK vicini si uniscono finché il pezzo dura almeno 170 ms (circa una sillaba piena, due more in
+    // giapponese); mai oltre una pausa o un segno di punteggiatura
+    std::vector<DeclaredWord> merged;
+    for (auto& w : out)
+    {
+        if (! merged.empty())
+        {
+            auto& m = merged.back();
+            if (m.cjk && w.cjk && ! m.sentenceEnd && ! m.clauseEnd && (m.end - m.start) < 0.17 && (w.start - m.end) < 0.08)
+            {
+                m.text << w.text; m.end = juce::jmax (m.end, w.end);
+                m.sentenceEnd = w.sentenceEnd; m.clauseEnd = w.clauseEnd;
+                continue;
+            }
+        }
+        merged.push_back (w);
+    }
+    out.swap (merged);
+
     if (! out.empty()) out.back().sentenceEnd = true;
     return out;
 }
@@ -304,12 +358,22 @@ static std::vector<Word> tokensOf (const juce::String& text)
     for (auto& r : raw)
     {
         Word w;
+        int cjkInToken = 0;
         for (auto p = r.getCharPointer(); ! p.isEmpty(); ++p)
         {
             auto c = *p;
+            if (isCJK (c))
+            {
+                // senza tempi: due caratteri per pezzo
+                if (w.text.isNotEmpty() && (cjkInToken == 0 || cjkInToken >= 2)) { toks.push_back (w); w = Word(); cjkInToken = 0; }
+                w.text << juce::String::charToString (c); ++cjkInToken;
+                continue;
+            }
+            if (cjkInToken > 0 && isWordChar (c)) { toks.push_back (w); w = Word(); cjkInToken = 0; }
             if (isWordChar (c) || ((c == '\'' || c == 0x2019 || c == '-') && w.text.isNotEmpty())) w.text << juce::String::charToString (c);
             else if (isSentenceMark (c)) { if (w.text.isNotEmpty()) { w.sentenceEnd = true; w.clauseEnd = false; } else if (! toks.empty()) toks.back().sentenceEnd = true; }
             else if (isClauseMark (c))   { if (w.text.isNotEmpty()) { if (! w.sentenceEnd) w.clauseEnd = true; } else if (! toks.empty() && ! toks.back().sentenceEnd) toks.back().clauseEnd = true; }
+            if (cjkInToken > 0 && (isSentenceMark (c) || isClauseMark (c))) { toks.push_back (w); w = Word(); cjkInToken = 0; }
         }
         if (w.text.isNotEmpty()) toks.push_back (w);
     }

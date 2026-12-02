@@ -9,6 +9,7 @@ struct WriterRequest
     juce::String word;
     int style = 0, mood = 0, length = 1;
     juce::int64 seed = 0;
+    int language = 0;                // 0 = inglese, poi patois, brasiliano, giapponese, cinese, italiano, spagnolo, francese
 };
 
 class Writer
@@ -17,6 +18,7 @@ public:
     static juce::StringArray styleNames();
     static juce::StringArray moodNames();
     static juce::StringArray lengthNames();
+    static juce::StringArray languageNames();
     static juce::String styleHint (int style);
     static bool isDialogue (int style);
     /** quanto "si muove" la voce per questo mood: 0 = ferma, 1 = molto espressiva */
@@ -27,6 +29,7 @@ public:
 
     /** Per lo scrittore AI (facoltativo, con chiave Anthropic). */
     static juce::String aiSystemPrompt();
+    static juce::String aiSystemPrompt (int language);
     static juce::String aiUserPrompt (const WriterRequest&, bool forFlow, const juce::String& patternName);
     /** Ripulisce la risposta dell'AI (via virgolette, titoli, markdown). */
     static juce::String tidy (const juce::String&);

@@ -110,16 +110,23 @@ private:
 class VoiceSlot : public juce::Component
 {
 public:
-    juce::String letter, name, desc;
+    juce::String letter, name, desc, note;
     bool active = true;
-    std::function<void()> onClick;
+    bool hasSwitch = false, switchOn = false;            // voce B: interruttore ON / OFF a destra
+    std::function<void()> onClick, onSwitch;
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override   { repaint(); }
     void mouseExit (const juce::MouseEvent&) override    { repaint(); }
-    void mouseUp (const juce::MouseEvent& e) override    { if (onClick && getLocalBounds().contains (e.getPosition())) onClick(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! getLocalBounds().contains (e.getPosition())) return;
+        if (hasSwitch && switchRect().expanded (3).contains (e.getPosition())) { if (onSwitch) onSwitch(); return; }
+        if (onClick) onClick();
+    }
+    juce::Rectangle<int> switchRect() const               { return { getWidth() - 50, (getHeight() - 20) / 2, 42, 20 }; }
 };
 
-/** Forma d'onda del take con le parole. */
+/** Forma d'onda del take con le parole: zoom (rotella / pizzico / pulsanti), tagli spostabili a mano. */
 class WaveView : public juce::Component
 {
 public:
@@ -130,17 +137,34 @@ public:
     void resized() override                               { rebuild(); }
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override       { dragging = 0; }
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override     { hoverCut = -1; hoverBtn = -1; repaint(); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void modeChanged()                                    { repaint(); }
+    void zoomBy (float factor, float atX);
+    void zoomFit();
+    double viewStart() const                              { return v0; }
+    double viewEnd() const                                { return v1; }
 private:
     void rebuild();
+    void setView (double a, double b);
     int wordAt (float pos01) const;
+    float xOfPos (double pos01) const                     { return (float) ((pos01 - v0) / juce::jmax (1.0e-9, v1 - v0) * getWidth()); }
+    double posOfX (float x) const                         { return v0 + (double) x / juce::jmax (1, getWidth()) * (v1 - v0); }
+    int cutAt (float x, float y) const;                   // indice*2 (+1 se fine) del taglio sotto il mouse, -1 se nessuno
+    int buttonAt (juce::Point<int>) const;                // 0 = meno, 1 = più, 2 = tutto
+    juce::Rectangle<int> buttonRect (int i) const;
     TalkProcessor& proc;
     ttm::Take::Ptr take;
     std::vector<float> lo, hi;
     float playhead = -1.0f;
-    int dragging = 0;       // 1 = inizio, 2 = fine
+    double v0 = 0.0, v1 = 1.0;                            // parte visibile (frazione del take)
+    int dragging = 0;       // 1 = inizio ritaglio, 2 = fine ritaglio, 3 = taglio di una parola, 4 = scorrimento
+    int dragCut = -1, hoverCut = -1, hoverBtn = -1;
+    double dragViewStart = 0;
 };
 
 /** Disegno della metrica: un punto per passo. */
@@ -250,6 +274,7 @@ public:
     void filesDropped (const juce::StringArray&, int, int) override;
     /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup */
     void testOpen (int which);
+    juce::String testHitB();
 
 private:
     void timerCallback() override;
@@ -273,7 +298,7 @@ private:
     // 1 · parola
     juce::TextEditor wordEd;
     juce::OwnedArray<juce::TextButton> styleBtns;
-    ui::Stepper moodStep;
+    ui::Stepper moodStep, langStep;
     ui::Seg lengthSeg;
     juce::TextButton writeBtn { "WRITE" }, aiBtn { "AI" };
     // 2 · copione
@@ -287,7 +312,7 @@ private:
     juce::ListBox takeList;
     ui::Seg modeSeg;
     ui::WaveView wave;
-    juce::TextButton playBtn { "PLAY" }, revBtn { "REVERSE" }, wetBtn { "WITH CHARACTER" };
+    juce::TextButton playBtn { "PLAY" }, revBtn { "REVERSE" }, wetBtn { "DRAG WITH FX" };
     ui::Seg slicePlaySeg;
     int shownMode = -1;
     void updateModeControls();
@@ -298,7 +323,7 @@ private:
     ui::PatternView patView;
     ui::Seg unitSeg, rateSeg, breathSeg;
     juce::TextButton loopBtn { "LOOP" }, fitBtn { "WHOLE WORDS" };
-    ui::Knob swingKnob, gateKnob, accentKnob;
+    ui::Knob swingKnob, gateKnob, accentKnob, fluidKnob;
     // carattere
     ui::Stepper charStep, noiseStep, echoStep;
     ui::Knob loKnob, hiKnob, gritKnob, driveKnob, wobbleKnob, squashKnob, noiseKnob, echoKnob, fbKnob, spaceKnob, sizeKnob, outKnob;
