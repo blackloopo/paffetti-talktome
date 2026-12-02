@@ -1,0 +1,6 @@
+mp3: frequenza 44100, colpo al campione 14337, ritardo del decoder 1107 campioni (atteso 1105)
+r1: 4 parole, somma di controllo 50675
+r2: 6 parole, somma di controllo 68030
+c1: 18 parole, somma di controllo 780885
+c3: 17 parole, somma di controllo 592500
+CONTROLLO MAC: OK

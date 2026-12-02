@@ -1,0 +1,433 @@
+
+    AU Validation Tool
+    Version: 1.10.0 
+    Copyright 2003-2019, Apple Inc. All Rights Reserved.
+    Specify -h (-help) for command options
+
+--------------------------------------------------
+VALIDATING AUDIO UNIT: 'aumu' - 'Tk2m' - 'Blkl'
+--------------------------------------------------
+Manufacturer String: Black Loops
+AudioUnit Name: TALKTOME
+Component Version: 0.3.0 (0x300)
+
+* * PASS
+--------------------------------------------------
+TESTING OPEN TIMES:
+COLD:
+Time to open AudioUnit:         51.996 ms
+WARM:
+Time to open AudioUnit:         1.748  ms
+This AudioUnit is a version 2 implementation.
+FIRST TIME:
+Time for initialization:        0.247 ms
+
+* * PASS
+--------------------------------------------------
+VERIFYING DEFAULT SCOPE FORMATS:
+Input Scope Bus Configuration:
+ Default Bus Count:0
+
+Output Scope Bus Configuration:
+ Default Bus Count:1
+    Bus Name: Output
+    Default Format: AudioStreamBasicDescription:  2 ch,  44100 Hz, Float32, deinterleaved
+    Has Channel Layouts: 0x650002 0x660002 0x670002 0x6A0002 
+    Default Layout:
+	Tag=0x650002, Num Chan Descs=0
+
+* * PASS
+--------------------------------------------------
+VERIFYING REQUIRED PROPERTIES:
+
+* * PASS
+--------------------------------------------------
+VERIFYING RECOMMENDED PROPERTIES:
+  VERIFYING PROPERTY: Latency
+    PASS
+
+* * PASS
+--------------------------------------------------
+VERIFYING OPTIONAL PROPERTIES:
+  VERIFYING PROPERTY: Tail Time
+    PASS
+  VERIFYING PROPERTY: Bypass Effect
+    PASS
+
+* * PASS
+--------------------------------------------------
+VERIFYING SPECIAL PROPERTIES:
+
+VERIFYING CUSTOM UI
+Cocoa Views Available: 1
+  JUCE_AUCocoaViewClass_e876a97bbec87c56
+    PASS
+
+HAS FACTORY PRESETS
+    ID:   0    Name: Untitled
+
+VERIFYING CLASS INFO
+    PASS
+
+TESTING HOST CALLBACKS
+    PASS
+
+* * PASS
+--------------------------------------------------
+PUBLISHED PARAMETER INFO:
+
+# # # 32 Global Scope Parameters:
+Parameter ID:100571
+Name: End
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 1.0000000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:101393
+Name: Flow Whole Words
+Parameter Type: Boolean
+Values: Minimum = Off, Default = On, Maximum = On
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:110414
+Name: Output
+Parameter Type: Generic
+Values: Minimum = -24.0, Default = 0.0, Maximum = 12.0
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:3107365
+Name: Echo
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.0000000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:3165387
+Name: Flow Gate
+Parameter Type: Generic
+Values: Minimum = 0.1000000, Default = 1.0000000, Maximum = 2.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:3181398
+Name: Grit
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.0000000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:3357091
+Name: Mode
+Parameter Type: Indexed
+Values: Minimum = CLASSIC, Default = 1-SHOT, Maximum = FLOW
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 4
+Value: 0,  String: CLASSIC
+Value: 1,  String: 1-SHOT
+Value: 2,  String: SLICE
+Value: 3,  String: FLOW
+  -parameter PASS
+
+Parameter ID:3493088
+Name: Flow Rate
+Parameter Type: Indexed
+Values: Minimum = 1/2x, Default = 1x, Maximum = 2x
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 3
+Value: 0,  String: 1/2x
+Value: 1,  String: 1x
+Value: 2,  String: 2x
+  -parameter PASS
+
+Parameter ID:3530753
+Name: Space Size
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.3500000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:3594628
+Name: Flow Unit
+Parameter Type: Indexed
+Values: Minimum = WORD, Default = WORD, Maximum = PHRASE
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 2
+Value: 0,  String: WORD
+Value: 1,  String: PHRASE
+  -parameter PASS
+
+Parameter ID:95852938
+Name: Drive
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.2200000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:97532362
+Name: Flow Fluid
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.4500000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:99242369
+Name: High Cut
+Parameter Type: Generic
+Values: Minimum = 800.0000000, Default = 11000.0009766, Maximum = 20000.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:103115199
+Name: Low Cut
+Parameter Type: Generic
+Values: Minimum = 20.0000000, Default = 45.0000000, Maximum = 2000.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:104998682
+Name: Noise
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.2200000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:106677056
+Name: Pitch
+Parameter Type: Generic
+Values: Minimum = -24, Default = 0, Maximum = 24
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:109637894
+Name: Space
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.0600000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:109757538
+Name: Start
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.0000000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:109854462
+Name: Flow Swing
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.0000000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:229782572
+Name: Echo Time
+Parameter Type: Indexed
+Values: Minimum = 1/16, Default = 1/8D, Maximum = 1/2
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 7
+Value: 0,  String: 1/16
+Value: 1,  String: 1/8T
+Value: 2,  String: 1/8
+Value: 3,  String: 1/8D
+Value: 4,  String: 1/4
+Value: 5,  String: 1/4D
+Value: 6,  String: 1/2
+  -parameter PASS
+
+Parameter ID:724022474
+Name: Flow Accent
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.3500000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:740224584
+Name: Attack
+Parameter Type: Generic
+Values: Minimum = 0.5000000, Default = 1.5000002, Maximum = 200.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+WARNING: retrievedValue = 0.276256 (was 0.276256), Parameter did not retain default value when set
+  -parameter PASS
+
+Parameter ID:766560352
+Name: Flow Breath
+Parameter Type: Indexed
+Values: Minimum = OFF, Default = OFF, Maximum = BAR
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 3
+Value: 0,  String: OFF
+Value: 1,  String: BEAT
+Value: 2,  String: BAR
+  -parameter PASS
+
+Parameter ID:838696385
+Name: Echo Feedback
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.3500000, Maximum = 0.9200000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:1013779828
+Name: Noise Type
+Parameter Type: Indexed
+Values: Minimum = HISS, Default = HISS, Maximum = RADIO
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 3
+Value: 0,  String: HISS
+Value: 1,  String: VINYL
+Value: 2,  String: RADIO
+  -parameter PASS
+
+Parameter ID:1090594823
+Name: Release
+Parameter Type: Generic
+Values: Minimum = 5.0000000, Default = 79.9999771, Maximum = 3000.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+WARNING: retrievedValue = 0.360268 (was 0.360268), Parameter did not retain default value when set
+  -parameter PASS
+
+Parameter ID:1099846370
+Name: Reverse
+Parameter Type: Boolean
+Values: Minimum = Off, Default = Off, Maximum = On
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:1252809023
+Name: Squash
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.2500000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:1322263526
+Name: Slice Playback
+Parameter Type: Indexed
+Values: Minimum = TRIGGER, Default = TRIGGER, Maximum = THRU
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 3
+Value: 0,  String: TRIGGER
+Value: 1,  String: GATE
+Value: 2,  String: THRU
+  -parameter PASS
+
+Parameter ID:1356393360
+Name: Flow Pattern
+Parameter Type: Indexed
+Values: Minimum = NATURAL 1/16, Default = NATURAL 1/16, Maximum = THE ONE
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+Parameter has Value Strings
+Num Strings = 22
+Value: 0,  String: NATURAL 1/16
+Value: 1,  String: NATURAL 1/8
+Value: 2,  String: NATURAL TRIPLET
+Value: 3,  String: STRAIGHT 8
+Value: 4,  String: ON THE FOUR
+Value: 5,  String: OFFBEAT
+Value: 6,  String: SIXTEENS
+Value: 7,  String: TRESILLO
+Value: 8,  String: CLAVE
+Value: 9,  String: PREACHER
+Value: 10,  String: SYNCOPATED
+Value: 11,  String: TRIPLET
+Value: 12,  String: TRIPLET SWAY
+Value: 13,  String: DOTTED
+Value: 14,  String: TWO-STEP
+Value: 15,  String: CHANT
+Value: 16,  String: JACK
+Value: 17,  String: ROLLING
+Value: 18,  String: BURST
+Value: 19,  String: BACKBEAT
+Value: 20,  String: HALF TIME
+Value: 21,  String: THE ONE
+  -parameter PASS
+
+Parameter ID:1364913297
+Name: Wobble
+Parameter Type: Generic
+Values: Minimum = 0.0000000, Default = 0.1600000, Maximum = 1.0000000
+Flags: Values Have Strings, High Resolution, Can Ramp, Readable, Writable 
+  -parameter PASS
+
+Parameter ID:2029253874
+Name: Flow Loop
+Parameter Type: Boolean
+Values: Minimum = Off, Default = Off, Maximum = On
+Flags: Values Have Strings, High Resolution, Readable, Writable 
+  -parameter PASS
+
+Testing that parameters retain value across reset and initialization
+  PASS
+
+* * PASS
+--------------------------------------------------
+FORMAT TESTS:
+
+Reported Channel Capabilities (explicit):
+      [0, 2]  
+
+No Input, Output Chans:
+0-1   0-2   0-4   0-5   0-6   0-7   0-8
+      X                                   
+
+# # AudioChannelLayouts (4), Output Scope:
+ChannelLayout is Writable: T
+The Unit publishes the following Channel Layouts:
+  0x650002, 0x660002, 0x670002, 0x6A0002, 
+
+Is Audio Channel Layout Available:
+Mono    Stereo  Binau.  AU_4    Ambi.   AU_5    AU_5_0  AU_6    AU_6_0  AU_7_0  AU_7_0F AU_8    AU_5_1  AU_6_1  AU_7_1  AU_7_1F 
+        X       X                                                                                                               
+
+Current Format:AudioStreamBasicDescription:  2 ch,  44100 Hz, Float32, deinterleaved
+Current Format Tag = 0x650002, New Format Tag = 0x650002, Successsful
+
+Current Format:AudioStreamBasicDescription:  2 ch,  44100 Hz, Float32, deinterleaved
+Current Format Tag = 0x650002, New Format Tag = 0x6A0002, Successsful
+
+* * PASS
+--------------------------------------------------
+RENDER TESTS:
+
+Output Format: AudioStreamBasicDescription:  2 ch,  44100 Hz, Float32, deinterleaved
+Render Test at 512 frames
+Slicing Render Test at 64 frames
+  PASS
+
+
+Render Test at 64 frames, sample rate: 22050 Hz
+Render Test at 137 frames, sample rate: 96000 Hz
+Render Test at 4096 frames, sample rate: 48000 Hz
+Render Test at 4096 frames, sample rate: 192000 Hz
+Render Test at 4096 frames, sample rate: 11025 Hz
+Render Test at 512 frames, sample rate: 44100 Hz
+  PASS
+
+Bad Max Frames - Render should fail
+  PASS
+
+Checking parameter setting
+Using AudioUnitSetParameter
+Using AudioUnitScheduleParameter
+  PASS
+
+Checking ramped parameter scheduling
+  PASS
+
+Test MIDI
+  PASS
+
+* * PASS
+--------------------------------------------------
+AU VALIDATION SUCCEEDED.
+--------------------------------------------------

@@ -1,0 +1,26 @@
+pkgbuild: Inferring bundle components from contents of pkgroot/vst3
+pkgbuild: Writing new component property list to comp-vst3.plist
+comp-vst3.plist 1 bundle
+pkgbuild: Reading components from comp-vst3.plist
+pkgbuild: Adding component at Library/Audio/Plug-Ins/VST3/TALKTOME.vst3
+pkgbuild: Wrote package to vst3.pkg
+pkgbuild: Inferring bundle components from contents of pkgroot/au
+pkgbuild: Writing new component property list to comp-au.plist
+comp-au.plist 1 bundle
+pkgbuild: Reading components from comp-au.plist
+pkgbuild: Adding component at Library/Audio/Plug-Ins/Components/TALKTOME.component
+pkgbuild: Wrote package to au.pkg
+productbuild: Wrote product to TALKTOME Installer.pkg
+.
+./Library
+./Library/Audio
+./Library/Audio/Plug-Ins
+./Library/Audio/Plug-Ins/VST3
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents/MacOS
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents/MacOS/TALKTOME
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents/Resources
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents/Info.plist
+./Library/Audio/Plug-Ins/VST3/TALKTOME.vst3/Contents/PkgInfo
+-rw-r--r--  1 runner  staff  10368303 Dec  2 17:10 TALKTOME Installer.pkg

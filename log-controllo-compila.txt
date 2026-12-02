@@ -1,0 +1,10 @@
+[ 11%] Building CXX object CMakeFiles/TTMMacCheck.dir/Source/Takes.cpp.o
+[ 22%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_formats/juce_audio_formats.mm.o
+[ 33%] Building CXX object CMakeFiles/TTMMacCheck.dir/Tests/MacCheck.cpp.o
+[ 44%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_basics/juce_audio_basics.mm.o
+[ 55%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_core/juce_core_CompilationTime.cpp.o
+[ 66%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_core/juce_core.mm.o
+[ 77%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_data_structures/juce_data_structures.mm.o
+[ 88%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_events/juce_events.mm.o
+[100%] Linking CXX executable TTMMacCheck_artefacts/Release/TTMMacCheck
+[100%] Built target TTMMacCheck
