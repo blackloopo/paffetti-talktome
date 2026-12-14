@@ -12,6 +12,14 @@ struct WriterRequest
     juce::int64 seed = 0;
     int language = 0;                // 0 = inglese, poi patois, brasiliano, giapponese, cinese, italiano, spagnolo, francese
     std::vector<int> meter;          // METER: sillabe volute per ogni riga (a rotazione); vuoto = nessuna metrica
+    // solo per lo scrittore AI: il pezzo
+    juce::String brief;              // il pezzo raccontato dall'utente, a parole sue (qualunque lingua)
+    double bpm = 0.0;                // tempo del progetto (0 = non si sa)
+    bool sung = false;               // le parole verranno intonate / cantate (SING acceso)
+    juce::String keyScale;           // tonalità e scala, se TUNE è acceso
+    juce::StringArray melodyShape;   // con una melodia: per ogni frase le note, s = corta, L = lunga
+    juce::String patternName;        // la metrica scelta in FLOW
+    juce::StringArray patternShape;  // per ogni battuta della metrica i colpi, S = forte, w = debole (vuoto per le metriche NATURAL)
 };
 
 class Writer
@@ -35,6 +43,11 @@ public:
     static juce::String aiSystemPrompt();
     static juce::String aiSystemPrompt (int language);
     static juce::String aiUserPrompt (const WriterRequest&, bool forFlow, const juce::String& patternName);
+    /** METER: le righe che non hanno le sillabe volute (contate come le conta il plugin). */
+    struct MeterMiss { int line = 0, got = 0, want = 0; };
+    static std::vector<MeterMiss> meterMisses (const juce::String& text, const WriterRequest&);
+    /** La richiesta di correzione: riscrivere solo le righe fuori metrica. */
+    static juce::String aiFixPrompt (const juce::String& firstPrompt, const juce::String& draft, const std::vector<MeterMiss>&);
     /** Ripulisce la risposta dell'AI (via virgolette, titoli, markdown). */
     static juce::String tidy (const juce::String&);
 };

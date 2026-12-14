@@ -263,13 +263,35 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     std::function<void()> onClose;
+    /** I campi vanno nel processore e nel file delle impostazioni (anche senza premere SAVE). */
+    void commit();
+    /** Per le prove: scrive nel campo della chiave AI come farebbe l'utente. */
+    void testTypeAiKey (const juce::String& k)   { aiKeyEd.setText (k, false); }
+    void testClose()                             { closeBtn.onClick(); }
+    void testAi()                                { aiTestBtn.onClick(); }
 private:
     TalkProcessor& proc;
     juce::TextEditor keyEd, aiKeyEd, aiModelEd, logEd;
     juce::TextButton saveBtn { "SAVE & TEST" }, folderBtn { "CHOOSE FOLDER" }, showBtn { "SHOW IN FINDER" },
-                     copyBtn { "COPY LOG" }, closeBtn { "CLOSE" };
+                     copyBtn { "COPY LOG" }, closeBtn { "CLOSE" }, aiTestBtn { "SAVE & TEST AI" };
     Seg modelSeg;
     std::unique_ptr<juce::FileChooser> chooser;
+};
+
+/** Il pezzo raccontato a parole: lo scrittore AI ci scrive sopra. */
+class TrackPanel : public juce::Component
+{
+public:
+    explicit TrackPanel (TalkProcessor&);
+    void open();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void()> onClose;
+    void testType (const juce::String& t)        { ed.setText (t, true); }
+private:
+    TalkProcessor& proc;
+    juce::TextEditor ed;
+    juce::TextButton closeBtn { "CLOSE" }, clearBtn { "CLEAR" };
 };
 }
 
@@ -291,6 +313,8 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup */
     void testOpen (int which);
+    ui::SetupPanel& testSetup()   { return setup; }
+    ui::TrackPanel& testTrack()   { return track; }
     juce::String testHitB();
 
 private:
@@ -355,6 +379,8 @@ private:
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttonAtts;
     ui::VoiceBrowser browser;
     ui::SetupPanel setup;
+    ui::TrackPanel track;
+    juce::TextButton trackBtn { "TRACK" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TalkEditor)
 };

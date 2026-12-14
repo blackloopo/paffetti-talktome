@@ -286,6 +286,8 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     juce::File outDir (argc > 1 ? argv[1] : "/tmp/ttm_test");
     outDir.createDirectory();
+    outDir.getChildFile ("prove.settings").deleteFile();
+    ::setenv ("TALKTOME_SETTINGS", outDir.getChildFile ("prove.settings").getFullPathName().toRawUTF8(), 1);     // le prove non toccano le impostazioni vere
     bool mock = false, shots = false, printTexts = false, real = false;
     for (int i = 2; i < argc; ++i) { juce::String a (argv[i]); mock = mock || a == "--mock"; shots = shots || a == "--shots"; printTexts = printTexts || a == "--texts"; real = real || a == "--real"; }
 
@@ -1560,8 +1562,72 @@ int main (int argc, char** argv)
         std::cout << "  testo AI ripulito:\n" << p.script.text << std::endl;
         check (p.script.text.contains ("concrete") && ! p.script.text.contains ("*") && ! p.script.text.contains ("!") && ! p.script.text.contains ("\""),
                "scrittore AI: testo ricevuto e ripulito");
+        check (p.getLog().joinIntoString ("\n").contains ("blocks thinking+text") && p.getLog().joinIntoString ("\n").contains ("stop end_turn"),
+               "scrittore AI: il modello pensa prima di scrivere e il testo arriva lo stesso (il difetto della 0.4.0)");
+        p.aiKey = "ai-noeffort"; p.writeScript(); waitIdle (p);
+        check (! p.statusIsError() && p.script.text.contains ("concrete") && p.getLog().joinIntoString ("\n").contains ("trying again without"),
+               "scrittore AI: un modello che non conosce 'effort' viene richiamato senza, e scrive");
+        p.aiKey = "ai-deep"; p.writeScript(); waitIdle (p);
+        check (! p.statusIsError() && p.script.text.contains ("concrete") && p.getLog().joinIntoString ("\n").contains ("trying again with more"),
+               "scrittore AI: se il pensiero consuma tutto lo spazio, riprova con più spazio e scrive");
         p.aiKey = "bad"; p.writeScript(); waitIdle (p);
         check (p.script.text.isNotEmpty() && p.statusIsError(), "scrittore AI non disponibile: ripiega sullo scrittore interno");
+        check (p.getStatus().contains ("not accepted"), "chiave AI sbagliata: il messaggio dice che la chiave non è stata accettata");
+        p.aiKey = "ai-nocredit"; p.writeScript(); waitIdle (p);
+        check (p.statusIsError() && p.getStatus().contains ("No credit left"), "credito AI finito: il messaggio lo dice e dice dove ricaricare");
+        p.aiKey = "ai-org"; p.writeScript(); waitIdle (p);
+        check (p.statusIsError() && p.getStatus().contains ("one workspace"), "chiave AI valida in più workspace: il messaggio dice come crearne una giusta");
+        p.aiKey = "ai-good"; p.aiModel = "no-such-model"; p.writeScript(); waitIdle (p);
+        check (p.statusIsError() && p.getStatus().contains ("model name"), "nome del modello sbagliato: il messaggio dice di svuotare il campo");
+        p.aiModel = "claude-sonnet-5-5";
+
+        // il pezzo raccontato: Claude scrive per quel pezzo
+        p.script.brief = "deep house notturna: si torna a casa all'alba, strade bagnate";
+        p.writeScript(); waitIdle (p);
+        {
+            const auto log = juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream();
+            check (p.script.text.contains ("first tram") && p.getStatus().contains ("for your track"), "TRACK: con il pezzo raccontato Claude scrive per quel pezzo");
+            check (log.contains ("strade bagnate") && log.contains ("Tempo of the track"), "TRACK: il racconto e il tempo del progetto arrivano a Claude");
+            check (! log.contains ("THE VOICE WILL SING"), "senza SING acceso il testo viene chiesto per essere detto, non cantato");
+        }
+        p.script.brief = {};
+        {
+            // FLOW con una metrica fissa + METER: a Claude arrivano i colpi forti e deboli, battuta per battuta
+            p.setParam (id::mode, (float) modeFlow); p.setParam (id::pattern, (float) patternNames().indexOf ("TRESILLO")); p.script.meter = true;
+            check (p.patternShape().joinIntoString (" | ") == "S w w S w w" && p.meterHint() == "6", "metrica TRESILLO: sei colpi per battuta, forti il primo e il quarto");
+            p.writeScript(); waitIdle (p);
+            const auto log = juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream();
+            check (log.contains ("THE METRE of this track (pattern TRESILLO)") && log.contains ("bar 1: S w w S w w"), "METER con l'AI: la metrica scelta in FLOW arriva a Claude con i colpi forti e deboli");
+            p.setParam (id::pattern, (float) patternNames().indexOf ("PREACHER"));
+            check (p.meterHint() == "5 / 3", "metrica su due battute (PREACHER): una riga da cinque sillabe e una da tre");
+            p.script.meter = false;
+            check (Writer::aiSystemPrompt (0).contains ("WHAT SOUNDS CHEESY") && Writer::aiSystemPrompt (5).contains ("Dub techno"), "le regole di stile per genere arrivano a Claude in tutte le lingue");
+        }
+
+        // METER + melodia + AI: il testo è chiesto per essere cantato, e le righe fuori metrica tornano indietro una volta
+        {
+            Melody::Ptr m = new Melody();
+            const int per[4] = { 8, 6, 8, 5 };
+            double beat = 0.0;
+            for (int ph = 0; ph < 4; ++ph)
+            {
+                for (int i = 0; i < per[ph]; ++i) { m->notes.push_back ({ beat, i + 1 == per[ph] ? 1.0 : 0.5, 57 + (i % 3), i == 0 }); beat += i + 1 == per[ph] ? 1.0 : 0.5; }
+                beat = std::ceil (beat / 4.0) * 4.0;
+            }
+            m->lengthBeats = beat;
+            p.melody = m; p.setParam (id::melodyOn, 1.0f); p.script.meter = true; p.script.word = "night";
+            check (p.meterHint() == "8 / 6 / 8 / 5", "METER sulla melodia: sillabe volute 8 / 6 / 8 / 5");
+            p.writeScript(); waitIdle (p);
+            const auto log = juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream();
+            std::cout << "  " << p.getStatus() << "\n    " << p.script.text.replace ("\n", "\n    ") << std::endl;
+            WriterRequest rq; rq.meter = { 8, 6, 8, 5 };
+            check (Writer::meterMisses (p.script.text, rq).empty() && p.getStatus().contains ("1 line corrected"),
+                   "METER con l'AI: la riga con una sillaba di troppo è tornata a Claude ed è stata corretta");
+            check (log.contains ("THE VOICE WILL SING") && log.contains ("phrase 1: s s s s s s s L") && log.contains ("needs exactly 6"),
+                   "METER con l'AI: a Claude arrivano le regole per il canto, la forma della melodia e le righe da correggere");
+            check (p.getLog().joinIntoString ("\n").contains ("effort medium"), "METER con l'AI: più ragionamento quando ci sono le sillabe da contare");
+            p.melody = nullptr; p.setParam (id::melodyOn, 0.0f); p.script.meter = false; p.rebuildScore();
+        }
         p.script.useAi = false;
 
         {
@@ -1789,7 +1855,35 @@ int main (int argc, char** argv)
                 te->testOpen (2); pump (300);
                 savePng (*ed, outDir.getChildFile ("ui_library.png"));
                 te->testOpen (3); pump (300);
+                // SETUP: la chiave dell'AI si salva anche solo chiudendo, e SAVE & TEST AI la prova davvero
+                {
+                    const auto before = p.aiKey;
+                    te->testSetup().testTypeAiKey ("bad"); te->testSetup().testClose();
+                    check (p.aiKey == "bad" && ! p.aiOk, "SETUP: la chiave dell'AI resta salvata anche chiudendo senza premere SAVE");
+                    te->testOpen (3); te->testSetup().testAi(); waitIdle (p); pump (100);
+                    check (! p.aiOk && p.aiCheck.contains ("not accepted"), "SETUP, SAVE & TEST AI con una chiave sbagliata: dice che non è stata accettata");
+                    p.script.useAi = false;
+                    te->testSetup().testTypeAiKey ("ai-good"); te->testSetup().testAi(); waitIdle (p); pump (100);
+                    check (p.aiKey == "ai-good" && p.aiOk && p.script.useAi && p.getStatus().contains ("AI writer connected"),
+                           "SETUP, SAVE & TEST AI con una chiave buona: collegato, e il pulsante AI si accende da solo");
+                    auto q = std::make_unique<TalkProcessor>();
+                    check (q->aiKey == "ai-good" && q->aiOk, "la chiave dell'AI provata resta valida alla riapertura del plugin");
+                    pump (200);
+                }
                 savePng (*ed, outDir.getChildFile ("ui_setup.png"));
+                // TRACK: il pezzo raccontato a parole
+                te->testOpen (5); pump (100);
+                te->testTrack().testType ("deep house, 122 BPM, notturna. Parla di tornare a casa all'alba dopo il club, stanchi e felici. Voce di donna, bassa, vicina al microfono.");
+                pump (200);
+                check (p.script.brief.contains ("tornare a casa"), "TRACK: quello che si scrive nel pannello resta nel progetto");
+                savePng (*ed, outDir.getChildFile ("ui_track.png"));
+                {
+                    juce::MemoryBlock mb; p.getStateInformation (mb);
+                    auto q = std::make_unique<TalkProcessor>();
+                    q->setStateInformation (mb.getData(), (int) mb.getSize()); pump (100);
+                    check (q->script.brief == p.script.brief, "TRACK: il racconto del pezzo torna col progetto di Live");
+                    check (! mb.toString().contains ("ai-good"), "la chiave dell'AI non finisce nel progetto");
+                }
                 te->testOpen (0);
                 // giapponese: i caratteri devono vedersi (non quadratini) nel testo e sotto la forma d'onda
                 p.script.language = 3; p.script.word = "time"; p.writeScript(); waitIdle (p);

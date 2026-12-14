@@ -1055,6 +1055,70 @@ void VoiceBrowser::choose (int row)
 }
 
 //======================================================================================
+TrackPanel::TrackPanel (TalkProcessor& p) : proc (p)
+{
+    ed.setMultiLine (true); ed.setReturnKeyStartsNewLine (true); ed.setScrollbarsShown (true);
+    ed.setFont (courier (14.0f));
+    ed.setTextToShowWhenEmpty ("Example: deep house, late night. It is about coming home at dawn after the club, tired and happy. "
+                               "A woman, low and close to the microphone. Images: wet streets, the first tram, keys in the door. "
+                               "One short hook that can repeat. Nothing about dancing or DJs.", col::dim);
+    ed.onTextChange = [this] { proc.script.brief = ed.getText(); proc.changed(); repaint(); };
+    addAndMakeVisible (ed);
+    closeBtn.onClick = [this] { proc.script.brief = ed.getText(); proc.changed(); if (onClose) onClose(); };
+    clearBtn.onClick = [this] { ed.setText ({}, true); };
+    addAndMakeVisible (closeBtn); addAndMakeVisible (clearBtn);
+}
+
+void TrackPanel::open()
+{
+    if (ed.getText() != proc.script.brief) ed.setText (proc.script.brief, false);
+    setVisible (true);
+    toFront (true);
+    ed.grabKeyboardFocus();
+}
+
+void TrackPanel::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (r.translated (0, 4), 10.0f);
+    g.setColour (col::bg1); g.fillRoundedRectangle (r, 10.0f);
+    g.setColour (col::aqua); g.drawRoundedRectangle (r.reduced (0.75f), 10.0f, 1.5f);
+    g.setFont (bebas (26.0f)); g.setColour (col::cream);
+    g.drawText ("THE TRACK", 18, 10, 300, 30, juce::Justification::centredLeft);
+    g.setFont (courier (12.0f)); g.setColour (col::dim);
+    g.drawFittedText ("Tell Claude about the track you are working on, in your own words (Italian is fine): what it is about, the mood, who is speaking, "
+                      "images or words you want, what to avoid. It stays in your Live set and Claude uses it every time you press WRITE with AI lit.",
+                      18, 46, getWidth() - 36, 46, juce::Justification::topLeft, 3);
+
+    // quello che il plugin sa già e passa da solo
+    const int y = getHeight() - 96;
+    g.setFont (bebas (15.0f)); g.setColour (col::aqua);
+    g.drawText ("TALKTOME ADDS BY ITSELF", 18, y, 300, 18, juce::Justification::centredLeft);
+    juce::String info;
+    info << "tempo " << juce::String (proc.getHostBpm(), 1) << " BPM   language " << Writer::languageNames()[proc.script.language]
+         << "   form " << Writer::styleNames()[proc.script.style] << "   tone " << Writer::moodNames()[proc.script.mood];
+    const bool melOn = proc.melody != nullptr && proc.getParam (id::melodyOn) > 0.5f;
+    const bool sung = melOn || proc.getParam (id::tune) > 0.5f || proc.getParam (id::stretch) > 0.5f || proc.script.chant;
+    if (melOn)       info << "\nwritten to be sung on your melody: one line per phrase" << (proc.script.meter ? ", syllables per line " + proc.meterHint() : juce::String (" (switch METER on to count the syllables)"));
+    else if (sung)   info << "\nwritten to be sung (SING is on)" << (proc.script.meter ? ", syllables per line " + proc.meterHint() : juce::String());
+    else             info << "\nwritten to be spoken. Switch on STRETCH, TUNE or MELODY in the SING strip and Claude writes for singing.";
+    g.setFont (courier (12.0f)); g.setColour (col::cream);
+    g.drawFittedText (info, 18, y + 20, getWidth() - 36 - 200, 34, juce::Justification::topLeft, 2);
+
+    juce::String warn;
+    if (proc.aiKey.isEmpty())        warn = "No Anthropic key yet: these notes need the AI writer. Open SETUP, 3 AI WRITER.";
+    else if (! proc.script.useAi)    warn = "AI is off: light the AI button next to WRITE, or these notes are not used.";
+    if (warn.isNotEmpty()) { g.setColour (col::amber); g.drawFittedText (warn, 18, y + 58, getWidth() - 36 - 200, 30, juce::Justification::topLeft, 2); }
+}
+
+void TrackPanel::resized()
+{
+    closeBtn.setBounds (getWidth() - 98, 12, 80, 26);
+    clearBtn.setBounds (getWidth() - 98 - 88, 12, 80, 26);
+    ed.setBounds (18, 96, getWidth() - 36, getHeight() - 96 - 106);
+}
+
+//======================================================================================
 SetupPanel::SetupPanel (TalkProcessor& p) : proc (p)
 {
     for (auto* e : { &keyEd, &aiKeyEd, &aiModelEd })
@@ -1082,18 +1146,33 @@ SetupPanel::SetupPanel (TalkProcessor& p) : proc (p)
     };
     addAndMakeVisible (modelSeg);
 
+    // quello che si scrive nei campi viene salvato anche senza premere un pulsante: con Invio, uscendo dal campo, chiudendo
+    for (auto* e : { &keyEd, &aiKeyEd, &aiModelEd })
+    {
+        e->onReturnKey = [this] { commit(); };
+        e->onFocusLost = [this] { commit(); };
+    }
+    aiModelEd.setTooltip ("The Claude model that writes. Leave claude-sonnet-5-5 unless you know you want another one.");
     saveBtn.getProperties().set ("kind", "primary");
     saveBtn.onClick = [this]
     {
-        proc.elevenKey = keyEd.getText().trim();
-        proc.aiKey = aiKeyEd.getText().trim();
-        proc.aiModel = aiModelEd.getText().trim().isEmpty() ? juce::String ("claude-sonnet-5-5") : aiModelEd.getText().trim();
-        proc.saveSettings();
+        commit();
+        if (proc.aiKey.isNotEmpty()) proc.checkAi (false);              // una chiave AI nuova viene provata subito
         if (proc.elevenKey.isEmpty()) { proc.setStatus ("Paste the ElevenLabs key first.", true); return; }
         proc.setStatus ("Checking the key...");
         proc.refreshAccount();
         proc.refreshVoices();
     };
+    aiTestBtn.getProperties().set ("kind", "primary");
+    aiTestBtn.setTooltip ("Saves the Anthropic key and tries it with one tiny request (a fraction of a cent).");
+    aiTestBtn.onClick = [this]
+    {
+        commit();
+        if (proc.aiKey.isEmpty()) { proc.setStatus ("Paste the Anthropic key in the field on the left first.", true); return; }
+        proc.setStatus ("Checking the AI writer...");
+        proc.checkAi (true);
+    };
+    addAndMakeVisible (aiTestBtn);
     folderBtn.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Where should TALKTOME keep its takes?", proc.getTakesFolder());
@@ -1108,8 +1187,20 @@ SetupPanel::SetupPanel (TalkProcessor& p) : proc (p)
     };
     showBtn.onClick = [this] { auto f = proc.getTakesFolder(); f.createDirectory(); f.revealToUser(); };
     copyBtn.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (proc.getLog().joinIntoString ("\n")); proc.setStatus ("Log copied."); };
-    closeBtn.onClick = [this] { if (onClose) onClose(); };
+    closeBtn.onClick = [this] { commit(); if (onClose) onClose(); };
     for (auto* b : { &saveBtn, &folderBtn, &showBtn, &copyBtn, &closeBtn }) addAndMakeVisible (*b);
+}
+
+void SetupPanel::commit()
+{
+    const auto k = keyEd.getText().trim(), a = aiKeyEd.getText().trim();
+    const auto m = aiModelEd.getText().trim().isEmpty() ? juce::String ("claude-sonnet-5-5") : aiModelEd.getText().trim();
+    if (k == proc.elevenKey && a == proc.aiKey && m == proc.aiModel) return;
+    const bool aiChanged = a != proc.aiKey || m != proc.aiModel;
+    proc.elevenKey = k; proc.aiKey = a; proc.aiModel = m;
+    proc.saveSettings();
+    if (aiChanged) proc.aiSettingsChanged();
+    repaint();
 }
 
 void SetupPanel::open()
@@ -1158,7 +1249,15 @@ void SetupPanel::paint (juce::Graphics& g)
     note ("V4 is the most expressive. If your plan does not have it, TALKTOME falls back to V3 and then V2 by itself.", 196, 30, col::dim);
 
     label ("3  AI WRITER (OPTIONAL)", 232);
-    note ("Without a key, WRITE uses the built-in writer. With an Anthropic key (console.anthropic.com), the AI button writes a new text around the meaning of your word every time.", 288, 44, col::dim);
+    {
+        juce::String ai = "Without a key, WRITE uses the built-in writer. To let Claude write: paste an Anthropic API key in the field above (Claude Console, platform.claude.com > API keys) and press SAVE & TEST AI.";
+        juce::Colour aiCol = col::dim;
+        if (proc.aiChecking)                                          { ai = "Checking the AI writer with one tiny request..."; aiCol = col::amber; }
+        else if (proc.aiKey.isNotEmpty() && proc.aiOk)                { ai = "AI writer connected (" + proc.aiModel + "). In the main window light AI next to WRITE: Claude writes the texts. The TRACK button is where you tell it about your track."; aiCol = col::green; }
+        else if (proc.aiKey.isNotEmpty() && proc.aiCheck.isNotEmpty()) { ai = "Not connected: " + proc.aiCheck; aiCol = col::red; }
+        else if (proc.aiKey.isNotEmpty())                             { ai = "Key saved, not tried yet. Press SAVE & TEST AI (the test costs a fraction of a cent)."; aiCol = col::amber; }
+        note (ai, 288, 44, aiCol);
+    }
 
     label ("4  TAKES FOLDER", 338);
     note (proc.getTakesFolder().getFullPathName(), 360, 30, col::cream);
@@ -1173,8 +1272,9 @@ void SetupPanel::resized()
     keyEd.setBounds (18, 72, w - 36 - 150, 28);
     saveBtn.setBounds (w - 18 - 140, 72, 140, 28);
     modelSeg.setBounds (18, 168, 420, 24);
-    aiKeyEd.setBounds (18, 254, w - 36 - 230, 28);
-    aiModelEd.setBounds (w - 18 - 220, 254, 220, 28);
+    aiTestBtn.setBounds (w - 18 - 150, 254, 150, 28);
+    aiModelEd.setBounds (w - 18 - 150 - 8 - 190, 254, 190, 28);
+    aiKeyEd.setBounds (18, 254, w - 36 - 150 - 8 - 190 - 8, 28);
     folderBtn.setBounds (18, 392, 150, 24);
     showBtn.setBounds (176, 392, 150, 24);
     copyBtn.setBounds (w - 18 - 110, 420, 110, 24);
@@ -1226,7 +1326,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
       spaceKnob (p, id::space, "SPACE", col::aqua),
       sizeKnob (p, id::size, "SIZE", col::aqua),
       outKnob (p, id::out, "OUTPUT", col::cream, [] (double v) { return juce::String (v, 1) + " dB"; }),
-      browser (p), setup (p)
+      browser (p), setup (p), track (p)
 {
     setLookAndFeel (&look);
     setSize (W, H);
@@ -1241,7 +1341,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     };
 
     //---- intestazione
-    setupBtn.onClick = [this] { browser.setVisible (false); setup.open(); };
+    setupBtn.onClick = [this] { browser.setVisible (false); track.setVisible (false); setup.open(); };
     addAndMakeVisible (setupBtn);
 
     //---- 1 · la parola
@@ -1295,11 +1395,19 @@ TalkEditor::TalkEditor (TalkProcessor& p)
         if (aiBtn.getToggleState() && proc.aiKey.isEmpty())
         {
             aiBtn.setToggleState (false, juce::dontSendNotification);
-            proc.setStatus ("The AI writer is optional and needs an Anthropic API key in SETUP. The built-in writer works without it.", false);
+            proc.setStatus ("No Anthropic key saved yet. Open SETUP, paste it under 3 AI WRITER and press SAVE & TEST AI. (The built-in writer works without it.)", false);
             return;
         }
         proc.script.useAi = aiBtn.getToggleState();
+        proc.setStatus (proc.script.useAi ? "AI on: WRITE asks Claude. Tell it about your track with the TRACK button."
+                                          : "AI off: WRITE uses the built-in writer.");
+        proc.changed();
     };
+    trackBtn.setClickingTogglesState (false);
+    trackBtn.getProperties().set ("kind", "aqua");
+    trackBtn.setTooltip ("Tell the AI writer about the track you are working on: Claude writes the texts for it.");
+    trackBtn.onClick = [this] { browser.setVisible (false); setup.setVisible (false); track.open(); };
+    addAndMakeVisible (trackBtn);
     addAndMakeVisible (aiBtn);
 
     //---- 2 · il copione
@@ -1454,8 +1562,10 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     //---- pannelli sopra
     browser.onClose = [this] { browser.setVisible (false); sync(); };
     setup.onClose = [this] { setup.setVisible (false); sync(); };
+    track.onClose = [this] { track.setVisible (false); sync(); };
     addChildComponent (browser);
     addChildComponent (setup);
+    addChildComponent (track);
 
     // solo i campi di testo prendono la tastiera: così la barra spaziatrice non "preme" mai un pulsante
     // (TALK costa crediti) e, fuori dai campi di testo, i tasti tornano a Live
@@ -1510,7 +1620,8 @@ void TalkEditor::resized()
         lengthSeg.setBounds (row);
         r.removeFromTop (6);
         auto row2 = r.removeFromTop (28);
-        aiBtn.setBounds (row2.removeFromRight (52)); row2.removeFromRight (4);
+        aiBtn.setBounds (row2.removeFromRight (40)); row2.removeFromRight (4);
+        trackBtn.setBounds (row2.removeFromRight (60)); row2.removeFromRight (4);
         writeBtn.setBounds (row2);
     }
     // 2
@@ -1598,6 +1709,7 @@ void TalkEditor::resized()
     }
     browser.setBounds (110, 58, 840, 636);
     setup.setBounds (170, 60, 720, 630);
+    track.setBounds (170, 110, 720, 440);
 }
 
 void TalkEditor::panel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title, juce::Colour accent)
@@ -1805,6 +1917,7 @@ void TalkEditor::sync()
 
     for (int i = 0; i < styleBtns.size(); ++i) styleBtns[i]->setToggleState (i == proc.script.style, juce::dontSendNotification);
     aiBtn.setToggleState (proc.script.useAi && proc.aiKey.isNotEmpty(), juce::dontSendNotification);
+    trackBtn.setToggleState (proc.script.brief.trim().isNotEmpty(), juce::dontSendNotification);      // acceso = il pezzo è stato raccontato
     if (std::abs (intensity.slider.getValue() - (double) proc.script.intensity) > 0.001 && ! intensity.slider.isMouseButtonDown())
         intensity.slider.setValue (proc.script.intensity, juce::dontSendNotification);
     wetBtn.setToggleState (proc.dragWet, juce::dontSendNotification);
@@ -1832,6 +1945,7 @@ void TalkEditor::sync()
     talkBtn.setButtonText (proc.isWorking() ? "..." : "TALK");
     if (browser.isVisible()) browser.sync();
     if (setup.isVisible()) setup.sync();
+    if (track.isVisible()) track.repaint();
     repaint();
 }
 
@@ -1864,7 +1978,8 @@ void TalkEditor::timerCallback()
 
 void TalkEditor::testOpen (int which)
 {
-    browser.setVisible (false); setup.setVisible (false);
+    browser.setVisible (false); setup.setVisible (false); track.setVisible (false);
+    if (which == 5) track.open();
     if (which == 1) { browser.open (false); browser.showLibrary (false); }
     if (which == 2) { browser.open (true);  browser.showLibrary (true); }
     if (which == 3) setup.open();

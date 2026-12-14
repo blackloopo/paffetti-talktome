@@ -68,7 +68,11 @@ public:
 
     /** Scrittore AI (Anthropic). */
     juce::String aiWrite (const juce::String& apiKey, const juce::String& model, const juce::String& system,
-                          const juce::String& user, juce::String& error);
+                          const juce::String& user, juce::String& error, const juce::String& effort = "low");
+    /** Prova vera della chiave e del modello: una richiesta minima (costa una frazione di centesimo). */
+    bool aiTest (const juce::String& apiKey, const juce::String& model, juce::String& error);
+    /** L'errore del servizio Anthropic detto in parole semplici, con cosa fare. */
+    static juce::String aiErrorMessage (const HttpResult&);
 
     /** Interrompe la richiesta in corso (alla chiusura del plugin). */
     void cancel();

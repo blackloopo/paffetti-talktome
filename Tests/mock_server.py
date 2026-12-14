@@ -212,11 +212,40 @@ class H(BaseHTTPRequestHandler):
         fmt = q.get('output_format', ['mp3_44100_128'])[0]
 
         if u.path == '/v1/messages':
-            if self.headers.get('x-api-key', '') in ('', 'bad'):
-                return self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+            key = self.headers.get('x-api-key', '')
+            def aierr(code, typ, msg): return self.send(code, {"type": "error", "error": {"type": typ, "message": msg}})
+            if key in ('', 'bad'): return aierr(401, "authentication_error", "invalid x-api-key")
+            if key == 'ai-nocredit': return aierr(400, "invalid_request_error", "Your credit balance is too low to access the Claude API. Please go to Plans & Billing to upgrade or purchase credits.")
+            if key == 'ai-org': return aierr(400, "invalid_request_error", "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.")
+            if body.get('model') == 'no-such-model': return aierr(404, "not_found_error", "model: no-such-model")
+            oc = body.get('output_config')
+            eff = (oc or {}).get('effort')
+            if key == 'ai-noeffort' and oc is not None: return aierr(400, "invalid_request_error", "output_config: Extra inputs are not permitted")
+            for k in ('temperature', 'top_p', 'top_k'):
+                if k in body: return aierr(400, "invalid_request_error", k + ": this parameter is not supported on this model")
+            mt = int(body.get('max_tokens', 0))
+            # come Claude Sonnet 5.5: senza indicazioni pensa a fondo prima di scrivere, e il pensiero consuma max_tokens
+            think = {'low': 300, 'medium': 2500, 'high': 6000}.get(eff, 6000)
+            if key == 'ai-deep': think = 12000
+            tb = {"type": "thinking", "thinking": "", "signature": "c2ln"}
+            if mt <= think:
+                return self.send(200, {"type": "message", "role": "assistant", "model": body.get('model'), "content": [tb], "stop_reason": "max_tokens",
+                                       "usage": {"input_tokens": 900, "output_tokens": mt}})
             user = body.get('messages', [{}])[0].get('content', '')
             m = re.search(r'Word: (.*)', user); w = m.group(1).strip() if m else 'it'
-            return self.send(200, {"content": [{"type": "text", "text": f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave the light on.\""}]})
+            if 'Reply with the single word' in user: text = "ready"
+            elif 'miss the metre' in user:
+                # la correzione: le righe adesso hanno le sillabe giuste (8, 6, 8, 5)
+                text = "[low, unhurried] I came to talk about the night.\nJust nod if you heard me.\nI'm not asking you to believe.\nHold the night for four."
+            elif 'METRE (strict)' in user:
+                # prima stesura: la seconda riga ha una sillaba di troppo
+                text = "[low, unhurried] I came to talk about the night.\nJust nod if you really heard me.\nI'm not asking you to believe.\nHold the night for four."
+            elif 'THE TRACK, in the producer' in user:
+                text = f"[low, unhurried] The first tram knows your name.\nKeys in the door, the street still wet.\n{w} waits on the stairs."
+            else:
+                text = f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave the light on.\""
+            return self.send(200, {"type": "message", "role": "assistant", "model": body.get('model'), "content": [tb, {"type": "text", "text": text}],
+                                   "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": think + 60}})
 
         if not self.auth(): return
         m = re.match(r'^/v1/voices/add/([^/]+)/([^/]+)$', u.path)

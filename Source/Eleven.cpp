@@ -434,31 +434,112 @@ SpeechResult Eleven::speak (const SpeechRequest& rq)
 }
 
 //======================================================================================
-juce::String Eleven::aiWrite (const juce::String& apiKey, const juce::String& model, const juce::String& system,
-                              const juce::String& user, juce::String& error)
+juce::String Eleven::aiErrorMessage (const HttpResult& r)
 {
-    auto* body = new juce::DynamicObject();
-    body->setProperty ("model", model.isEmpty() ? juce::String ("claude-sonnet-5-5") : model);
-    body->setProperty ("max_tokens", 700);
-    body->setProperty ("system", system);
-    juce::Array<juce::var> msgs;
-    auto* m = new juce::DynamicObject();
-    m->setProperty ("role", "user"); m->setProperty ("content", user);
-    msgs.add (juce::var (m));
-    body->setProperty ("messages", msgs);
-
-    juce::StringPairArray h;
-    h.set ("x-api-key", apiKey.trim());
-    h.set ("anthropic-version", "2023-06-01");
-    auto r = request ("POST", juce::URL (aiBase + "/v1/messages"), toJson (body), h, 60000);
-    if (! r.ok()) { error = errorMessage (r); note ("ai writer: " + error); return {}; }
+    if (r.status == 0) return "No connection to Claude. Check the internet and try again.";
+    juce::String type, msg;
     auto v = juce::JSON::parse (r.text());
-    juce::String out;
-    if (auto* arr = v["content"].getArray())
-        for (auto& c : *arr)
-            if (c["type"].toString() == "text") out << c["text"].toString();
-    if (out.trim().isEmpty()) error = "The AI writer answered with nothing.";
-    note ("ai writer: " + juce::String (out.length()) + " characters");
+    if (v.isObject() && v["error"].isObject()) { type = v["error"]["type"].toString(); msg = v["error"]["message"].toString(); }
+    if (msg.isEmpty()) msg = r.text().substring (0, 200).trim();
+    juce::String hint;
+    if (msg.containsIgnoreCase ("anthropic-workspace-id") || msg.containsIgnoreCase ("not scoped to a workspace"))
+        hint = "This Anthropic key works in several workspaces and TALKTOME cannot choose one. In the Claude Console create a key whose Scope is one workspace (Default) and paste that one.";
+    else if (msg.containsIgnoreCase ("credit balance") || type == "billing_error")
+        hint = "No credit left on the Anthropic account. Add credit in the Claude Console (Billing).";
+    else if (r.status == 401 || type == "authentication_error")
+        hint = "The Anthropic key was not accepted (mistyped, expired or deleted). Create a new key in the Claude Console and paste it in SETUP.";
+    else if (r.status == 404 || type == "not_found_error")
+        hint = "The model name in SETUP was not found. Clear that small field to use claude-sonnet-5-5.";
+    else if (r.status == 403 || type == "permission_error")
+        hint = "This Anthropic key is not allowed to do this. Create a new key in the Claude Console.";
+    else if (r.status == 429 || type == "rate_limit_error")
+        hint = "Too many requests, or the spending limit was reached. Wait a minute and try again.";
+    else if (r.status >= 500 || type == "overloaded_error" || type == "api_error")
+        hint = "Claude is busy right now. Try again in a moment.";
+    juce::String out = hint.isNotEmpty() ? hint + "  " : juce::String();
+    out << "(" << r.status << (type.isNotEmpty() ? " " + type : juce::String()) << ": " << msg.substring (0, 220) << ")";
     return out;
+}
+
+//======================================================================================
+// I modelli recenti (Claude Sonnet 5.5 e simili) "pensano" prima di scrivere, e quel pensiero conta dentro
+// max_tokens: con poco spazio la risposta arriva senza testo. Quindi: spazio largo, e "effort" basso quando non
+// serve ragionare (alto il giusto quando c'è la metrica da rispettare). Se un modello non conosce "effort" si
+// riprova senza; se il pensiero ha comunque consumato tutto, si riprova con più spazio.
+//======================================================================================
+juce::String Eleven::aiWrite (const juce::String& apiKey, const juce::String& model, const juce::String& system,
+                              const juce::String& user, juce::String& error, const juce::String& effort)
+{
+    const juce::String mdl = model.trim().isEmpty() ? juce::String ("claude-sonnet-5-5") : model.trim();
+    bool withEffort = effort.isNotEmpty();
+    int maxTokens = 8000;
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        auto* body = new juce::DynamicObject();
+        juce::var bodyVar (body);
+        body->setProperty ("model", mdl);
+        body->setProperty ("max_tokens", maxTokens);
+        if (system.isNotEmpty()) body->setProperty ("system", system);
+        juce::Array<juce::var> msgs;
+        auto* m = new juce::DynamicObject();
+        m->setProperty ("role", "user"); m->setProperty ("content", user);
+        msgs.add (juce::var (m));
+        body->setProperty ("messages", msgs);
+        if (withEffort)
+        {
+            auto* oc = new juce::DynamicObject();
+            oc->setProperty ("effort", effort);
+            body->setProperty ("output_config", juce::var (oc));
+        }
+
+        juce::StringPairArray h;
+        h.set ("x-api-key", apiKey.trim());
+        h.set ("anthropic-version", "2023-06-01");
+        auto r = request ("POST", juce::URL (aiBase + "/v1/messages"), juce::JSON::toString (bodyVar, true), h, 120000);
+        if (! r.ok())
+        {
+            const auto raw = r.text();
+            if (r.status == 400 && withEffort && (raw.containsIgnoreCase ("output_config") || raw.containsIgnoreCase ("effort")))
+            {
+                note ("ai writer: this model does not take 'effort', trying again without it");
+                withEffort = false; maxTokens = 16000;
+                continue;
+            }
+            error = aiErrorMessage (r);
+            note ("ai writer: " + error);
+            return {};
+        }
+        auto v = juce::JSON::parse (r.text());
+        juce::String out; juce::StringArray kinds;
+        if (auto* arr = v["content"].getArray())
+            for (auto& c : *arr)
+            {
+                kinds.add (c["type"].toString());
+                if (c["type"].toString() == "text") out << c["text"].toString();
+            }
+        const auto stop = v["stop_reason"].toString();
+        note ("ai writer: " + mdl + ", " + juce::String (out.length()) + " characters, stop " + (stop.isEmpty() ? juce::String ("?") : stop)
+              + ", blocks " + (kinds.isEmpty() ? juce::String ("none") : kinds.joinIntoString ("+"))
+              + ", tokens in " + v["usage"]["input_tokens"].toString() + " / out " + v["usage"]["output_tokens"].toString()
+              + (withEffort ? ", effort " + effort : juce::String()));
+        if (out.trim().isNotEmpty()) return out;
+        if (stop == "max_tokens" && maxTokens < 24000)
+        {
+            note ("ai writer: the thinking used all the room, trying again with more");
+            maxTokens = 24000;
+            continue;
+        }
+        error = stop == "refusal" ? juce::String ("Claude declined to write this one. Try another word or style.")
+                                  : "Claude answered with no text (stop: " + (stop.isEmpty() ? juce::String ("unknown") : stop) + ").";
+        return {};
+    }
+    error = "Claude did not finish the text. Try again.";
+    return {};
+}
+
+bool Eleven::aiTest (const juce::String& apiKey, const juce::String& model, juce::String& error)
+{
+    const auto t = aiWrite (apiKey, model, {}, "Reply with the single word: ready", error, "low");
+    return t.trim().isNotEmpty();
 }
 }

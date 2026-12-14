@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.4.0
+TALKTOME  –  versione 0.4.1
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -32,7 +32,8 @@ IN TRE MOSSE
                STREET, MANIFESTO, CONFESSION, INSTRUCTIONS, ANNOUNCER, MEMORY, CHANT,
                DIALOGUE), il tono (LOW & SLOW, WHISPER, BUILDING, PREACHING...) e la
                lunghezza (LINE / VERSE / SPEECH). Premi WRITE: ogni volta esce un testo
-               diverso.
+               diverso. TRACK e AI, accanto a WRITE: i testi li scrive Claude, sul tuo
+               pezzo (vedi SCRITTORE AI più sotto).
                LINGUA: la casella accanto a DIALOGUE (ENGLISH, PATOIS giamaicano,
                BRAZILIAN, JAPANESE, CHINESE, ITALIAN, SPANISH, FRENCH). La parola puoi
                scriverla in inglese: se la conosce la traduce da sola (night -> la notte,
@@ -210,12 +211,53 @@ puoi suonare e mettere a tempo come un take. (Se lo lasci sul riquadro della mel
 nella fascia SING, viene letto come melodia canticchiata.)
 
 
-SCRITTORE AI (facoltativo)
-Lo scrittore interno funziona senza rete e senza altri account. Se in SETUP metti anche
-una chiave Anthropic (console.anthropic.com), il tasto AI accanto a WRITE fa scrivere
-ogni testo da Claude, partendo dal significato della parola, anche nelle altre lingue.
-La chiave API si crea nella Claude Console ed è a pagamento a parte: l'abbonamento
-all'app Claude non la comprende. Senza chiave il tasto AI non serve, WRITE funziona uguale.
+SCRITTORE AI: I TESTI LI SCRIVE CLAUDE  (facoltativo; rifatto nella 0.4.1)
+Lo scrittore interno funziona senza rete e senza altri account. Con una chiave Anthropic
+i testi li scrive Claude: sul pezzo che stai facendo, nel registro giusto per il genere
+e, con SING acceso, pensati per essere cantati.
+
+LA CHIAVE (una volta sola)
+1. Vai su platform.claude.com (la Claude Console) ed entra. È un sito a parte dall'app
+   Claude e si paga a parte: l'abbonamento all'app non lo comprende. Alla voce Billing
+   carichi un credito.
+2. API keys > Create key. Copia subito la chiave: te la mostra una volta sola.
+   Nella tabella delle chiavi guarda la scadenza: se la chiave ne ha una, quel giorno
+   smette di funzionare e ne va creata un'altra.
+3. In TALKTOME: SETUP > 3 AI WRITER. Incolla la chiave nel campo a sinistra e premi
+   SAVE & TEST AI. Se è tutto a posto compare in verde "AI writer connected" e il
+   pulsante AI si accende da solo. Se qualcosa non va, la riga rossa dice cosa e cosa fare.
+   Il campo con scritto claude-sonnet-5-5 è il modello che scrive: lascialo com'è.
+La chiave resta sul tuo computer, fuori dai set di Live. Quello che scrivi nei campi di
+SETUP viene salvato anche se chiudi senza premere niente.
+
+USARLO
+AI      (accanto a WRITE) acceso = WRITE chiede a Claude; spento = scrittore interno.
+TRACK   (accanto ad AI) qui racconti il pezzo a parole tue, anche in italiano: di cosa
+        parla, l'atmosfera, chi parla, immagini o parole che vuoi, cosa evitare. Resta
+        nel set di Live. Quando c'è scritto qualcosa il pulsante TRACK resta acceso.
+A Claude il plugin passa da solo anche:
+- il tempo del progetto, la lingua, la forma e il tono che hai scelto;
+- in FLOW la metrica scelta, battuta per battuta, con i colpi forti e deboli (le sillabe
+  accentate vanno sui pallini grandi);
+- con SING acceso (STRETCH, TUNE, MELODY o CHANT) le regole per un testo da cantare:
+  parole corte, vocali aperte sulle note lunghe, accenti sui colpi forti, una riga che
+  funzioni da ritornello; e, con una melodia caricata, la forma di ogni frase;
+- la direzione di stile: house e deep house underground, dub techno, dub e reggae,
+  garage e tech house inglese, Detroit, soul e funk, con il modo di stare sul ritmo di
+  ognuno e la lista delle cose vietate perché suonano cheesy.
+METER acceso: Claude conta le sillabe riga per riga. Il plugin le riconta e, se una riga
+è sbagliata, gliela rimanda una volta da correggere. La riga in alto ti dice le sillabe
+ottenute e quelle volute. Caricare una melodia accende METER da solo.
+
+QUANTO COSTA
+Claude Sonnet 5.5 costa 2 dollari per milione di token letti e 10 per milione di token
+scritti. Stima (non misurata sul tuo account): un testo normale sta sotto il centesimo;
+con METER, dove Claude ragiona di più e a volte riscrive, da due a sette centesimi.
+Il numero vero di token di ogni richiesta è nel LOG di SETUP, e la spesa nella Console
+alla voce Usage.
+
+Nota sulla 0.4.0: lo scrittore AI rispondeva "answered with nothing" perché il modello
+ragiona prima di scrivere e il plugin gli lasciava troppo poco spazio. Corretto.
 
 
 DOVE FINISCONO I FILE

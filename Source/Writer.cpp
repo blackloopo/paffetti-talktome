@@ -1153,6 +1153,35 @@ juce::String Writer::write (const WriterRequest& rq)
 }
 
 //======================================================================================
+// La direzione stilistica: musica da club underground e le sue radici. Per ogni famiglia: che voce è, di cosa parla,
+// come appoggia le parole sul ritmo. Serve a Claude per mettere il pezzo sulla mappa e scrivere in quel registro.
+static const char* const genreMap =
+    "\n\nWHERE THE TRACK LIVES. These are underground, non-commercial club records and their roots. Read what you are told "
+    "about the track, place it on this map and write in that register and in that metre (with no information, stay "
+    "between house and deep house):\n"
+    "- Chicago, New York and New Jersey house, garage-house: the preacher and the host of the room. Testimony, call and "
+    "response, one line that keeps coming back. The words land on the beat, the weight on the one, and they leave room "
+    "for the kick.\n"
+    "- Deep house, French deep, late-night house: one person talking low and close. Intimate, a little tired, "
+    "observational, half-sentences. Unhurried phrases that start after the beat and trail off; long gaps.\n"
+    "- Dub techno, deep techno: almost nothing. One word or one short phrase, far away, repeated until it changes "
+    "meaning. Weather, distance, water, concrete, signal. One event every bar or two; silence is part of the line.\n"
+    "- Dub and roots reggae: the sound-system voice. Devotional or warning, proverbs, patience, repetition. The phrase "
+    "rides the off-beat, answers the bass and leaves the one empty.\n"
+    "- UK garage and 2-step, UK tech house, minimal and today's deep tech: dry, clipped, sly, the voice as percussion. "
+    "Short words, syncopated, pushed just ahead of the beat, cut before they finish.\n"
+    "- Detroit techno, electro: machines, cities, night shifts, the future seen from a factory floor. Flat, exact, no "
+    "sentiment. Even syllables, like a count.\n"
+    "- Soul, funk, disco roots: warmth and grit, the body, direct address. On the one, with a pick-up before it.\n"
+    "- Acid and proto-house, Italo, breaks, jungle: instructions, announcements, the pirate-radio voice between two "
+    "records. Fast, pressed forward, in short bursts.\n\n"
+    "WHAT SOUNDS CHEESY (never write it): anything about the music making people move or feel, the DJ, the dance floor, "
+    "the party, the night being young; freedom, love or unity as slogans; lines like take me higher, deep inside, lose "
+    "control, we are one, music is the answer; countdowns and shout-outs; abstract nouns in a row (love, soul, dream, "
+    "energy, vibe); greeting-card wisdom; advertising tone; rhyme for its own sake.\n"
+    "WHAT WORKS: a specific object, place, hour or gesture; an ordinary sentence that turns strange when it loops; a "
+    "voice that knows something and does not explain it; one detail nobody else would have picked.";
+
 juce::String Writer::aiSystemPrompt()
 {
     return juce::String::fromUTF8 (
@@ -1175,7 +1204,7 @@ juce::String Writer::aiSystemPrompt()
         "[whispering], [flat, matter-of-fact], [gradually building], [sighs]. Use two or three at most, never one "
         "per line.\n\n"
         "Output ONLY the script: no title, no quotation marks, no commentary. For a dialogue, start every line "
-        "with 'A: ' or 'B: '.");
+        "with 'A: ' or 'B: '.") + juce::String::fromUTF8 (genreMap);
 }
 
 juce::String Writer::aiSystemPrompt (int language)
@@ -1198,7 +1227,7 @@ juce::String Writer::aiSystemPrompt (int language)
         "Delivery directions go in square brackets and stay IN ENGLISH, as audio tags for the speech model, e.g. "
         "[low, unhurried], [whispering], [gradually building], [sighs]. Two or three at most.\n\n"
         "Output ONLY the script: no title, no translation, no quotation marks, no commentary. For a dialogue, start "
-        "every line with 'A: ' or 'B: '.");
+        "every line with 'A: ' or 'B: '.") + juce::String::fromUTF8 (genreMap);
 }
 
 juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const juce::String& patternName)
@@ -1219,6 +1248,34 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
              "hard words of one or two syllables, and lines of 4 to 8 words, so each word can sit on its own step.\n";
     if (isDialogue (styleIdx))
         p << "Two speakers, A and B. Short questions, shorter answers.\n";
+    if (rq.brief.trim().isNotEmpty())
+        p << "\nTHE TRACK, in the producer's own words (it may be in another language; the script still goes in the language asked above). "
+             "This is the most important input: the script must belong to THIS track, its subject, its mood and its images. "
+             "Do not quote the brief, write from inside it:\n\"\"\"\n" << rq.brief.trim().substring (0, 1500) << "\n\"\"\"\n";
+    if (rq.bpm > 20.0) p << "Tempo of the track: " << juce::String (rq.bpm, 1) << " BPM.\n";
+    if (rq.keyScale.isNotEmpty()) p << "Key of the track: " << rq.keyScale << " (minor = darker words, major = more open).\n";
+    if (rq.sung)
+    {
+        p << "\nTHE VOICE WILL SING THESE LINES: a synthetic voice, every syllable pitched onto a note and held. So write for singing, not for reading:\n"
+             "- words of one or two syllables wherever you can; no tongue-twisters, no clusters of consonants;\n"
+             "- long notes need long open vowels (ah, oh, ay, ee, oo): never put a clipped syllable or a heavy consonant cluster on a long note;\n"
+             "- end each line on an open vowel or a soft consonant (m, n, l, r), so the last note can ring;\n"
+             "- the natural stress of each word must fall on a strong note, never against it;\n"
+             "- one line must work as a hook: short, clear, worth repeating.\n";
+        if (! rq.melodyShape.isEmpty())
+        {
+            p << "The melody, phrase by phrase (one line of text per phrase, in order, starting again from the first when they run out; "
+                 "s = short note, L = long or final note). Put a stressed syllable with an open vowel on every L:\n";
+            for (int i = 0; i < rq.melodyShape.size() && i < 12; ++i) p << "  phrase " << (i + 1) << ": " << rq.melodyShape[i] << "\n";
+        }
+    }
+    if (! rq.patternShape.isEmpty() && rq.melodyShape.isEmpty())
+    {
+        p << "\nTHE METRE of this track (pattern " << rq.patternName << "): the words are dropped on these hits, one syllable per hit, bar after bar "
+             "(S = strong hit, w = weak hit). A stressed syllable must sit on every S; small words and unstressed syllables go on the w:\n";
+        for (int i = 0; i < rq.patternShape.size() && i < 4; ++i) p << "  bar " << (i + 1) << ": " << rq.patternShape[i] << "\n";
+        p << "Write one line per bar, in this order, starting again from the first bar when they run out.\n";
+    }
     if (! rq.meter.empty())
     {
         p << "METRE (strict): this text will be sung, one syllable per note. Count the syllables of every line. ";
@@ -1227,6 +1284,34 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
         for (int i = 0; i < nl; ++i) p << (i ? ", " : "") << rq.meter[(size_t) i % rq.meter.size()];
         p << ". Write exactly " << nl << (nl == 1 ? " line" : " lines") << ". Prefer short, singable words with open vowels; put the stressed syllables on the first and last notes.\n";
     }
+    return p;
+}
+
+std::vector<Writer::MeterMiss> Writer::meterMisses (const juce::String& text, const WriterRequest& rq)
+{
+    std::vector<MeterMiss> out;
+    if (rq.meter.empty()) return out;
+    juce::StringArray ls; ls.addLines (text);
+    int li = 0;
+    for (auto l : ls)
+    {
+        l = l.trim();
+        if (l.isEmpty()) continue;
+        if (l.startsWithIgnoreCase ("A:") || l.startsWithIgnoreCase ("B:")) l = l.substring (2);
+        const int want = rq.meter[(size_t) li % rq.meter.size()], got = countSyllables (l, rq.language);
+        if (got != want) out.push_back ({ li + 1, got, want });
+        ++li;
+    }
+    return out;
+}
+
+juce::String Writer::aiFixPrompt (const juce::String& firstPrompt, const juce::String& draft, const std::vector<MeterMiss>& misses)
+{
+    juce::String p = firstPrompt;
+    p << "\nYour first draft was:\n" << draft << "\n\nCounted syllable by syllable, these lines miss the metre:\n";
+    for (auto& m : misses) p << "  line " << m.line << " has " << m.got << " syllables, it needs exactly " << m.want << "\n";
+    p << "Rewrite ONLY those lines so the counts are exact (count out loud: every vowel sound that is sung is one syllable). "
+         "Keep every other line word for word, keep the tags in square brackets. Output the full script again and nothing else.\n";
     return p;
 }
 

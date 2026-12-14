@@ -101,6 +101,24 @@ Melody::Ptr Melody::fromJson (const juce::var& v)
     return m;
 }
 
+juce::StringArray Melody::phraseShapes() const
+{
+    juce::StringArray out;
+    if (notes.empty()) return out;
+    std::vector<double> lens; for (auto& n : notes) lens.push_back (n.len);
+    std::sort (lens.begin(), lens.end());
+    const double med = lens[lens.size() / 2];
+    juce::String cur;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (i > 0 && notes[i].phraseStart) { out.add (cur.trim()); cur.clear(); }
+        const bool last = i + 1 == notes.size() || notes[i + 1].phraseStart;
+        cur << ((notes[i].len >= 1.5 * med || last) ? "L " : "s ");
+    }
+    out.add (cur.trim());
+    return out;
+}
+
 juce::StringArray rhythmNames() { return { "ON THE GRID", "AUTO TEMPO", "AS HUMMED" }; }
 
 juce::String Melody::describe() const

@@ -24,6 +24,8 @@ struct Melody : public juce::ReferenceCountedObject
     int phraseCount() const;
     /** Quante note ha ogni frase della melodia (serve allo scrittore in metrica). */
     std::vector<int> notesPerPhrase() const;
+    /** Per ogni frase: le note in fila, 's' = corta, 'L' = lunga o finale (dove vanno le sillabe forti e le vocali aperte). */
+    juce::StringArray phraseShapes() const;
     /** Mette le note canticchiate in battiti. Si può richiamare cambiando modo o tempo. */
     void layout (double projectBpm, int rhythmMode);
     /** Correzione a mano: la nota più corta si fonde con la vicina (serve quando ne è stata riconosciuta una di troppo). */

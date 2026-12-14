@@ -246,14 +246,23 @@ static juce::PropertiesFile::Options settingsOptions()
     return o;
 }
 
+// per le prove il file può stare altrove (così non si tocca quello vero)
+static juce::File settingsFile()
+{
+    const auto env = juce::SystemStats::getEnvironmentVariable ("TALKTOME_SETTINGS", {});
+    return env.isNotEmpty() ? juce::File (env) : settingsOptions().getDefaultFile();
+}
+
 void TalkProcessor::loadSettings()
 {
-    juce::PropertiesFile pf (settingsOptions());
+    juce::PropertiesFile pf (settingsFile(), settingsOptions());
     elevenKey   = pf.getValue ("elevenKey").trim();
     aiKey       = pf.getValue ("aiKey").trim();
     aiModel     = pf.getValue ("aiModel", "claude-sonnet-5-5");
     voiceModel  = pf.getValue ("voiceModel", "eleven_v4");
     takesFolder = pf.getValue ("takesFolder");
+    aiTestedSig = pf.getValue ("aiTested");
+    aiOk = aiKey.isNotEmpty() && aiTestedSig == aiSignature();
     // per le prove: la chiave può arrivare dall'ambiente
     auto envKey = juce::SystemStats::getEnvironmentVariable ("TALKTOME_KEY", {});
     if (envKey.isNotEmpty()) elevenKey = envKey;
@@ -262,14 +271,66 @@ void TalkProcessor::loadSettings()
 
 void TalkProcessor::saveSettings()
 {
-    juce::PropertiesFile pf (settingsOptions());
+    juce::PropertiesFile pf (settingsFile(), settingsOptions());
     pf.setValue ("elevenKey", elevenKey.trim());
     pf.setValue ("aiKey", aiKey.trim());
     pf.setValue ("aiModel", aiModel);
     pf.setValue ("voiceModel", voiceModel);
     pf.setValue ("takesFolder", takesFolder);
+    pf.setValue ("aiTested", aiTestedSig);
     pf.saveIfNeeded();
     eleven.setKey (elevenKey);
+}
+
+juce::String TalkProcessor::aiSignature() const
+{
+    return juce::String::toHexString ((aiKey.trim() + "|" + aiModel.trim()).hashCode64());
+}
+
+void TalkProcessor::aiSettingsChanged()
+{
+    const bool ok = aiKey.isNotEmpty() && aiTestedSig == aiSignature();
+    if (ok != aiOk || aiKey.isEmpty()) { aiOk = ok; aiCheck = {}; }
+    if (aiKey.isEmpty()) script.useAi = false;
+    changed();
+}
+
+void TalkProcessor::checkAi (bool force)
+{
+    if (aiKey.isEmpty()) { aiOk = false; aiCheck = {}; changed(); return; }
+    const auto sig = aiSignature();
+    if (! force && sig == aiTestedSig) { aiOk = true; changed(); return; }
+    if (aiChecking) return;
+    aiChecking = true; aiOk = false; aiCheck = {};
+    const auto key = aiKey, model = aiModel;
+    juce::WeakReference<TalkProcessor> weak (this);
+    runJob ([this, weak, key, model, sig, force]
+    {
+        juce::String err;
+        const bool ok = eleven.aiTest (key, model, err);
+        juce::MessageManager::callAsync ([weak, ok, err, sig, model, force]
+        {
+            if (weak == nullptr) return;
+            auto& p = *weak;
+            p.aiChecking = false;
+            if (p.aiSignature() != sig) { p.changed(); return; }          // nel frattempo chiave o modello sono cambiati
+            const bool isNew = p.aiTestedSig != sig;
+            p.aiOk = ok;
+            if (ok)
+            {
+                p.aiTestedSig = sig; p.aiCheck = {};
+                if (isNew || force) p.script.useAi = true;                 // chiave appena provata e buona: l'AI si accende da sola
+                p.saveSettings();
+                p.setStatus ("AI writer connected (" + model + ")." + (p.script.useAi ? juce::String (" The AI button is ON: press WRITE.") : juce::String (" Press AI next to WRITE to use it.")));
+            }
+            else
+            {
+                p.aiCheck = err;
+                p.setStatus ("AI writer not connected: " + err, true);
+            }
+            p.changed();
+        });
+    });
 }
 
 juce::File TalkProcessor::getTakesFolder() const
@@ -356,8 +417,9 @@ void TalkProcessor::importMelody (const juce::File& f)
     m->name = f.getFileNameWithoutExtension();
     melody = m;
     setParam (id::melodyOn, 1.0f);
+    script.meter = true;                       // d'ora in poi WRITE conta le sillabe sulle note della melodia
     rebuildScore();
-    setStatus ("Melody: " + rep + " MELODY is ON: pick FLOW and hold a key. Try the FIT options.");
+    setStatus ("Melody: " + rep + " MELODY and METER are ON: pick FLOW and hold a key. WRITE now counts one syllable per note.");
     changed();
 }
 
@@ -419,13 +481,29 @@ void TalkProcessor::setFit (int f)
 std::vector<int> TalkProcessor::meterTargets() const
 {
     if (melody != nullptr && getParam (id::melodyOn) > 0.5f) return melody->notesPerPhrase();
-    // senza melodia: i colpi di una battuta della metrica scelta (le metriche "naturali" non hanno colpi fissi: otto)
+    // senza melodia: i colpi di ogni battuta della metrica scelta (le metriche "naturali" non hanno colpi fissi: otto)
+    const auto shape = patternShape();
+    if (shape.isEmpty()) return { 8 };
+    std::vector<int> out;
+    for (auto& bar : shape) out.push_back (juce::jmax (2, juce::StringArray::fromTokens (bar, " ", "").size()));
+    return out;
+}
+
+juce::StringArray TalkProcessor::patternShape() const
+{
+    // per ogni battuta della metrica: i colpi in fila, S = pallino grande (forte), w = pallino piccolo (debole)
+    juce::StringArray out;
     const auto& pat = pattern ((int) getParam (id::pattern));
-    int hits = 0, len = 0;
-    for (auto* c = pat.steps; c != nullptr && *c != 0; ++c, ++len) hits += (*c == 'X' || *c == 'x') ? 1 : 0;
-    if (pat.natural || hits == 0) return { 8 };
-    const int bars = juce::jmax (1, len / juce::jmax (1, pat.stepsPerBar));
-    return { juce::jmax (2, hits / bars) };
+    if (pat.natural || pat.steps == nullptr) return out;
+    const int len = (int) std::strlen (pat.steps), spb = juce::jmax (1, pat.stepsPerBar);
+    for (int b = 0; b * spb < len; ++b)
+    {
+        juce::String bar;
+        for (int i = b * spb; i < juce::jmin (len, (b + 1) * spb); ++i)
+            if (pat.steps[i] == 'X') bar << "S "; else if (pat.steps[i] == 'x') bar << "w ";
+        if (bar.isNotEmpty()) out.add (bar.trim());
+    }
+    return out;
 }
 
 juce::String TalkProcessor::meterHint() const
@@ -547,27 +625,69 @@ void TalkProcessor::writeScript()
     if (script.meter) rq.meter = meterTargets();
     rq.seed = juce::Random::getSystemRandom().nextInt64();
 
+    // il pezzo, per lo scrittore AI: quello che ha raccontato l'utente e quello che il plugin sa già
+    const bool melOn = melody != nullptr && getParam (id::melodyOn) > 0.5f;
+    rq.brief = script.brief.trim();
+    rq.bpm = hostBpm.load();
+    rq.sung = melOn || getParam (id::tune) > 0.5f || getParam (id::stretch) > 0.5f || script.chant;
+    if (getParam (id::tune) > 0.5f && (int) getParam (id::tuneScale) >= 1)
+        rq.keyScale = scale::keyNames()[(int) getParam (id::tuneKey)] + " " + scale::names()[(int) getParam (id::tuneScale)];
+    if (melOn) rq.melodyShape = melody->phraseShapes();
+    else if ((int) getParam (id::mode) == modeFlow) { rq.patternName = pattern ((int) getParam (id::pattern)).name; rq.patternShape = patternShape(); }
+
     if (script.useAi && aiKey.isNotEmpty())
     {
         if (isWorking()) return;
-        setStatus ("Writing...");
-        const bool forFlow = (int) getParam (id::mode) == modeFlow;
+        setStatus (rq.meter.empty() ? "Claude is writing..." : "Claude is writing and counting the syllables (this takes a little longer)...");
+        const bool forFlow = (int) getParam (id::mode) == modeFlow && ! melOn;
         const auto patName = juce::String (pattern ((int) getParam (id::pattern)).name);
         const auto key = aiKey, model = aiModel;
+        const auto hint = meterHint();
         juce::WeakReference<TalkProcessor> weak (this);
-        runJob ([this, weak, rq, forFlow, patName, key, model]
+        runJob ([this, weak, rq, forFlow, patName, key, model, hint]
         {
             juce::String err;
-            auto text = Writer::tidy (eleven.aiWrite (key, model, Writer::aiSystemPrompt (rq.language), Writer::aiUserPrompt (rq, forFlow, patName), err));
+            // con la metrica c'è da contare: un po' più di ragionamento
+            const juce::String effort = rq.meter.empty() ? "low" : "medium";
+            const auto sys = Writer::aiSystemPrompt (rq.language);
+            const auto first = Writer::aiUserPrompt (rq, forFlow, patName);
+            auto text = Writer::tidy (eleven.aiWrite (key, model, sys, first, err, effort));
+            int fixedLines = 0;
+            if (text.isNotEmpty() && ! rq.meter.empty())
+            {
+                // le righe fuori metrica (contate come le conta il plugin) tornano indietro una volta per essere riscritte
+                const auto misses = Writer::meterMisses (text, rq);
+                if (! misses.empty())
+                {
+                    juce::String err2;
+                    const auto again = Writer::tidy (eleven.aiWrite (key, model, sys, Writer::aiFixPrompt (first, text, misses), err2, effort));
+                    if (again.isNotEmpty())
+                    {
+                        const auto left = Writer::meterMisses (again, rq);
+                        if (left.size() < misses.size()) { fixedLines = (int) (misses.size() - left.size()); text = again; }
+                    }
+                }
+            }
             const bool failed = text.isEmpty();
             if (failed) text = Writer::write (rq);
-            juce::MessageManager::callAsync ([weak, text, failed, err, rq]
+            juce::MessageManager::callAsync ([weak, text, failed, err, rq, hint, fixedLines]
             {
                 if (weak == nullptr) return;
-                weak->script.text = text;
-                weak->script.intensity = Writer::moodIntensity (rq.mood);
-                if (failed) weak->setStatus ("AI writer not available, used the built-in writer. " + err, true);
-                else        weak->setStatus ("Written. Edit it if you like, then press TALK.");
+                auto& p = *weak;
+                p.script.text = text;
+                p.script.intensity = Writer::moodIntensity (rq.mood);
+                if (failed) { p.aiCheck = err; p.setStatus ("Claude did not write this one, so the built-in writer did. " + err, true); }
+                else
+                {
+                    if (! p.aiOk) { p.aiOk = true; p.aiCheck = {}; p.aiTestedSig = p.aiSignature(); p.saveSettings(); }
+                    juce::String st = "Written by Claude";
+                    if (rq.brief.isNotEmpty()) st << " for your track";
+                    if (! rq.meter.empty())
+                        st << ". Syllables per line " << Writer::syllableCounts (text, rq.language) << " (wanted " << hint << ")"
+                           << (fixedLines > 0 ? ", " + juce::String (fixedLines) + (fixedLines == 1 ? " line" : " lines") + " corrected" : juce::String());
+                    p.setStatus (st + ". Edit it if you like, then press TALK.");
+                }
+                p.changed();
             });
         });
         return;
@@ -575,8 +695,9 @@ void TalkProcessor::writeScript()
 
     script.text = Writer::write (rq);
     script.intensity = Writer::moodIntensity (rq.mood);
-    if (script.meter) setStatus ("Written in metre: syllables per line " + Writer::syllableCounts (script.text, script.language) + " (wanted " + meterHint() + "). Edit it if you like, then press TALK.");
-    else              setStatus ("Written. Edit it if you like, then press TALK.");
+    const juce::String tail = rq.brief.isNotEmpty() ? " (Your TRACK notes are used only with AI on.)" : "";
+    if (script.meter) setStatus ("Written in metre: syllables per line " + Writer::syllableCounts (script.text, script.language) + " (wanted " + meterHint() + "). Edit it if you like, then press TALK." + tail);
+    else              setStatus ("Written. Edit it if you like, then press TALK." + tail);
 }
 
 static juce::String formatForTier (const juce::String& tier)
@@ -914,6 +1035,7 @@ void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
     x.setProperty ("language", script.language, nullptr);
     x.setProperty ("duo", script.duo, nullptr);
     x.setProperty ("meter", script.meter, nullptr);
+    x.setProperty ("brief", script.brief, nullptr);
     x.setProperty ("chant", script.chant, nullptr);
     x.setProperty ("fit", fit, nullptr);
     x.setProperty ("melody", melody != nullptr ? juce::JSON::toString (melody->toJson(), true) : juce::String(), nullptr);
@@ -949,6 +1071,7 @@ void TalkProcessor::setStateInformation (const void* data, int size)
         script.language = juce::jlimit (0, Writer::languageNames().size() - 1, (int) x["language"]);
         script.duo = (bool) x["duo"];
         script.meter = (bool) x["meter"];
+        script.brief = x["brief"].toString();
         script.chant = (bool) x["chant"];
         fit = juce::jlimit (0, fitNames().size() - 1, x.hasProperty ("fit") ? (int) x["fit"] : 1);
         melody = Melody::fromJson (juce::JSON::parse (x["melody"].toString()));

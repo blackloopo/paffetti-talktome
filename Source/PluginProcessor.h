@@ -65,6 +65,7 @@ public:
         bool duo = false;            // voce B accesa: anche senza A:/B: le righe si alternano fra A e B
         bool meter = false;          // SING / METER: lo scrittore conta le sillabe (sulla melodia, o sui colpi della metrica)
         bool chant = false;          // SING / CHANT: la voce legge a cantilena, a tempo (tag aggiunti al momento di TALK)
+        juce::String brief;          // il pezzo raccontato a parole (per lo scrittore AI); resta nel progetto di Live
     } script;
     ttm::VoiceInfo voiceA, voiceB;
     int characterIndex = 1;
@@ -72,6 +73,15 @@ public:
 
     //---- impostazioni globali (fuori dal progetto di Live: la chiave non finisce nei set)
     juce::String elevenKey, aiKey, aiModel { "claude-sonnet-5-5" }, voiceModel { "eleven_v4" }, takesFolder;
+    //---- scrittore AI: la chiave è stata provata davvero?
+    bool aiOk = false, aiChecking = false;      // aiOk: questa chiave con questo modello ha già scritto qualcosa
+    juce::String aiCheck;                        // l'ultimo errore della prova (vuoto = nessuno)
+    juce::String aiTestedSig;                    // impronta di chiave + modello dell'ultima prova riuscita
+    juce::String aiSignature() const;
+    /** Da chiamare quando chiave o modello cambiano: aggiorna aiOk senza chiamare nessuno. */
+    void aiSettingsChanged();
+    /** Prova vera (una richiesta minima). force = anche se questa chiave era già stata provata. */
+    void checkAi (bool force);
     void loadSettings();
     void saveSettings();
     juce::File getTakesFolder() const;
@@ -120,6 +130,9 @@ public:
     /** Le sillabe che ogni riga dovrebbe avere: dalle frasi della melodia, o dai colpi della metrica scelta. */
     std::vector<int> meterTargets() const;
     juce::String meterHint() const;
+    /** La metrica scelta in FLOW, battuta per battuta: S = colpo forte, w = colpo debole (vuoto per le NATURAL). */
+    juce::StringArray patternShape() const;
+    double getHostBpm() const { return hostBpm.load(); }
     /** Quanti scatti ha la partitura che il motore sta usando (0 = nessuna). */
     int scoreEventCount() const { return engineScore != nullptr ? (int) engineScore->events.size() : 0; }
     void audition (bool start);
