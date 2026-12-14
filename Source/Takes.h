@@ -1,6 +1,7 @@
 // TALKTOME – i take (frasi generate), le parole dentro ogni take, l'archivio su disco
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "Sing.h"
 #include <juce_data_structures/juce_data_structures.h>
 #include <vector>
 
@@ -39,6 +40,7 @@ struct Take : public juce::ReferenceCountedObject
     std::vector<Word>   autoWords;        // i tagli automatici, conservati quando si spostano a mano (per ripristinarli)
     std::vector<Phrase> phrases;
     bool wordsFromAlignment = false;
+    PitchMap::Ptr pitch;                  // altezza della voce, periodi, sillabe (vedi Sing.h); calcolata prima di suonare
     juce::File file;                      // WAV su disco
     juce::int64 createdMs = 0;
 

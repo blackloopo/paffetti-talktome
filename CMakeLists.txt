@@ -26,6 +26,8 @@ set(TTM_SOURCES
     Source/Writer.cpp
     Source/Eleven.cpp
     Source/Takes.cpp
+    Source/Sing.cpp
+    Source/Melody.cpp
     Source/Engine.cpp)
 
 set(TTM_DEFS
@@ -85,7 +87,7 @@ endif()
 
 if(TTM_BUILD_CHECK)
     juce_add_console_app(TTMMacCheck PRODUCT_NAME "TTMMacCheck")
-    target_sources(TTMMacCheck PRIVATE Source/Takes.cpp Tests/MacCheck.cpp)
+    target_sources(TTMMacCheck PRIVATE Source/Takes.cpp Source/Sing.cpp Tests/MacCheck.cpp)
     target_compile_definitions(TTMMacCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
     target_link_libraries(TTMMacCheck PRIVATE juce::juce_audio_formats juce::juce_data_structures
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

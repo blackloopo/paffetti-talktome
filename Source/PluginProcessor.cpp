@@ -35,6 +35,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
     C (id::unit, "Flow Unit", unitNames(), 0);
     B (id::fit, "Flow Whole Words", true);
     F (id::fluid, "Flow Fluid", { 0.0f, 1.0f }, 0.45f);
+    B (id::stretch, "Sing Stretch", false);
+    B (id::tune, "Sing Tune", false);
+    C (id::tuneKey, "Sing Key", scale::keyNames(), 9);
+    C (id::tuneScale, "Sing Scale", scale::names(), 6);
+    F (id::tuneLock, "Sing Lock", { 0.0f, 1.0f }, 0.7f);
+    F (id::formant, "Sing Formant", { -7.0f, 7.0f }, 0.0f);
 
     F (id::loCut, "Low Cut", logRange (20.0f, 2000.0f, 250.0f), 45.0f);
     F (id::hiCut, "High Cut", logRange (800.0f, 20000.0f, 5000.0f), 11000.0f);
@@ -127,6 +133,12 @@ PlaySettings TalkProcessor::readPlaySettings() const
     s.unit     = (int) pv (id::unit)->load();
     s.fit      = pv (id::fit)->load() > 0.5f;
     s.fluid    = pv (id::fluid)->load();
+    s.stretch  = pv (id::stretch)->load() > 0.5f;
+    s.tune     = pv (id::tune)->load() > 0.5f;
+    s.key      = (int) pv (id::tuneKey)->load();
+    s.scale    = (int) pv (id::tuneScale)->load();
+    s.lock     = pv (id::tuneLock)->load();
+    s.formant  = pv (id::formant)->load();
     return s;
 }
 
@@ -303,6 +315,7 @@ void TalkProcessor::swapEngineTake (Take::Ptr t)
 {
     housekeeping();
     if (engineTake != nullptr) retired.push_back ({ engineTake, juce::Time::currentTimeMillis() });
+    if (t != nullptr) ensureSing (*t);                     // altezza, periodi e sillabe: prima che il motore lo veda
     engineTake = t;
     engine.setTake (t.get());
 }

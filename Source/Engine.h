@@ -21,6 +21,12 @@ struct PlaySettings
     bool  loop = false;
     bool  fit = false;              // true: la parola successiva aspetta che quella in corso sia finita
     float fluid = 0.0f;             // FLOW: 0 = parole staccate, 1 = legate (sfumano, e dove il parlato è continuo non si taglia)
+    // SING
+    bool  stretch = false;          // le parole si allungano / accorciano per riempire il loro spazio (l'intonazione non cambia)
+    bool  tune = false;             // intonazione agganciata a una scala o al tasto suonato
+    int   key = 9, scale = 6;       // tonalità (0 = C) e scala (0 = PLAYED KEY, vedi scale::names)
+    float lock = 0.7f;              // quanto la nota resta ferma (0 = cantilena naturale spostata sulle note, 1 = nota fissa)
+    float formant = 0.0f;           // timbro, in semitoni (0 = naturale)
 };
 
 struct Transport
@@ -63,13 +69,30 @@ private:
         int rStart = 0, rEnd = 0, gateLeft = -1;
         float gain = 1, env = 0, attInc = 1, relInc = 0.01f;
         juce::uint32 age = 0;
+        // SING: la voce viene ricostruita un periodo alla volta (vedi renderSing)
+        bool sing = false, liveNote = false, wasVoiced = false;
+        const PitchMap* pm = nullptr;
+        double src = 0, untilGrain = 0;      // dove si legge nel take; campioni che mancano al prossimo periodo
+        int mark = 0, syl = 0, latency = 480, ringPos = 0, tail = -1;
+        int stretchFrom = 0;                 // prima di questo punto (l'appoggio) niente allungamento
+        float stretchV = 1, stretchU = 1;    // allungamento dei tratti con voce / senza voce
+        float noteSemis = 0;                 // trasposizione data dal tasto
+        int singNote = 60;                   // il tasto suonato (per PLAYED KEY)
+        float curNote = -1000.0f;            // nota corrente, lisciata
+        juce::uint32 rng = 12345;
     };
     struct Unit { int start = 0, end = 0, anchor = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; };
 
     enum { kKey = 0, kFlow = 1, kAudition = 2 };
-    enum { maxVoices = 16, maxUnits = 1024 };
+    enum { maxVoices = 16, maxUnits = 1024, ringSize = 4096, ringMask = ringSize - 1 };
+    struct SingPlan { float sv = 1, su = 1; int from = 0; bool liveNote = false; int note = 60; float noteSemis = 0; };
 
-    Voice* startVoice (const Take*, int kind, int note, int rStart, int rEnd, double semis, float gain, const PlaySettings&, int gateSamples, int startAt = -1);
+    Voice* startVoice (const Take*, int kind, int note, int rStart, int rEnd, double semis, float gain, const PlaySettings&, int gateSamples, int startAt = -1,
+                       const SingPlan* plan = nullptr);
+    bool singOn (const PlaySettings&, const Take*) const noexcept;
+    int singLatency (const Take*) const noexcept;
+    void renderSing (Voice&, float* L, float* R, int from, int to);
+    void emitGrain (Voice&, float* ring);
     void render (juce::AudioBuffer<float>& out, int from, int to);
     void releaseVoices (int kind, int note, float releaseMs);
     void noteOn (int note, float vel, const Take*, const PlaySettings&, const Transport&, int samplePos);
@@ -84,6 +107,9 @@ private:
     std::atomic<const Take*> takePtr { nullptr };
     const Take* lastTake = nullptr;
     Voice voices[maxVoices];
+    float rings[maxVoices][ringSize] = {};
+    PlaySettings rps;                        // le impostazioni del blocco in corso (lette mentre si suona)
+    int held[16] = {}; int heldCount = 0;    // tasti tenuti (FLOW con TUNE: cambiare tasto cambia nota senza ripartire)
     juce::uint32 ageCounter = 0;
     std::atomic<int> auditionCmd { 0 }, audA { 0 }, audB { 0 };
     std::atomic<bool> busy { false };

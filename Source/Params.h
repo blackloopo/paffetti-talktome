@@ -26,6 +26,13 @@ namespace id
     static const char* const unit     = "unit";      // WORDS / PHRASES
     static const char* const fluid    = "fluid";     // FLOW: parole legate fra loro (sfumano una nell'altra)
     static const char* const fit      = "fit";       // parole intere (aspetta la fine) oppure tagliate sulla griglia
+    // sing (le parole dentro la musica)
+    static const char* const stretch  = "stretch";   // elastico: le parole riempiono il loro spazio senza cambiare intonazione
+    static const char* const tune     = "tune";      // intonazione agganciata alla tonalità
+    static const char* const tuneKey  = "tuneKey";   // C..B
+    static const char* const tuneScale= "tuneScale"; // PLAYED KEY, MINOR, MAJOR...
+    static const char* const tuneLock = "tuneLock";  // 0 = resta la cantilena naturale, 1 = nota ferma
+    static const char* const formant  = "formant";   // timbro più scuro / più chiaro, in semitoni
     // carattere
     static const char* const loCut    = "loCut";
     static const char* const hiCut    = "hiCut";
@@ -48,7 +55,7 @@ enum Mode { modeClassic = 0, modeOneShot, modeSlice, modeFlow };
 inline juce::StringArray modeNames()      { return { "CLASSIC", "1-SHOT", "SLICE", "FLOW" }; }
 inline juce::StringArray slicePlayNames() { return { "TRIGGER", "GATE", "THRU" }; }
 inline juce::StringArray rateNames()      { return { "1/2x", "1x", "2x" }; }
-inline juce::StringArray unitNames()      { return { "WORD", "PHRASE" }; }
+inline juce::StringArray unitNames()      { return { "WORD", "PHRASE", "SYLLABLE" }; }
 inline juce::StringArray breathNames()    { return { "OFF", "BEAT", "BAR" }; }
 inline juce::StringArray noiseNames()     { return { "HISS", "VINYL", "RADIO" }; }
 inline juce::StringArray echoDivNames()   { return { "1/16", "1/8T", "1/8", "1/8D", "1/4", "1/4D", "1/2" }; }

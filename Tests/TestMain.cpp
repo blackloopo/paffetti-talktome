@@ -2,6 +2,7 @@
 //   TTMTest <cartella-uscita> [--mock]     con --mock usa il finto server avviato su TALKTOME_API_BASE
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/Melody.h"
 
 using namespace ttm;
 
@@ -133,6 +134,86 @@ int main (int argc, char** argv)
         const float pk = mono.getMagnitude (0, 0, mono.getNumSamples());
         int first = 0; while (first < mono.getNumSamples() && std::abs (mono.getSample (0, first)) < pk * 0.5f) ++first;
         std::cout << "sr " << sr << "  campioni " << mono.getNumSamples() << "  colpo a " << first << " (" << juce::String (first / sr * 1000.0, 2) << " ms)" << std::endl;
+        return 0;
+    }
+
+    if (argc > 4 && juce::String (argv[2]) == "--melody")
+    {
+        // riconosce una melodia canticchiata: --melody in.wav bpmDelProgetto  -> una riga per nota: battito, durata, nota
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (argv[3])));
+        if (rd == nullptr) { std::cout << "file non letto" << std::endl; return 1; }
+        juce::AudioBuffer<float> mono (1, (int) rd->lengthInSamples);
+        rd->read (&mono, 0, (int) rd->lengthInSamples, 0, true, false);
+        juce::String rep;
+        auto mel = melodyFromAudio (mono, rd->sampleRate, juce::String (argv[4]).getDoubleValue(), argc > 5 ? juce::String (argv[5]).getIntValue() : 0, rep);
+        std::cout << "# " << rep << std::endl;
+        if (mel != nullptr) for (auto& n : mel->notes) std::cout << n.beat << " " << n.len << " " << n.midi << " " << (n.phraseStart ? 1 : 0) << std::endl;
+        return 0;
+    }
+
+    if (argc > 4 && juce::String (argv[2]) == "--render")
+    {
+        // suona un wav attraverso il motore e scrive il risultato: --render in.wav out.wav chiave=valore ...
+        juce::MemoryBlock mb; juce::File (argv[3]).loadFileAsData (mb);
+        juce::String err, text;
+        std::map<juce::String, double> a;
+        for (int i = 5; i < argc; ++i)
+        {
+            const juce::String kv (argv[i]);
+            if (kv.startsWith ("text=")) text = kv.fromFirstOccurrenceOf ("=", false, false);
+            else a[kv.upToFirstOccurrenceOf ("=", false, false)] = kv.fromFirstOccurrenceOf ("=", false, false).getDoubleValue();
+        }
+        auto t = buildTake (mb, "wav", nullptr, text, err);
+        if (t == nullptr) { std::cout << "take non costruito: " << err << std::endl; return 1; }
+        ensureSing (*t);
+        auto get = [&] (const char* k, double def) { auto it = a.find (k); return it == a.end() ? def : it->second; };
+        PlaySettings ps;
+        ps.mode = (int) get ("mode", 1); ps.pitch = (float) get ("pitch", 0); ps.stretch = get ("stretch", 0) > 0.5; ps.tune = get ("tune", 0) > 0.5;
+        ps.key = (int) get ("key", 9); ps.scale = (int) get ("scale", 6); ps.lock = (float) get ("lock", 1.0); ps.formant = (float) get ("formant", 0);
+        ps.pattern = (int) get ("pattern", 3); ps.unit = (int) get ("unit", 0); ps.gate = (float) get ("gate", 1.0); ps.fluid = (float) get ("fluid", 0);
+        ps.accent = 0.0f; ps.fit = get ("fit", 0) > 0.5;
+        auto out = renderOffline (*t, ps, nullptr, get ("bpm", 120), 48000.0);
+        juce::File of (argv[4]); of.deleteFile();
+        juce::WavAudioFormat wav;
+        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (of), 48000.0, 1, 16, {}, 0)))
+            w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+        juce::File tk (juce::String (argv[4]) + ".take.wav"); tk.deleteFile();
+        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (tk), 48000.0, 1, 16, {}, 0)))
+            w->writeFromAudioSampleBuffer (t->audio, 0, t->audio.getNumSamples());
+        juce::String sy;
+        const int sc = t->pitch->syllCount.load();
+        for (int i = 0; i < sc; ++i)
+        {
+            const auto& q = t->pitch->sylls[(size_t) i];
+            sy << q.word << "," << q.start << "," << q.anchor << "," << q.end << "," << juce::String (q.midi, 2) << "\n";
+        }
+        juce::File (juce::String (argv[4]) + ".syll.csv").replaceWithText (sy);
+        juce::String ws; for (auto& w : t->words) ws << w.text << "," << w.start << "," << w.anchor << "," << w.end << "\n";
+        juce::File (juce::String (argv[4]) + ".words.csv").replaceWithText (ws);
+        std::cout << "take " << juce::String (t->seconds(), 2) << " s, " << t->words.size() << " parole, " << sc << " sillabe, nota media " << juce::String (t->pitch->medianMidi, 1)
+                  << "; uscita " << juce::String (out.getNumSamples() / 48000.0, 2) << " s, picco " << juce::String (out.getMagnitude (0, 0, out.getNumSamples()), 3) << std::endl;
+        return 0;
+    }
+
+    if (argc > 4 && juce::String (argv[2]) == "--pitch")
+    {
+        // analisi dell'altezza di un file wav: scrive tempo e Hz (per il confronto con un riferimento esterno)
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (argv[3])));
+        if (rd == nullptr) { std::cout << "file non letto" << std::endl; return 1; }
+        juce::AudioBuffer<float> mono (1, (int) rd->lengthInSamples);
+        rd->read (&mono, 0, (int) rd->lengthInSamples, 0, true, false);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto pm = analysePitch (mono, rd->sampleRate);
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        juce::String csv;
+        for (size_t i = 0; i < pm->f0.size(); ++i) csv << juce::String ((double) i * pm->hop / rd->sampleRate, 3) << "," << juce::String (pm->f0[i], 2) << "\n";
+        juce::File (argv[4]).replaceWithText (csv);
+        int voiced = 0; for (auto& m : pm->marks) voiced += m.voiced ? 1 : 0;
+        std::cout << "analisi in " << juce::String (ms, 0) << " ms per " << juce::String (mono.getNumSamples() / rd->sampleRate, 1) << " s; nota media "
+                  << juce::String (pm->medianMidi, 1) << " (" << juce::String (scale::hzOf (pm->medianMidi), 0) << " Hz); segni " << pm->marks.size() << " di cui con voce " << voiced
+                  << "; periodo massimo " << pm->maxPeriod << std::endl;
         return 0;
     }
 
