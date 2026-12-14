@@ -34,6 +34,12 @@ namespace id
     static const char* const tuneLock = "tuneLock";  // 0 = resta la cantilena naturale, 1 = nota ferma
     static const char* const formant  = "formant";   // timbro più scuro / più chiaro, in semitoni
     static const char* const melodyOn = "melodyOn";  // FLOW: le sillabe seguono la melodia caricata
+    // 0.5.0
+    static const char* const feel     = "feel";      // FLOW: di quanti ms le parole cadono dietro al beat
+    static const char* const human    = "human";     // quanto la voce si muove: tempi, livelli, intonazione
+    static const char* const harmony  = "harmony";   // voci in più (terza, quinta, ottave)
+    static const char* const harmLevel= "harmLevel"; // quanto si sentono
+    static const char* const dub      = "dub";       // DUB VERSION: parlano solo i colpi forti, il resto è eco
     // carattere
     static const char* const loCut    = "loCut";
     static const char* const hiCut    = "hiCut";

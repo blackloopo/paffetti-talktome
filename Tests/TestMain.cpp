@@ -3,6 +3,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/Melody.h"
+#include "../Source/Styles.h"
 
 using namespace ttm;
 
@@ -271,6 +272,21 @@ static juce::AudioBuffer<float> makeHum (const std::vector<MelNote>& notes, doub
     return b;
 }
 
+/** quanta energia c'è a una certa frequenza (un solo canale, fra due istanti) */
+static double toneEnergy (const juce::AudioBuffer<float>& b, int ch, double hz, double sr, double t0, double t1)
+{
+    const int a = juce::jlimit (0, b.getNumSamples(), (int) (t0 * sr)), e = juce::jlimit (a, b.getNumSamples(), (int) (t1 * sr));
+    const float* d = b.getReadPointer (ch);
+    double re = 0, im = 0;
+    const double w = juce::MathConstants<double>::twoPi * hz / sr;
+    for (int i = a; i < e; ++i)
+    {
+        const double win = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * (double) (i - a) / juce::jmax (1, e - a - 1));
+        re += win * d[i] * std::cos (w * i); im += win * d[i] * std::sin (w * i);
+    }
+    return (re * re + im * im) / juce::jmax (1.0, (double) (e - a) * (double) (e - a));
+}
+
 static void savePng (juce::Component& c, const juce::File& f)
 {
     auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
@@ -300,6 +316,34 @@ int main (int argc, char** argv)
         const float pk = mono.getMagnitude (0, 0, mono.getNumSamples());
         int first = 0; while (first < mono.getNumSamples() && std::abs (mono.getSample (0, first)) < pk * 0.5f) ++first;
         std::cout << "sr " << sr << "  campioni " << mono.getNumSamples() << "  colpo a " << first << " (" << juce::String (first / sr * 1000.0, 2) << " ms)" << std::endl;
+        return 0;
+    }
+
+    if (argc > 3 && juce::String (argv[2]) == "--prompt")
+    {
+        // stampa quello che arriva a Claude per uno stile: --prompt C2 [lingua 0-7] [meter 0/1]
+        const int prof = styles::indexOfCode (argv[3]);
+        WriterRequest rq; rq.word = "night"; rq.length = 1; rq.language = argc > 4 ? juce::String (argv[4]).getIntValue() : 0;
+        rq.brief = "deep house, 122 BPM, si torna a casa all'alba"; rq.bpm = 122.0; rq.myWords = "Piazza Tasso\nil 23 barrato"; rq.alternates = true;
+        if (prof >= 0)
+        {
+            const auto& sp = styles::get (prof);
+            rq.styleCode = sp.code; rq.styleName = sp.name; rq.styleBrief = sp.brief; rq.rhyme = sp.rhyme;
+            rq.mood = Writer::moodNames().indexOf (sp.mood); rq.style = Writer::styleNames().indexOf (sp.textType);
+            rq.sung = sp.tune || sp.stretch; rq.patternName = sp.pattern;
+            const auto& pat = pattern (patternNames().indexOf (sp.pattern));
+            if (! pat.natural)
+            {
+                const juce::String st (pat.steps);
+                for (int b = 0; b * 16 < st.length(); ++b)
+                {
+                    juce::String bar; for (int i = b * 16; i < juce::jmin (st.length(), b * 16 + 16); ++i) if (st[i] == 'X') bar << "S "; else if (st[i] == 'x') bar << "w ";
+                    if (bar.isNotEmpty()) { rq.patternShape.add (bar.trim()); if (argc > 5 && juce::String (argv[5]).getIntValue() > 0) rq.meter.push_back (juce::StringArray::fromTokens (bar.trim(), " ", "").size()); }
+                }
+            }
+        }
+        std::cout << "===== SYSTEM =====\n" << Writer::aiSystemPrompt (rq.language) << "\n\n===== USER =====\n" << Writer::aiUserPrompt (rq, true, rq.patternName)
+                  << "\n===== AUTO =====\n" << styles::chooserPrompt (rq.word, rq.brief, rq.bpm, "A MINOR PENTA", Writer::languageNames()[rq.language], false) << std::endl;
         return 0;
     }
 
@@ -339,6 +383,8 @@ int main (int argc, char** argv)
         ps.key = (int) get ("key", 9); ps.scale = (int) get ("scale", 6); ps.lock = (float) get ("lock", 1.0); ps.formant = (float) get ("formant", 0);
         ps.pattern = (int) get ("pattern", 3); ps.unit = (int) get ("unit", 0); ps.gate = (float) get ("gate", 1.0); ps.fluid = (float) get ("fluid", 0);
         ps.accent = 0.0f; ps.fit = get ("fit", 0) > 0.5;
+        ps.human = (float) get ("human", 0); ps.feelMs = (float) get ("feel", 0); ps.harmony = (int) get ("harmony", 0);
+        ps.harmonyLevel = (float) get ("hlevel", 0.45); ps.dub = get ("dub", 0) > 0.5;
         SingScore::Ptr score;
         for (int i = 5; i < argc; ++i)
             if (juce::String (argv[i]).startsWith ("melody="))
@@ -362,7 +408,7 @@ int main (int argc, char** argv)
         auto out = renderOffline (*t, ps, nullptr, get ("bpm", 120), 48000.0, score.get());
         juce::File of (argv[4]); of.deleteFile();
         juce::WavAudioFormat wav;
-        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (of), 48000.0, 1, 16, {}, 0)))
+        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (of), 48000.0, ps.harmony > 0 ? 2u : 1u, 16, {}, 0)))
             w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
         juce::File tk (juce::String (argv[4]) + ".take.wav"); tk.deleteFile();
         if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (tk), 48000.0, 1, 16, {}, 0)))
@@ -1383,6 +1429,333 @@ int main (int argc, char** argv)
     }
 
     //----------------------------------------------------------------------------------
+    //==================================================================================
+    // 0.5.0
+    //==================================================================================
+    std::cout << "\n== 0.5.0: METRICHE NUOVE, CUSTOM, CHIUSURA PIANA ==" << std::endl;
+    {
+        const auto names = patternNames();
+        int n; auto* tab = patternTable (n);
+        bool lengthsOk = true;
+        for (int i = 0; i < n; ++i) lengthsOk = lengthsOk && (int) std::strlen (tab[i].steps) % tab[i].stepsPerBar == 0 && std::strlen (tab[i].steps) > 0;
+        check (lengthsOk, "ogni metrica è lunga un numero intero di battute");
+        check (names.indexOf ("THE ONE") == 21 && names.indexOf ("COLD TALK") == 22 && names.indexOf ("RHYME CHAIN") == 29 && customPatternIndex() == n - 1 && names[n - 1] == "CUSTOM",
+               "le otto metriche nuove e CUSTOM stanno in coda: i numeri salvati nei progetti vecchi valgono ancora");
+        auto hits = [] (const char* name) { const auto st = juce::String (pattern (patternNames().indexOf (name)).steps); return st.length() - st.replace ("X", "").replace ("x", "").length(); };
+        check (hits ("COLD TALK") == 5 && hits ("LAZY FLOW") == 8 && hits ("HOOK") == 4 && hits ("MANTRA") == 3 && hits ("FUNK PUSH") == 7 && hits ("ONE DROP") == 5
+               && hits ("BOOM BAP") == 8 + 6 && hits ("RHYME CHAIN") == 10 + 8, "le metriche nuove hanno i colpi scritti nell'Atlante");
+        check (normaliseSteps (" x-x- | X... junk") == "x.x.X..........." && normaliseSteps ("") == "X..x..x.X.x....." && normaliseSteps ("X...x...X...x...X").length() == 32,
+               "CUSTOM: un disegno scritto a mano viene rimesso in forma (una o due battute, almeno un colpo)");
+        check (softEndSteps ("X..x..x.X.......", 16) == "X..x..x.X.x....." && softEndSteps ("X.x.X.x.X.x.X.x.", 16) == "X.x.X.x.X.x.X.x."
+               && softEndSteps ("x.x.x.xxX.x.x...x.x.x.xxX.......", 16) == "x.x.x.xxX.x.x...x.x.x.xxX.x....." && softEndSteps ("X..............X", 16) == "X..............X",
+               "chiusura piana: un colpo debole dopo l'ultimo forte, solo dove la battuta chiude su un forte e c'è posto");
+        check (softEndFor (names.indexOf ("HOOK")) != nullptr && juce::String (softEndFor (names.indexOf ("HOOK"))) == "X..x..x.X.x....."
+               && softEndFor (names.indexOf ("STRAIGHT 8")) == nullptr && softEndFor (0) == nullptr, "chiusura piana: pronta per ogni metrica della tabella, senza toccare quelle che chiudono già piano");
+
+        // il motore suona un disegno passato da fuori
+        auto take = makeTake (12);
+        PlaySettings ps; ps.mode = modeFlow; ps.gate = 0.8f; ps.pattern = customPatternIndex(); ps.stepsOverride = "X.......x.......";
+        {
+            auto out = runEngine (*take, ps, 120.0, 6.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            std::vector<double> exp; for (int i = 0; i < 6; ++i) exp.push_back (1.0 * i);
+            check (on.size() >= 6 && maxGridError (on, exp) < 0.003, "CUSTOM: il motore mette le parole sul disegno dell'utente (qui: due per battuta)");
+        }
+        ps.pattern = names.indexOf ("ON THE FOUR"); ps.stepsOverride = "X...X...X...X.x.";
+        {
+            auto out = runEngine (*take, ps, 120.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            std::vector<double> exp = { 0.0, 0.5, 1.0, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 3.75 };
+            check (on.size() >= 10 && maxGridError (on, exp) < 0.003, "chiusura piana nel motore: ON THE FOUR con il colpo debole in più a fine battuta");
+        }
+    }
+
+    std::cout << "\n== 0.5.0: FEEL, HUMAN, DUB VERSION ==" << std::endl;
+    {
+        auto take = makeTake (12);
+        PlaySettings ps; ps.mode = modeFlow; ps.gate = 0.8f; ps.pattern = patternNames().indexOf ("STRAIGHT 8");
+        const auto base = runEngine (*take, ps, 120.0, 4.0, 60);
+        ps.feelMs = 20.0f;
+        {
+            auto on = onsetsOf (runEngine (*take, ps, 120.0, 4.0, 60), 48000.0);
+            std::vector<double> exp; for (int i = 0; i < 12; ++i) exp.push_back (0.25 * i + 0.020);
+            std::cout << "  FEEL 20 ms: errore massimo " << juce::String (maxGridError (on, exp) * 1000.0, 2) << " ms" << std::endl;
+            check (on.size() == 12 && maxGridError (on, exp) < 0.003, "FEEL: tutte le parole cadono 20 ms dietro al beat");
+        }
+        ps.feelMs = 0.0f; ps.human = 1.0f;
+        {
+            const auto out = runEngine (*take, ps, 120.0, 4.0, 60);
+            auto on = onsetsOf (out, 48000.0);
+            double worst = 0, sum = 0; float lo = 10.0f, hi = 0.0f;
+            for (size_t i = 0; i < on.size() && i < 12; ++i)
+            {
+                const double dev = on[i] - 0.25 * (double) i;
+                worst = juce::jmax (worst, std::abs (dev)); sum += std::abs (dev);
+                const float pk = out.getMagnitude (0, juce::jmax (0, (int) (on[i] * 48000.0)), 4800);
+                lo = juce::jmin (lo, pk); hi = juce::jmax (hi, pk);
+            }
+            std::cout << "  HUMAN al massimo: scarto massimo " << juce::String (worst * 1000.0, 1) << " ms, medio " << juce::String (sum / 12.0 * 1000.0, 1)
+                      << " ms; livelli fra " << juce::String (lo, 2) << " e " << juce::String (hi, 2) << std::endl;
+            check (on.size() == 12 && worst < 0.016 && sum / 12.0 > 0.0015, "HUMAN: ogni parola un po' prima o un po' dopo (mai più di 15 ms), non tutte uguali");
+            check (hi > lo * 1.04f, "HUMAN: le parole non hanno tutte la stessa forza");
+            const auto again = runEngine (*take, ps, 120.0, 4.0, 60);
+            bool same = true; for (int i = 0; same && i < out.getNumSamples(); i += 97) same = out.getSample (0, i) == again.getSample (0, i);
+            check (same, "HUMAN: la stessa frase suonata due volte esce uguale");
+            {
+                // anche dopo che il motore ha già suonato altro: quello che si sente è quello che si stampa
+                Engine e; e.prepare (48000.0); e.setTake (take.get());
+                Transport tr; tr.bpm = 120.0; tr.playing = true;
+                juce::AudioBuffer<float> buf (2, 256), second (2, out.getNumSamples()); second.clear();
+                auto pass = [&] (juce::AudioBuffer<float>* keep)
+                {
+                    for (int pos = 0; pos + 256 <= out.getNumSamples(); pos += 256)
+                    {
+                        buf.clear(); juce::MidiBuffer m;
+                        if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                        tr.ppq = (double) pos / 48000.0 * 2.0; e.process (buf, m, tr, ps);
+                        if (keep != nullptr) { keep->copyFrom (0, pos, buf, 0, 0, 256); keep->copyFrom (1, pos, buf, 1, 0, 256); }
+                    }
+                    juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                    for (int i = 0; i < 40; ++i) { buf.clear(); tr.ppq = 0.0; e.process (buf, i == 0 ? off : juce::MidiBuffer(), tr, ps); }
+                };
+                pass (nullptr); pass (&second);
+                bool same2 = true; for (int i = 0; same2 && i < out.getNumSamples() - 512; i += 89) same2 = std::abs (out.getSample (0, i) - second.getSample (0, i)) < 1.0e-6f;
+                check (same2, "HUMAN: anche la seconda volta, sullo stesso motore, esce la stessa frase (quello che si sente è quello che si stampa)");
+            }
+        }
+        ps.human = 0.0f;
+        {
+            const auto out = runEngine (*take, ps, 120.0, 4.0, 60);
+            bool same = true; for (int i = 0; same && i < out.getNumSamples(); ++i) same = out.getSample (0, i) == base.getSample (0, i);
+            check (same, "FEEL e HUMAN a zero: esce esattamente quello che usciva prima");
+        }
+        ps.dub = true;
+        {
+            auto on = onsetsOf (runEngine (*take, ps, 120.0, 4.0, 60), 48000.0);
+            std::vector<double> exp; for (int i = 0; i < 6; ++i) exp.push_back (0.5 * i);
+            std::cout << "  DUB VERSION su STRAIGHT 8: " << on.size() << " parole sentite su 12" << std::endl;
+            check (on.size() == 6 && maxGridError (on, exp) < 0.003, "DUB VERSION: parlano solo i colpi forti, il testo va avanti lo stesso");
+        }
+        {
+            // l'eco sale da solo
+            FxChain fxa, fxb; fxa.prepare (48000.0, 256); fxb.prepare (48000.0, 256);
+            FxParams fp; fp.echo = 0.0f; fp.bpm = 120.0; auto fd = fp; fd.dub = true;
+            juce::AudioBuffer<float> a (2, 256), b (2, 256); double ea = 0, eb = 0;
+            for (int blk = 0; blk < 300; ++blk)
+            {
+                a.clear(); b.clear();
+                if (blk == 0) for (int i = 0; i < 64; ++i) { a.setSample (0, i, 0.5f); a.setSample (1, i, 0.5f); b.setSample (0, i, 0.5f); b.setSample (1, i, 0.5f); }
+                fxa.process (a, fp); fxb.process (b, fd);
+                if (blk > 20) { ea += a.getRMSLevel (0, 0, 256); eb += b.getRMSLevel (0, 0, 256); }
+            }
+            check (eb > ea * 5.0 + 1.0e-4, "DUB VERSION: l'eco sale da solo, anche con la manopola ECHO a zero");
+        }
+    }
+
+    std::cout << "\n== 0.5.0: HARMONY, RIGHE CANTATE E DETTE, AD-LIB ==" << std::endl;
+    {
+        check (scale::size (1) == 7 && scale::size (6) == 5 && scale::size (0) == 12, "scale: quante note hanno");
+        check (scale::shiftDegrees (57.0f, 9, 1, 2) == 60.0f && scale::shiftDegrees (57.0f, 9, 1, 4) == 64.0f && scale::shiftDegrees (62.0f, 9, 6, 2) == 67.0f
+               && scale::shiftDegrees (60.0f, 9, 1, -2) == 57.0f, "scale: due gradi sopra LA in LA minore è DO, quattro è MI; nella pentatonica da RE si arriva a SOL");
+
+        // una vocale lunga a 220 Hz (LA): con HARMONY escono anche le altre note
+        auto take = makeVoiceTake ({ { 220.0, 220.0, 220.0, 220.0 } }, 0.20, 0.04, 0.05, 1);
+        PlaySettings ps; ps.mode = modeOneShot; ps.tune = true; ps.key = 9; ps.scale = 1; ps.lock = 1.0f;
+        auto run = [&] (int harmony)
+        {
+            auto q = ps; q.harmony = harmony; q.harmonyLevel = 0.8f;
+            return runEngineEvents (*take, q, 120.0, 1.4, { { 0.0, 60, true } });
+        };
+        const auto solo = run (0), third = run (1), fifth = run (2), octDown = run (4), octUp = run (5), both = run (3);
+        auto en = [] (const juce::AudioBuffer<float>& b, double hz, int ch = 0) { return toneEnergy (b, ch, hz, 48000.0, 0.25, 0.75); };
+        const double c4 = 261.63, e4 = 329.63;
+        std::cout << "  energia a DO4: sola " << juce::String (en (solo, c4) * 1.0e6, 2) << ", con la terza " << juce::String (en (third, c4) * 1.0e6, 2)
+                  << "; a MI4: sola " << juce::String (en (solo, e4) * 1.0e6, 2) << ", con la quinta " << juce::String (en (fifth, e4) * 1.0e6, 2) << std::endl;
+        check (en (third, c4) > 20.0 * en (solo, c4) + 1.0e-9, "HARMONY 3RD UP in LA minore: sotto il LA compare il DO");
+        check (en (fifth, e4) > 20.0 * en (solo, e4) + 1.0e-9, "HARMONY 5TH UP: compare il MI");
+        check (en (octDown, 110.0) > 20.0 * en (solo, 110.0) + 1.0e-9, "HARMONY OCTAVE DOWN: compare il LA un'ottava sotto");
+        {
+            // tolta la voce principale resta quella in più: deve stare un'ottava sopra (LA4)
+            juce::AudioBuffer<float> rest (1, solo.getNumSamples());
+            for (int i = 0; i < solo.getNumSamples(); ++i) rest.setSample (0, i, octUp.getSample (1, i) - 0.88f * solo.getSample (1, i));
+            PitchRead pr (rest, 48000.0, 900.0);
+            const float m = pr.midi (0.30, 0.70);
+            std::cout << "  la voce in più di OCTAVE UP sta sulla nota " << juce::String (m, 2) << " (LA4 = 69)" << std::endl;
+            check (std::abs (m - 69.0f) < 0.3f, "HARMONY OCTAVE UP: la voce in più canta un'ottava sopra");
+        }
+        check (en (both, c4) > 20.0 * en (solo, c4) + 1.0e-9 && en (both, e4) > 20.0 * en (solo, e4) + 1.0e-9, "HARMONY 3RD + 5TH: tutte e due");
+        check (en (third, c4, 0) > 1.3 * en (third, c4, 1), "HARMONY: le voci in più stanno un po' di lato (la terza a sinistra)");
+        check (std::abs (en (solo, 220.0, 0) - en (solo, 220.0, 1)) < 1.0e-12, "senza HARMONY la voce resta al centro, come prima");
+        {
+            // senza una scala (PLAYED KEY) la terza non parte: non si sa quale sarebbe
+            auto q = ps; q.scale = 0; q.harmony = 1; q.harmonyLevel = 0.8f;
+            const auto noScale = runEngineEvents (*take, q, 120.0, 1.4, { { 0.0, 60, true } });
+            auto q0 = q; q0.harmony = 0;
+            const auto ref = runEngineEvents (*take, q0, 120.0, 1.4, { { 0.0, 60, true } });
+            bool same = true; for (int i = 0; same && i < ref.getNumSamples(); i += 53) same = ref.getSample (0, i) == noScale.getSample (0, i);
+            check (same, "HARMONY: senza una scala la terza non parte (resta la voce sola)");
+        }
+
+        // un take misto: le prime due parole su una riga detta, le altre due su una riga cantata
+        auto mixed = makeVoiceTake ({ { 233.08 }, { 233.08 }, { 233.08 }, { 233.08 } }, 0.22, 0.04, 0.05, 2);
+        for (size_t i = 0; i < mixed->words.size(); ++i) mixed->words[i].line = i < 2 ? 0 : 1;
+        mixed->lineSung = { 0, 1 };
+        ensureSing (*mixed); buildSyllables (*mixed->pitch, *mixed);
+        PlaySettings pm; pm.mode = modeFlow; pm.pattern = patternNames().indexOf ("ON THE FOUR"); pm.tune = true; pm.key = 9; pm.scale = 6; pm.lock = 1.0f; pm.gate = 0.9f;
+        {
+            const auto out = runEngineEvents (*mixed, pm, 120.0, 2.4, { { 0.0, 60, true } });
+            PitchRead pr (out, 48000.0);
+            const float said = pr.midi (0.10, 0.20), said2 = pr.midi (0.60, 0.70), sung = pr.midi (1.10, 1.20), sung2 = pr.midi (1.60, 1.70);
+            std::cout << "  take misto, note sentite: " << juce::String (said, 2) << " " << juce::String (said2, 2) << " (dette)  " << juce::String (sung, 2) << " " << juce::String (sung2, 2) << " (cantate)" << std::endl;
+            check (std::abs (said - 58.0f) < 0.25f && std::abs (said2 - 58.0f) < 0.25f, "righe dette (senza ~): restano sulla loro nota, TUNE non le tocca");
+            check (std::abs (sung - 57.0f) < 0.25f && std::abs (sung2 - 57.0f) < 0.25f, "righe cantate (~): TUNE le porta sulla scala");
+            mixed->lineSung = { 0, 0 };
+            const auto plain = runEngineEvents (*mixed, pm, 120.0, 2.4, { { 0.0, 60, true } });
+            PitchRead pp (plain, 48000.0);
+            check (std::abs (pp.midi (0.10, 0.20) - 57.0f) < 0.25f, "nessuna riga segnata: tutto segue la fascia SING, come prima");
+        }
+        check (mixed->wordIsSaid (0) == false, "un take senza righe segnate non è misto");
+        {
+            // la riga di ogni parola, a lettere contate
+            Take t;
+            for (auto* w : { "One", "two", "(laughs)", "three", "four", "five", "six" }) { Word x; x.text = w; x.start = 0; x.end = 100; t.words.push_back (x); }
+            assignLines (t, { "One two.", "[low] Three four five,", "six" });
+            juce::String got; for (auto& w : t.words) got << w.line;
+            check (got == "0001112", "ogni parola sa a che riga del copione appartiene (" + got + ")");
+            t.lineSung = { 0, 1, 0 };
+            Take u; u.fromJson (juce::JSON::parse (juce::JSON::toString (t.toJson())));
+            juce::String back; for (auto& w : u.words) back << w.line;
+            check (u.words.size() == t.words.size() && back == got && u.lineSung.size() == 3 && u.lineSung[1] == 1 && u.mixed() && u.wordIsSaid (0) && ! u.wordIsSaid (4),
+                   "righe e righe cantate si salvano col take e tornano uguali");
+        }
+
+        // AD-LIB: da C5 in su suona l'altro take
+        {
+            auto mainTake = makeTake (4), ad = makeTake (3, 0.20, 0.04, 1);      // tre frasi: 180, 220, 260 Hz
+            const double sr = 48000.0;
+            auto play = [&] (bool withAdlib, int note)
+            {
+                Engine e; e.prepare (sr); e.setTake (mainTake.get()); if (withAdlib) e.setAdlib (ad.get());
+                PlaySettings q; q.mode = modeClassic;
+                Transport tr; tr.bpm = 120; tr.playing = true;
+                juce::AudioBuffer<float> out (2, 24000), buf (2, 256); out.clear();
+                for (int pos = 0; pos + 256 <= out.getNumSamples(); pos += 256)
+                {
+                    buf.clear(); juce::MidiBuffer m; if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), 0);
+                    tr.ppq = pos / sr * 2.0; e.process (buf, m, tr, q);
+                    out.copyFrom (0, pos, buf, 0, 0, 256); out.copyFrom (1, pos, buf, 1, 0, 256);
+                }
+                return out;
+            };
+            const auto with = play (true, 85), without = play (false, 85), low = play (true, 60);
+            check (toneEnergy (with, 0, 220.0, sr, 0.02, 0.18) > 50.0 * toneEnergy (without, 0, 220.0, sr, 0.02, 0.18) + 1.0e-9,
+                   "AD-LIB: il tasto C#5 suona la seconda frase del take delle esclamazioni");
+            check (toneEnergy (low, 0, 180.0, sr, 0.02, 0.18) > 1.0e-6 && with.getMagnitude (0, 12000, 4800) < 0.01f,
+                   "AD-LIB: sotto C5 la tastiera resta quella di prima, e l'esclamazione finisce da sola");
+        }
+    }
+
+    std::cout << "\n== 0.5.0: SILLABE PER LINGUA ==" << std::endl;
+    {
+        struct L { const char* t; int n; int lang; };
+        const L list[] = {
+            { "la mia anima", 4, 5 }, { "sono andato a casa", 6, 5 }, { "citt\xC3\xA0 antica", 5, 5 }, { "notte, e poi", 4, 5 }, { "ho aperto la porta", 6, 5 },
+            { "la noche es larga", 5, 6 }, { "t\xC3\xBA y yo", 3, 6 }, { "a noite \xC3\xA9 longa", 5, 2 },
+            { "po\xC3\xA8te", 2, 7 }, { "cr\xC3\xA9""er", 2, 7 }, { "id\xC3\xA9""e", 2, 7 }, { "parlent", 1, 7 }, { "moment", 2, 7 }, { "aiment", 1, 7 }, { "souvent", 2, 7 },
+            { "musique", 2, 7 }, { "th\xC3\xA9\xC3\xA2tre", 2, 7 }, { "vie", 1, 7 }, { "na\xC3\xAF""f", 2, 7 }, { "la nuit tombe", 3, 7 },
+        };
+        int ok = 0, tot = 0; juce::String wrong;
+        for (auto& e : list)
+        {
+            ++tot;
+            const int got = countSyllables (juce::String::fromUTF8 (e.t), e.lang);
+            if (got == e.n) ++ok; else wrong << " [" << juce::String::fromUTF8 (e.t) << ": " << got << " invece di " << e.n << "]";
+        }
+        std::cout << "  righe e parole contate giuste: " << ok << " su " << tot << (wrong.isNotEmpty() ? "; sbagliate:" + wrong : juce::String()) << std::endl;
+        check (ok == tot, "sinalefe (italiano, spagnolo, brasiliano) ed e muta / iati (francese): contate come si dicono");
+    }
+
+    std::cout << "\n== 0.5.0: STILI E SCRITTORE ==" << std::endl;
+    {
+        check (styles::count() == 12 && styles::menuNames().size() == 14 && styles::menuNames()[0] == "STYLE OFF" && styles::menuNames()[1] == "AUTO", "dodici stili, più OFF e AUTO");
+        bool refsOk = true; juce::String bad;
+        int nc; auto* chars = characterTable (nc);
+        for (int i = 0; i < styles::count(); ++i)
+        {
+            const auto& sp = styles::get (i);
+            bool chr = false; for (int k = 0; k < nc; ++k) chr = chr || juce::String (chars[k].name) == sp.character;
+            const bool ok = patternNames().contains (sp.pattern) && (! sp.tune || scale::names().contains (sp.scale)) && chr
+                            && Writer::moodNames().contains (sp.mood) && Writer::styleNames().contains (sp.textType) && juce::String (sp.brief).length() > 200
+                            && juce::String (sp.adlibs).containsChar ('|');
+            if (! ok) { refsOk = false; bad << " " << sp.code; }
+        }
+        check (refsOk, "ogni stile usa metriche, scale, caratteri e toni che esistono davvero" + bad);
+        juce::String why;
+        auto guessed = [&why] (const char* notes, double bpm, bool mel) { return juce::String (styles::get (styles::guess (notes, bpm, 0, mel, why)).code); };
+        check (guessed ("un pezzo dub reggae, voce giamaicana", 120.0, false) == "D1" && guessed ("hip hop, boom bap, rime", 92.0, false) == "R1"
+               && guessed ("", 122.0, false) == "P3" && guessed ("", 122.0, true) == "C1" && guessed ("accordi gospel, una voce soul", 120.0, false) == "C2",
+               "AUTO senza Claude: sceglie dalle note sul pezzo, dal tempo, dalla melodia");
+        check (styles::parseChoice ("C2\nGospel chords ask for it.", why) == styles::indexOfCode ("C2") && why == "Gospel chords ask for it"
+               && styles::parseChoice ("I pick **R2**.", why) == styles::indexOfCode ("R2") && styles::parseChoice ("no idea", why) == -1,
+               "AUTO con Claude: la risposta si legge anche se non è pulita; se non c'è un codice, non si inventa");
+        check (styles::caution (styles::indexOfCode ("P2"), 5).contains ("rally") && styles::caution (styles::indexOfCode ("C1"), 4).contains ("tones")
+               && styles::caution (styles::indexOfCode ("P2"), 0).isEmpty() && styles::caution (styles::indexOfCode ("C1"), 5).isEmpty(),
+               "stile e lingua: dove l'Atlante dice 'con cautela' il plugin lo sa (e in inglese non avvisa mai)");
+        bool six = true; for (int lang = 0; lang < 8; ++lang) { juce::StringArray l; l.addLines (styles::adlibs (0, lang, 5)); six = six && l.size() == 6; }
+        check (six, "AD-LIB: sei esclamazioni pronte in ogni lingua");
+
+        // lo scrittore con uno stile
+        WriterRequest rq; rq.word = "night"; rq.length = 1; rq.language = 5;
+        const auto& sp = styles::get (styles::indexOfCode ("R1"));
+        rq.styleCode = sp.code; rq.styleName = sp.name; rq.styleBrief = sp.brief; rq.rhyme = sp.rhyme; rq.myWords = "Piazza Tasso\nil 23 barrato"; rq.alternates = true;
+        rq.patternName = "BOOM BAP"; rq.patternShape = { "w w w w w S w w", "w w w w w S" };
+        const auto up = Writer::aiUserPrompt (rq, true, "BOOM BAP");
+        check (up.contains ("THE STYLE of this vocal (R1 JAZZ RAP)") && ! up.contains ("Form:") && up.contains ("RHYME: this is rap") && up.contains ("THE PRODUCER'S OWN WORDS")
+               && up.contains ("Piazza Tasso") && up.contains ("sinalefe") && up.contains ("three hyphens"),
+               "la richiesta a Claude porta lo stile, le rime, le parole dell'utente, le regole della lingua e le righe di ricambio");
+        rq.styleCode = "D2";
+        check (Writer::aiUserPrompt (rq, true, "THE ONE").contains ("1 to 3 very short lines") && ! Writer::aiUserPrompt (rq, true, "THE ONE").contains ("three hyphens"),
+               "stile ONE WORD: si chiede quasi niente, e niente righe di ricambio");
+        check (Writer::aiSystemPrompt (0).contains ("IT MUST NOT READ AS GENERATED") && Writer::aiSystemPrompt (5).contains ("IT MUST NOT READ AS GENERATED"),
+               "la regola 'non deve sembrare generato' arriva a Claude in tutte le lingue");
+        { juce::StringArray l; WriterRequest one; one.word = "water"; one.length = 2; one.styleCode = "D2"; l.addLines (Writer::write (one)); check (l.size() == 1, "stile ONE WORD senza l'AI: una riga sola"); }
+
+        // righe di ricambio
+        const auto tidy = Writer::tidy ("[low] Keys on the table.\nWe wait.\n\n---\n- Leave the door.\n-----\nCount the stairs.");
+        check (Writer::mainPart (tidy) == "[low] Keys on the table.\nWe wait." && Writer::alternatesPart (tidy) == "Leave the door.\nCount the stairs.",
+               "righe di ricambio: stanno sotto la riga di trattini e non fanno parte del copione detto");
+        WriterRequest mq; mq.meter = { 5, 2 };
+        check (Writer::meterMisses (tidy, mq).empty() && Writer::syllableCounts (tidy, 0) == "5 2", "le righe di ricambio non entrano nel conto delle sillabe");
+
+        // "non deve sembrare generato"
+        const juce::String cheesy = "[low] The city is a tapestry of neon.\nNot a street, but a river.\nLove, soul and energy tonight.\nKeys on the table.\nAnd that's all we ever needed.";
+        const auto found = Writer::tells (cheesy, 0, {}, false);
+        juce::String lines; for (auto& t : found) lines << t.line << " ";
+        std::cout << "  righe segnalate: " << lines; for (auto& t : found) std::cout << " | " << t.line << ": " << t.why; std::cout << std::endl;
+        check (lines == "1 2 3 5 ", "controllo locale: trova la parola di repertorio, 'non X ma Y', l'elenco di tre e la riga che tira le somme, e lascia stare la riga buona");
+        check (Writer::tells ("[low] Keys on the table.\nThe 23 is late again.\nShe said wait.\nMm.", 0, {}, false).empty(), "un testo asciutto passa senza segnalazioni");
+        check (Writer::tells ("The neon sign on Via Pisana.\nIt buzzes.\nKeys.", 0, "there is a neon sign in the track", false).empty(),
+               "quello che ha scritto l'utente nelle note sul pezzo non è mai un difetto");
+        const juce::String flat = "I walk the street at night.\nYou hold the door for me.\nWe count the stairs again.\nThey leave the lights on low.";
+        check (Writer::tells (flat, 0, {}, false).size() == 1 && Writer::tells (flat, 0, {}, true).empty(), "righe tutte lunghe uguali: segnalate, ma non in metrica (lì decide la musica)");
+        check (! Writer::tells (juce::String::fromUTF8 ("Senti la musica, senti il ritmo.\nLe chiavi sul tavolo."), 5, {}, false).empty()
+               && Writer::tells (juce::String::fromUTF8 ("Senti la musica, senti il ritmo.\nLe chiavi sul tavolo."), 5, "voglio la frase senti la musica, senti il ritmo", false).empty(),
+               "in italiano: lo slogan da club è segnalato, a meno che non l'abbia chiesto l'utente");
+        const auto fix = Writer::aiFixPrompt ("PROMPT", cheesy, {}, found);
+        check (fix.contains ("read like generated text") && fix.contains ("line 2: the frame 'not X, but Y'") && ! fix.contains ("miss the metre"), "la richiesta di correzione dice riga per riga che cosa non va");
+
+        // le parole dell'utente nello scrittore interno
+        int used = 0, first = 0;
+        for (int seed = 1; seed <= 30; ++seed)
+        {
+            WriterRequest w; w.word = "night"; w.style = 0; w.length = 1; w.seed = seed; w.myWords = "Piazza Tasso alle tre\nfaro";
+            juce::StringArray l; l.addLines (Writer::write (w));
+            for (int i = 0; i < l.size(); ++i) if (l[i].contains ("Piazza Tasso alle tre")) { ++used; if (i == 0) ++first; }
+        }
+        std::cout << "  una riga del quaderno usata in " << used << " testi su 30" << std::endl;
+        check (used >= 10 && used <= 28 && first == 0, "MY WORDS senza l'AI: ogni tanto una riga intera dell'utente entra nel testo (mai al posto della prima)");
+    }
+
     std::cout << "\n== CARATTERE (EFFETTI) ==" << std::endl;
     {
         const double sr = 48000.0; const int block = 256;
@@ -1821,6 +2194,246 @@ int main (int argc, char** argv)
         // cancellazione di un take
         { const int before = p.takes.size(); p.deleteTake (0); check (p.takes.size() == before - 1 && p.currentTake() != nullptr, "cancellazione di un take"); }
 
+        //==============================================================================
+        // 0.5.0 dal plugin intero
+        //==============================================================================
+        {
+            std::cout << "\n== 0.5.0 DAL PLUGIN INTERO: STYLE, UNDO, KEEP MINE, AUTO ==" << std::endl;
+            auto fresh = std::make_unique<TalkProcessor>();
+            auto& s = *fresh;
+            s.takesFolder = outDir.getChildFile ("takes050").getFullPathName();
+            outDir.getChildFile ("takes050").deleteRecursively();
+            FakePlayHead ph5; ph5.bpm = 120.0; s.setPlayHead (&ph5);
+            s.setPlayConfigDetails (0, 2, 48000.0, 256);
+            s.prepareToPlay (48000.0, 256);
+            { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; s.processBlock (b, m); }       // il tempo del progetto arriva al plugin
+            s.elevenKey = "good"; s.refreshAccount(); s.refreshVoices(); waitIdle (s);
+            const auto names = patternNames();
+            auto par = [&s] (const char* pid) { return s.getParam (pid); };
+            auto mockLog = [] { return juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream(); };
+            auto countOf = [] (const juce::String& hay, const juce::String& needle) { int n = 0, at = 0; while ((at = hay.indexOf (at, needle)) >= 0) { ++n; at += needle.length(); } return n; };
+
+            check (std::abs (par (id::human) - 0.25f) < 1.0e-4f && par (id::feel) == 0.0f && (int) par (id::harmony) == 0 && par (id::dub) < 0.5f,
+                   "plugin nuovo: HUMAN al 25%, FEEL a zero, HARMONY e DUB spenti");
+
+            // uno stile scelto a mano imposta i comandi, e UNDO li rimette com'erano
+            s.setParam (id::pattern, (float) names.indexOf ("CLAVE")); s.setParam (id::gate, 0.5f); s.script.mood = 7; s.applyCharacter (5);
+            const int charBefore = s.characterIndex;
+            s.setStyle (styles::first + styles::indexOfCode ("P3"));
+            std::cout << "  " << s.getStatus() << std::endl;
+            check ((int) par (id::pattern) == names.indexOf ("LAZY FLOW") && (int) par (id::mode) == modeFlow && par (id::tune) > 0.5f && par (id::stretch) > 0.5f
+                   && (int) par (id::tuneScale) == scale::names().indexOf ("MINOR PENTA") && std::abs (par (id::tuneLock) - 0.35f) < 0.01f
+                   && std::abs (par (id::feel) - 18.0f) < 0.1f && std::abs (par (id::gate) - 1.0f) < 0.01f
+                   && Writer::moodNames()[s.script.mood] == "LOW & SLOW" && Writer::styleNames()[s.script.style] == "STREET" && s.characterIndex == 1,
+                   "stile P3 LAZY FLOW: metrica, SING, FEEL, tono, tipo di testo e carattere impostati come dice l'Atlante");
+            check (s.getStatus().contains ("P3 LAZY FLOW") && s.getStatus().contains ("TUNE MINOR PENTA 35%") && s.getStatus().contains ("UNDO") && s.canUndoStyle(),
+                   "una riga dice che cosa è cambiato, e UNDO è pronto");
+            check (s.styleLine().contains ("low and late") && s.styleLine().contains ("Voice tip"), "la fascia STYLE dice che cos'è lo stile e che voce ci vuole");
+            s.setStyle (styles::first + styles::indexOfCode ("C2"));          // si prova un altro stile...
+            check ((int) par (id::pattern) == names.indexOf ("MANTRA") && (int) par (id::harmony) == 3 && s.script.chant && ! s.script.meter, "stile C2 SOUL: MANTRA, terza e quinta dietro, CHANT");
+            s.undoStyle();                                                    // ...e UNDO torna a com'era prima di tutti e due
+            check ((int) par (id::pattern) == names.indexOf ("CLAVE") && std::abs (par (id::gate) - 0.5f) < 0.01f && s.script.mood == 7 && s.characterIndex == charBefore
+                   && par (id::tune) < 0.5f && (int) par (id::harmony) == 0 && ! s.script.chant && s.styleProfile == styles::off && ! s.canUndoStyle(),
+                   "UNDO dopo due stili provati di fila: tutto torna com'era prima del primo");
+
+            // KEEP MINE: quello che è stato regolato a mano resta
+            s.setKeepMine (true);
+            s.setParam (id::pattern, (float) names.indexOf ("TRESILLO"));     // a mano
+            s.script.mood = 3; s.touch (TalkProcessor::cMood);                // a mano (come fa l'interfaccia)
+            s.setStyle (styles::first + styles::indexOfCode ("C1"));
+            std::cout << "  " << s.getStatus() << std::endl;
+            check ((int) par (id::pattern) == names.indexOf ("TRESILLO") && s.script.mood == 3 && par (id::tune) > 0.5f && (int) par (id::harmony) == 1
+                   && s.getStatus().contains ("Kept yours") && s.getStatus().contains ("PATTERN") && s.getStatus().contains ("TONE"),
+                   "KEEP MINE: lo stile imposta il resto e lascia stare metrica e tono regolati a mano, e lo dice");
+            s.setKeepMine (false);
+            s.setStyle (styles::first + styles::indexOfCode ("C1"));
+            check ((int) par (id::pattern) == names.indexOf ("HOOK"), "KEEP MINE spento: lo stile imposta tutto");
+            s.undoStyle(); s.setStyle (styles::off);
+
+            // AUTO senza l'AI: sceglie dalle note
+            s.script.useAi = false; s.script.word = "water"; s.script.language = 0;
+            s.script.brief = "un pezzo dub reggae lento, voce giamaicana, eco lunga";
+            s.setStyle (styles::automatic);
+            check (s.activeProfile() == -1 && s.styleLine().contains ("next WRITE"), "AUTO: prima del WRITE non ha ancora scelto, e lo dice");
+            s.writeScript();
+            std::cout << "  " << s.getStatus() << std::endl;
+            check (s.autoProfile == styles::indexOfCode ("D1") && (int) par (id::pattern) == names.indexOf ("ONE DROP") && s.characterIndex == 13
+                   && s.getStatus().contains ("AUTO: D1 DUB VOICE") && s.script.text.isNotEmpty(),
+                   "AUTO senza l'AI: dalle note sul pezzo sceglie D1 DUB VOICE, imposta i comandi e scrive");
+            s.setParam (id::gate, 0.42f);                                     // un ritocco a mano dopo AUTO
+            s.writeScript();
+            check (std::abs (par (id::gate) - 0.42f) < 0.01f && s.autoProfile == styles::indexOfCode ("D1"), "AUTO: al WRITE dopo, se il pezzo è lo stesso, i comandi ritoccati a mano restano");
+
+            // AUTO con Claude
+            s.aiKey = "ai-good"; s.aiModel = "claude-sonnet-5-5"; s.script.useAi = true;
+            s.script.brief = "accordi gospel a 120, una cosa calda, da domenica mattina";
+            const int choicesBefore = countOf (mockLog(), "CHOOSE THE STYLE");
+            s.writeScript(); waitIdle (s); waitIdle (s);
+            std::cout << "  " << s.getStatus() << std::endl;
+            {
+                const auto log = mockLog();
+                check (s.autoProfile == styles::indexOfCode ("C2") && (int) par (id::pattern) == names.indexOf ("MANTRA") && s.autoWhy.contains ("Gospel"),
+                       "AUTO con Claude: sceglie C2 SOUL e imposta i comandi");
+                check (countOf (log, "CHOOSE THE STYLE") == choicesBefore + 1 && log.contains ("THE STYLE of this vocal (C2 SOUL)") && log.contains ("domenica mattina"),
+                       "AUTO con Claude: prima la scelta dello stile, poi il testo scritto in quello stile, per quel pezzo");
+                check (s.getStatus().contains ("AUTO: C2 SOUL") && s.getStatus().contains ("Written by Claude") && s.script.text.contains ("first tram"), "AUTO con Claude: la riga di stato dice stile scelto e perché");
+                s.writeScript(); waitIdle (s);
+                check (countOf (mockLog(), "CHOOSE THE STYLE") == choicesBefore + 1, "AUTO: se il pezzo non è cambiato, al WRITE dopo non si richiede la scelta");
+                s.script.brief = "nochoice"; s.writeScript(); waitIdle (s); waitIdle (s);
+                check (s.autoProfile >= 0 && s.getStatus().contains ("AUTO:"), "AUTO: se Claude non dà un codice, sceglie il plugin dalle note e dal tempo");
+            }
+            s.undoStyle(); s.setStyle (styles::off);
+
+            std::cout << "\n== 0.5.0 DAL PLUGIN INTERO: NON DEVE SEMBRARE GENERATO, RIGHE DI RICAMBIO, PAROLE TUE ==" << std::endl;
+            s.setParam (id::mode, (float) modeOneShot); s.script.meter = false; s.script.chant = false; s.script.brief = {}; s.script.length = 1;
+            s.myWords = "Piazza Tasso\nil 23 barrato"; s.saveSettings();
+            s.script.word = "tapestrytest"; s.writeScript(); waitIdle (s);
+            std::cout << "  " << s.getStatus() << "\n    " << s.script.text.replace ("\n", "\n    ") << std::endl;
+            {
+                const auto log = mockLog();
+                check (! s.script.text.contains ("tapestry") && ! s.script.text.contains ("Not a street") && s.script.text.contains ("A street, then the river"),
+                       "le righe che suonano scritte da una macchina tornano a Claude e vengono riscritte");
+                check (s.getStatus().contains ("2 lines rewritten to sound less written") && log.contains ("read like generated text") && log.contains ("a stock image (neon)") && log.contains ("the frame 'not X, but Y'"),
+                       "il plugin dice quante righe ha fatto riscrivere, e a Claude dice perché");
+                check (log.contains ("THE PRODUCER'S OWN WORDS") && log.contains ("il 23 barrato"), "MY WORDS: il quaderno dell'utente arriva a Claude");
+                check (Writer::alternatesPart (s.script.text).contains ("Count the stairs again") && s.getStatus().contains ("Spare lines"), "righe di ricambio: arrivano sotto la riga di trattini");
+            }
+            { auto q = std::make_unique<TalkProcessor>(); check (q->myWords == "Piazza Tasso\nil 23 barrato", "MY WORDS: il quaderno resta sul computer, per tutti i progetti"); }
+            // TALK non dice le righe di ricambio
+            s.voiceA = s.myVoices[0];
+            s.talk(); waitIdle (s);
+            {
+                auto t = s.currentTake();
+                juce::String said; if (t != nullptr) for (auto& w : t->words) said << w.text << " ";
+                check (t != nullptr && ! said.contains ("latch") && ! said.contains ("stairs") && said.contains ("wait") && ! t->text.contains ("---"),
+                       "TALK: le righe di ricambio non vengono dette (" + said.trim() + ")");
+            }
+            // rap: le rime
+            s.setStyle (styles::first + styles::indexOfCode ("R1"));
+            s.script.word = "corner"; s.writeScript(); waitIdle (s);
+            check (mockLog().contains ("RHYME: this is rap") && s.script.text.contains ("I count what I owe") && s.getLog().joinIntoString ("\n").contains ("effort medium"),
+                   "stile rap: a Claude si chiedono le rime, con un po' più di ragionamento");
+            s.undoStyle(); s.setStyle (styles::off);
+
+            std::cout << "\n== 0.5.0 DAL PLUGIN INTERO: RIGHE CANTATE, CUSTOM, CHIUSURA PIANA, AD-LIB ==" << std::endl;
+            s.script.useAi = false;
+            s.script.text = "Keys on the table.\n~ We wait for the morning.\nThe bus is late again.\n---\nA spare line.";
+            const int logBefore = mockLog().length();
+            s.talk(); waitIdle (s);
+            {
+                auto t = s.currentTake();
+                const auto sent = mockLog().substring (logBefore);
+                juce::String lineOf; if (t != nullptr) for (auto& w : t->words) lineOf << w.line;
+                std::cout << "  righe delle parole: " << lineOf << std::endl;
+                check (t != nullptr && t->lineSung.size() == 3 && t->lineSung[0] == 0 && t->lineSung[1] == 1 && t->lineSung[2] == 0 && t->mixed() && lineOf == "0000" "11111" "22222",
+                       "~ davanti a una riga: il take sa quale riga è cantata e a che riga sta ogni parola");
+                check (countOf (sent, "chanting rhythmically") == 1 && ! sent.contains ("~") && ! sent.contains ("spare"), "la riga cantata viene chiesta alla voce a cantilena (solo lei), e il segno ~ non viene letto");
+                check (t != nullptr && ! t->text.contains ("~") && t->wordIsSaid (0) && ! t->wordIsSaid (5), "nel take il testo resta pulito; le parole della prima riga sono dette, quelle della seconda cantate");
+                // i segni si possono cambiare dopo, e valgono subito sul take
+                s.markLines (0, 0, 2);
+                check (s.script.text.startsWith ("~ Keys on the table.") && t->lineSung[0] == 1 && s.getStatus().contains ("applies to this take already"),
+                       "SING su una riga già registrata: vale subito sul take, senza un altro TALK");
+                s.markLines (0, 0, 0);
+                check (s.script.text.startsWith ("Keys on the table.") && t->lineSung[0] == 0, "SAY: toglie il segno");
+                s.markLines (0, 0, 1);
+                check (s.script.text.startsWith ("[whispering] Keys on the table."), "WHISPER: mette il tag davanti alla riga");
+                s.markLines (0, 0, 1);
+                check (s.script.text.startsWith ("Keys on the table."), "WHISPER di nuovo: lo toglie");
+                s.script.text = "A: Where is it?\nB: On the stairs."; s.markLines (0, 0, 2);
+                check (s.script.text.startsWith ("A: ~ Where is it?"), "in un dialogo il segno ~ va dopo A: / B:");
+                auto back = TakeStore::load (t->file);
+                check (back != nullptr && back->lineSung.size() == 3 && back->words.size() == t->words.size() && back->words[5].line == 1, "le righe cantate restano nel take salvato");
+            }
+
+            // CUSTOM e chiusura piana
+            s.setParam (id::mode, (float) modeFlow); s.setParam (id::unit, 2.0f); s.script.language = 0;
+            s.setCustomSteps ("X...x...X...x...", true);
+            check ((int) par (id::pattern) == customPatternIndex() && s.patternShape().joinIntoString (" | ") == "S w S w" && s.meterHint() == "4",
+                   "CUSTOM: il disegno dell'utente è la metrica, e METER conta i suoi colpi");
+            check (juce::String (s.readPlaySettings().stepsOverride) == "X...x...X...x...", "CUSTOM: il motore riceve quel disegno");
+            s.setParam (id::pattern, (float) names.indexOf ("HOOK"));
+            check (s.meterHint() == "4" && s.readPlaySettings().stepsOverride == nullptr && ! s.softEndActive(), "in inglese HOOK ha quattro colpi e resta com'è");
+            s.script.language = 5; s.housekeeping();
+            check (s.softEndActive() && s.effectiveSteps() == "X..x..x.X.x....." && s.meterHint() == "5" && juce::String (s.readPlaySettings().stepsOverride) == "X..x..x.X.x.....",
+                   "in italiano, BY SYLLABLE: HOOK prende la chiusura piana (cinque colpi), nel motore e nel conto delle sillabe");
+            s.setParam (id::unit, 0.0f);
+            check (! s.softEndActive() && s.readPlaySettings().stepsOverride == nullptr && s.meterHint() == "4", "a parole intere la chiusura piana non serve, e non c'è");
+            s.setParam (id::unit, 2.0f); s.setSoftEnd (false);
+            check (! s.softEndActive() && s.meterHint() == "4", "SOFT END spento: la metrica resta esattamente com'è disegnata");
+            s.setSoftEnd (true); s.script.language = 0; s.housekeeping();
+            // la metrica scritta da Claude
+            s.script.useAi = true; s.askPattern(); waitIdle (s); pump (100);
+            std::cout << "  " << s.getStatus() << std::endl;
+            check ((int) par (id::pattern) == customPatternIndex() && s.customSteps == "X..x..x.X.x.......x.X.....x.X..." && mockLog().contains ("WRITE THE PATTERN"),
+                   "metrica scritta da Claude: diventa CUSTOM (due battute)");
+            s.script.useAi = false;
+
+            // AD-LIB
+            s.script.useAi = true; s.script.brief = "deep house, late";
+            const int takesBefore = s.takes.size();
+            s.makeAdlibs(); waitIdle (s); pump (100);
+            std::cout << "  " << s.getStatus() << std::endl;
+            check (s.takes.size() == takesBefore + 1 && s.adlibTake != nullptr && s.adlibTake->adlib && s.adlibTake->phrases.size() == 6 && mockLog().contains ("WRITE THE AD-LIBS")
+                   && s.selectedTake != s.takes.size() - 1,
+                   "AD-LIB: Claude scrive sei esclamazioni, la voce le registra, e il take principale resta selezionato");
+            {
+                s.setParam (id::mode, (float) modeOneShot);
+                juce::AudioBuffer<float> b (2, 256); float pkHigh = 0, pkLow = 0;
+                for (int i = 0; i < 80; ++i) { juce::MidiBuffer m; if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 86, 1.0f), 0); s.processBlock (b, m); pkHigh = juce::jmax (pkHigh, b.getMagnitude (0, 0, 256)); }
+                for (int i = 0; i < 400; ++i) { juce::MidiBuffer m; s.processBlock (b, m); }
+                s.clearAdlib();
+                for (int i = 0; i < 20; ++i) { juce::MidiBuffer m; s.processBlock (b, m); }
+                check (pkHigh > 0.02f && s.adlibTake == nullptr, "AD-LIB: il tasto D5 fa sentire un'esclamazione; e si possono togliere dai tasti");
+                juce::ignoreUnused (pkLow);
+                s.useTakeAsAdlib (s.takes.size() - 1);
+                check (s.adlibTake == s.takes.getLast(), "AD-LIB: qualunque take si può mettere sui tasti alti");
+            }
+            s.script.useAi = false;
+
+            // tutto questo torna col progetto
+            s.setStyle (styles::first + styles::indexOfCode ("D1")); s.setKeepMine (true); s.setParam (id::feel, 11.0f); s.setCustomSteps ("X.x.....X.......", false);
+            s.setSoftEnd (false);
+            {
+                juce::MemoryBlock mb; s.getStateInformation (mb);
+                auto q = std::make_unique<TalkProcessor>();
+                q->setStateInformation (mb.getData(), (int) mb.getSize()); pump (300);
+                check (q->styleProfile == s.styleProfile && q->keepMine && std::abs (q->getParam (id::feel) - 11.0f) < 0.01f && q->customSteps == "X.x.....X......." && ! q->softEnd
+                       && q->isTouched (TalkProcessor::cFeel) && ! q->isTouched (TalkProcessor::cPattern)
+                       && q->adlibTake != nullptr && q->adlibTake->file == s.adlibTake->file && std::abs (q->getParam (id::human) - s.getParam (id::human)) < 1.0e-4f,
+                       "progetto riaperto: stile, KEEP MINE, comandi toccati a mano, FEEL, HUMAN, CUSTOM, SOFT END e AD-LIB tornano uguali");
+                check (! mb.toString().contains ("ai-good") && ! mb.toString().contains ("Piazza Tasso"), "nel progetto non finiscono né la chiave né il quaderno");
+
+                // un progetto salvato con la 0.4.1 non ha FEEL e HUMAN: deve suonare com'era
+                auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+                juce::Array<juce::XmlElement*> gone;
+                for (auto* c : xml->getChildIterator())
+                    if (c->getStringAttribute ("id") == "human" || c->getStringAttribute ("id") == "feel" || c->getStringAttribute ("id") == "harmony"
+                        || c->getStringAttribute ("id") == "harmLevel" || c->getStringAttribute ("id") == "dub") gone.add (c);
+                for (auto* c : gone) xml->removeChildElement (c, true);
+                if (auto* ttmEl = xml->getChildByName ("TTM")) for (auto* a : { "styleProfile", "autoProfile", "keepMine", "touched", "customSteps", "softEnd", "adlib" }) ttmEl->removeAttribute (a);
+                juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                auto o = std::make_unique<TalkProcessor>();
+                o->setStateInformation (old.getData(), (int) old.getSize()); pump (300);
+                check (o->getParam (id::human) == 0.0f && o->getParam (id::feel) == 0.0f && o->styleProfile == styles::off && ! o->keepMine && o->adlibTake == nullptr && ! o->softEnd
+                       && (int) o->getParam (id::pattern) == (int) s.getParam (id::pattern) && ! o->isTouched (TalkProcessor::cHuman),
+                       "progetto della 0.4.1 riaperto: HUMAN, FEEL e SOFT END restano spenti (suona com'era), nessuno stile, la metrica è quella salvata");
+            }
+            s.setKeepMine (false); s.undoStyle(); s.setStyle (styles::off);
+
+            // note troppo lunghe
+            {
+                Melody::Ptr m = new Melody();
+                m->notes.push_back ({ 0.0, 0.5, 57, true }); m->notes.push_back ({ 0.5, 0.5, 59, false }); m->notes.push_back ({ 1.0, 14.0, 60, false });
+                m->lengthBeats = 16.0;
+                s.selectTake (0); s.melody = m; s.setParam (id::melodyOn, 1.0f); s.setFit (0);
+                std::cout << "  note troppo lunghe trovate: " << s.longNotes << std::endl;
+                check (s.longNotes >= 1, "una nota di tre battute e mezza su una sillaba corta: il plugin avvisa che è troppo lunga da tenere");
+                s.clearMelody();
+                check (s.longNotes == 0, "senza melodia, nessun avviso");
+            }
+            s.setPlayHead (nullptr);
+        }
+
         if (shots)
         {
             std::cout << "\n== INTERFACCIA ==" << std::endl;
@@ -1900,6 +2513,36 @@ int main (int argc, char** argv)
                 pump (400);
                 savePng (*ed, outDir.getChildFile ("ui_sing.png"));
                 p.clearMelody(); p.setParam (id::tune, 0.0f); p.setParam (id::stretch, 0.0f); p.setParam (id::unit, 0.0f); p.script.meter = false;
+
+                // 0.5.0: uno stile scelto, righe segnate, metrica propria, quaderno
+                p.script.brief = "deep house notturna, si torna a casa all'alba"; p.script.useAi = false;
+                p.setStyle (styles::first + styles::indexOfCode ("C2"));
+                p.script.text = "[warm, close to the microphone] Keys on the table.\nWe wait for the morning.\nThe bus is late again.\nI am still here.\n---\nLeave the door on the latch.";
+                p.changed(); pump (200);
+                te->testMarkLine (1, 2); te->testMarkLine (3, 2); pump (100);
+                check (p.script.text.contains ("\n~ We wait for the morning.") && p.script.text.contains ("\n~ I am still here.") && ! p.script.text.contains ("~ Leave"),
+                       "interfaccia: SING segna la riga dov'è il cursore (e solo quella)");
+                p.useTakeAsAdlib (1);
+                { juce::AudioBuffer<float> b (2, 256); for (int i = 0; i < 200; ++i) { juce::MidiBuffer m; if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0); ph.ppq = i * 256 / 48000.0 * 2.0; p.processBlock (b, m); } }
+                pump (400);
+                savePng (*ed, outDir.getChildFile ("ui_style.png"));
+                // CUSTOM: i punti si cliccano
+                p.setCustomSteps ("X...............", true); pump (100);
+                te->testPattern().testClick (0, 4); te->testPattern().testClick (0, 4); te->testPattern().testClick (0, 10);
+                check (p.customSteps == "X...X.....x....." && p.isTouched (TalkProcessor::cPattern), "interfaccia: un clic su un punto di CUSTOM mette un colpo, un altro lo fa forte");
+                te->testPattern().testClick (0, 4);
+                check (p.customSteps == "X.........x.....", "interfaccia: il terzo clic toglie il colpo");
+                p.script.language = 5; p.setParam (id::unit, 2.0f); p.setParam (id::pattern, (float) patternNames().indexOf ("HOOK")); p.housekeeping(); p.changed();
+                pump (300);
+                savePng (*ed, outDir.getChildFile ("ui_soft_end.png"));
+                p.script.language = 0; p.setParam (id::unit, 0.0f);
+                te->testOpen (6); pump (100);
+                te->testWords().testType ("Piazza Tasso\nil 23 barrato\nbuonanotte ai suonatori"); pump (100);
+                savePng (*ed, outDir.getChildFile ("ui_words.png"));
+                te->testWords().testClose(); pump (100);
+                check (p.myWords.contains ("buonanotte ai suonatori"), "interfaccia: quello che si scrive in MY WORDS resta");
+                { auto q2 = std::make_unique<TalkProcessor>(); check (q2->myWords.contains ("buonanotte ai suonatori"), "MY WORDS: chiudendo il foglio il quaderno è salvato sul computer"); }
+                p.undoStyle(); p.setStyle (styles::off); p.clearAdlib();
             }
             ed.reset();
             // prima apertura: niente chiave, niente take

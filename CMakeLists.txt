@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TalkToMe VERSION 0.4.1)
+project(TalkToMe VERSION 0.5.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,7 @@ add_subdirectory(${JUCE_DIR} JUCE)
 option(TTM_BUILD_PLUGIN "Compila il plugin" ON)
 option(TTM_BUILD_TESTS  "Compila il banco di prova (solo Linux)" OFF)
 option(TTM_BUILD_CHECK  "Compila il controllo breve (decoder mp3, mappa delle parole)" OFF)
+option(TTM_NO_LTO       "Senza ottimizzazione al collegamento (solo per provare in fretta)" OFF)
 
 juce_add_binary_data(TTMBinary SOURCES
     Resources/Fonts/BebasNeue-Regular.ttf
@@ -28,6 +29,7 @@ set(TTM_SOURCES
     Source/Takes.cpp
     Source/Sing.cpp
     Source/Melody.cpp
+    Source/Styles.cpp
     Source/Engine.cpp)
 
 set(TTM_DEFS
@@ -45,8 +47,10 @@ set(TTM_LIBS
     juce::juce_dsp
     juce::juce_gui_extra
     juce::juce_recommended_config_flags
-    juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
+if(NOT TTM_NO_LTO)
+    list(APPEND TTM_LIBS juce::juce_recommended_lto_flags)
+endif()
 
 if(APPLE)
     set(TTM_FORMATS VST3 AU)

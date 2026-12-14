@@ -1025,8 +1025,34 @@ juce::String writeMetered (const WriterRequest& rq, const juce::String& wordIn, 
 }
 }
 
-juce::String Writer::syllableCounts (const juce::String& text, int language)
+juce::String Writer::mainPart (const juce::String& text)
 {
+    juce::StringArray in, out; in.addLines (text);
+    for (auto& l : in)
+    {
+        const auto t = l.trim();
+        if (t.length() >= 3 && t.containsOnly ("-")) break;            // da qui in giù: righe di ricambio, non vengono dette
+        out.add (l);
+    }
+    return out.joinIntoString ("\n");
+}
+
+juce::String Writer::alternatesPart (const juce::String& text)
+{
+    juce::StringArray in, out; in.addLines (text);
+    bool below = false;
+    for (auto& l : in)
+    {
+        const auto t = l.trim();
+        if (! below) { below = t.length() >= 3 && t.containsOnly ("-"); continue; }
+        if (t.isNotEmpty()) out.add (t);
+    }
+    return out.joinIntoString ("\n");
+}
+
+juce::String Writer::syllableCounts (const juce::String& textIn, int language)
+{
+    const auto text = mainPart (textIn);
     juce::StringArray in; in.addLines (text);
     juce::StringArray out;
     for (auto l : in)
@@ -1039,7 +1065,37 @@ juce::String Writer::syllableCounts (const juce::String& text, int language)
     return out.joinIntoString (" ");
 }
 
-juce::String Writer::write (const WriterRequest& rq)
+/** Lo scrittore interno e il quaderno dell'utente: se c'è una riga intera (almeno due parole), ogni tanto una
+    delle righe del testo diventa quella, così com'è. */
+static juce::String withMyWords (const juce::String& text, const WriterRequest& rq)
+{
+    if (rq.myWords.trim().isEmpty() || ! rq.meter.empty()) return text;
+    juce::StringArray mine; mine.addLines (rq.myWords);
+    juce::StringArray whole;
+    for (auto& m : mine) { const auto t = m.trim(); if (t.containsChar (' ') && t.length() >= 6 && t.length() <= 90) whole.add (t); }
+    juce::StringArray lines; lines.addLines (text);
+    if (whole.isEmpty() || lines.size() < 3) return text;
+    juce::Random r ((juce::int64) ((juce::uint64) (rq.seed ^ 0x5bd1e995) * 0x9E3779B97F4A7C15ull));       // semi vicini, scelte lontane
+    if (r.nextInt (3) == 0) return text;                              // non sempre: due volte su tre
+    const int at = 1 + r.nextInt (lines.size() - 2);                  // mai la prima (porta il tono) né l'ultima
+    auto pick = whole[r.nextInt (whole.size())];
+    if (! (pick.endsWithChar ('.') || pick.endsWithChar ('?') || pick.endsWithChar ('!'))) pick << ".";
+    const auto old = lines[at].trim();
+    const auto prefix = (old.startsWithIgnoreCase ("A:") || old.startsWithIgnoreCase ("B:")) ? old.substring (0, 2) + " " : juce::String();
+    lines.set (at, prefix + pick);
+    return lines.joinIntoString ("\n");
+}
+
+static juce::String writeBuiltIn (const WriterRequest& rq);
+
+juce::String Writer::write (const WriterRequest& rqIn)
+{
+    auto rq = rqIn;
+    if (rq.styleCode == "D2") rq.length = 0;                          // ONE WORD: una riga, non una strofa
+    return withMyWords (writeBuiltIn (rq), rq);
+}
+
+static juce::String writeBuiltIn (const WriterRequest& rq)
 {
     juce::Random r (rq.seed);
     auto word = rq.word.trim();
@@ -1049,14 +1105,14 @@ juce::String Writer::write (const WriterRequest& rq)
     const int length = juce::jlimit (0, 2, rq.length);
 
     const int lang = juce::jlimit (0, (int) langs().size() - 1, rq.language);
-    if (! rq.meter.empty() && ! isDialogue (styleIdx))
+    if (! rq.meter.empty() && ! Writer::isDialogue (styleIdx))
         return writeMetered (rq, word, lang, styleIdx, mood.start, mood.mid, mood.end);
     if (lang > 0)
-        return writeOtherLanguage (rq, lang, isDialogue (styleIdx), mood.start, mood.mid, mood.end);
+        return writeOtherLanguage (rq, lang, Writer::isDialogue (styleIdx), mood.start, mood.mid, mood.end);
 
     juce::StringArray lines;
 
-    if (isDialogue (styleIdx))
+    if (Writer::isDialogue (styleIdx))
     {
         auto all = scenes();
         std::vector<const char*> seq;
@@ -1180,7 +1236,16 @@ static const char* const genreMap =
     "control, we are one, music is the answer; countdowns and shout-outs; abstract nouns in a row (love, soul, dream, "
     "energy, vibe); greeting-card wisdom; advertising tone; rhyme for its own sake.\n"
     "WHAT WORKS: a specific object, place, hour or gesture; an ordinary sentence that turns strange when it loops; a "
-    "voice that knows something and does not explain it; one detail nobody else would have picked.";
+    "voice that knows something and does not explain it; one detail nobody else would have picked.\n\n"
+    "IT MUST NOT READ AS GENERATED. The script has to sound like a recording of a real person that somebody sampled, "
+    "never like a text written for the occasion. What gives a machine away, and is therefore forbidden: the frame 'not "
+    "X, but Y' and 'it's not just X, it's Y'; lists of three; a dash, a semicolon or a colon in the middle of a line; a "
+    "neat last line that sums everything up; lines that all have the same length; a simile in every line; abstract "
+    "nouns standing in for things; the words tapestry, symphony, echoes, whispers, shadows, embrace, journey, neon, "
+    "velvet, ethereal, infinite, destiny, and 'dance' used as a metaphor; any image that is then explained.\n"
+    "What a real voice does instead: it repeats itself; it leaves a sentence unfinished; one line is much shorter than "
+    "the others; it says a thing plainly and moves on; it has one exact detail (an hour, a number, a colour, a street, "
+    "what is in a pocket); it contracts words the way people do when they talk; it is allowed to be a little wrong.";
 
 juce::String Writer::aiSystemPrompt()
 {
@@ -1237,17 +1302,40 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
     const auto& mood = moods[juce::jlimit (0, numMoods - 1, rq.mood)];
     static const char* const len[] = { "ONE line only (a single sentence or two very short ones).",
                                        "A verse: 4 lines.", "A speech: 8 to 10 lines." };
+    const bool oneWord = rq.styleCode == "D2";
     juce::String p;
     p << "Word: " << (rq.word.trim().isEmpty() ? juce::String ("(choose one yourself)") : rq.word.trim()) << "\n";
-    p << "Form: " << st.name << " (" << st.hint << ")\n";
-    p << "Delivery: " << mood.name << ", open with the tag " << mood.start << "\n";
-    p << "Length: " << len[juce::jlimit (0, 2, rq.length)] << "\n";
+    if (rq.styleBrief.isNotEmpty())
+    {
+        // lo stile comanda sulla forma: è lui a dire chi parla e come sono fatte le righe
+        p << "\nTHE STYLE of this vocal (" << rq.styleCode << " " << rq.styleName << "). This decides who is speaking and how the lines are "
+             "built; where it disagrees with the general craft rules, the style wins:\n" << rq.styleBrief << "\n"
+             "The names at the end are there for the register only: never name them, never quote or paraphrase their records.\n\n";
+        p << "Delivery: " << mood.name << ", open with the tag " << mood.start << "\n";
+    }
+    else
+    {
+        p << "Form: " << st.name << " (" << st.hint << ")\n";
+        p << "Delivery: " << mood.name << ", open with the tag " << mood.start << "\n";
+    }
+    p << "Length: " << (oneWord ? "1 to 3 very short lines." : len[juce::jlimit (0, 2, rq.length)]) << "\n";
+    if (rq.rhyme && rq.language != 3 && rq.language != 4)
+        p << "RHYME: this is rap, the rhymes carry it. Rhyme the lines in pairs at the end, and put at least one more rhyme or "
+             "near-rhyme inside each pair. Never bend a sentence out of its natural word order to reach a rhyme, and never "
+             "rhyme a word with itself.\n";
     if (rq.language > 0) p << "Language: " << langs()[(size_t) juce::jlimit (0, (int) langs().size() - 1, rq.language)].aiName << "\n";
-    if (forFlow)
+    if (forFlow && rq.patternShape.isEmpty())
         p << "The words will be dropped one by one on a rhythmic grid (pattern: " << patternName << "). Prefer short, "
              "hard words of one or two syllables, and lines of 4 to 8 words, so each word can sit on its own step.\n";
-    if (isDialogue (styleIdx))
+    else if (forFlow && rq.unit == 1)
+        p << "Each line will be dropped whole on a beat of the track (pattern: " << patternName << "): keep every line short "
+             "enough to be said in one breath.\n";
+    if (isDialogue (styleIdx) && rq.styleBrief.isEmpty())
         p << "Two speakers, A and B. Short questions, shorter answers.\n";
+    if (rq.myWords.trim().isNotEmpty())
+        p << "\nTHE PRODUCER'S OWN WORDS (his notebook: words, names, places and ways of saying things that are his). Use two or "
+             "three of them where they fall naturally; never all of them, never as a list, never explained:\n\"\"\"\n"
+          << rq.myWords.trim().substring (0, 800) << "\n\"\"\"\n";
     if (rq.brief.trim().isNotEmpty())
         p << "\nTHE TRACK, in the producer's own words (it may be in another language; the script still goes in the language asked above). "
              "This is the most important input: the script must belong to THIS track, its subject, its mood and its images. "
@@ -1269,21 +1357,54 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
             for (int i = 0; i < rq.melodyShape.size() && i < 12; ++i) p << "  phrase " << (i + 1) << ": " << rq.melodyShape[i] << "\n";
         }
     }
-    if (! rq.patternShape.isEmpty() && rq.melodyShape.isEmpty())
+    const bool shaped = ! rq.patternShape.isEmpty() && rq.melodyShape.isEmpty() && rq.unit != 1;
+    if (shaped)
     {
-        p << "\nTHE METRE of this track (pattern " << rq.patternName << "): the words are dropped on these hits, one syllable per hit, bar after bar "
-             "(S = strong hit, w = weak hit). A stressed syllable must sit on every S; small words and unstressed syllables go on the w:\n";
+        p << "\nTHE METRE of this track (pattern " << rq.patternName << "): ";
+        if (rq.unit == 0)
+            p << "the words are dropped on these hits, one word per hit, bar after bar (S = strong hit, w = weak hit). A word that carries "
+                 "the meaning must sit on every S; the small words go on the w:\n";
+        else
+            p << "the words are dropped on these hits, one syllable per hit, bar after bar "
+                 "(S = strong hit, w = weak hit). A stressed syllable must sit on every S; small words and unstressed syllables go on the w:\n";
         for (int i = 0; i < rq.patternShape.size() && i < 4; ++i) p << "  bar " << (i + 1) << ": " << rq.patternShape[i] << "\n";
         p << "Write one line per bar, in this order, starting again from the first bar when they run out.\n";
     }
     if (! rq.meter.empty())
     {
-        p << "METRE (strict): this text will be sung, one syllable per note. Count the syllables of every line. ";
-        p << "Line by line the syllable counts must be exactly: ";
+        p << "METRE (strict): " << (rq.sung ? "this text will be sung, one syllable per note." : "this text is laid on the beat, one syllable per hit.")
+          << " Count the syllables of every line. Line by line the syllable counts must be exactly: ";
         const int nl = rq.length <= 0 ? 1 : (rq.length == 1 ? 4 : 8);
         for (int i = 0; i < nl; ++i) p << (i ? ", " : "") << rq.meter[(size_t) i % rq.meter.size()];
-        p << ". Write exactly " << nl << (nl == 1 ? " line" : " lines") << ". Prefer short, singable words with open vowels; put the stressed syllables on the first and last notes.\n";
+        p << ". Write exactly " << nl << (nl == 1 ? " line" : " lines") << ". ";
+        if (rq.sung) p << "Prefer short, singable words with open vowels; ";
+        p << (shaped ? "put the stressed syllables on the S hits.\n" : "put the stressed syllables on the first and last notes.\n");
     }
+    if (rq.language > 0 && (! rq.meter.empty() || ! rq.patternShape.isEmpty() || rq.sung))
+    {
+        // come si contano e dove pesano le sillabe in quella lingua (e come le conta il plugin)
+        static const char* const metreNotes[] = {
+            "",
+            "Patwa is stress-timed like English: the stressed syllables carry the strong hits, the small words are swallowed.",
+            "Count the syllables the way they are sung in Brazil: a vowel that ends a word and a vowel that starts the next one share a "
+            "syllable. Most words carry their stress on the second-last syllable: where a bar ends with a strong hit and one weak hit after it, "
+            "end the line there on such a word; never force a line to end on a stressed final syllable.",
+            "Count morae, not syllables: every kana is one, a small ya, yu or yo joins the kana before it, a long vowel and a final n count one each. "
+            "Write the lines mostly in kana, so that the count is exact.",
+            "One character is one syllable. Keep the neutral-tone particles off the strong hits.",
+            "Count the syllables as in Italian verse, with sinalefe: a vowel that ends a word and a vowel that starts the next one share a "
+            "syllable. Italian words mostly carry their stress on the second-last syllable (piane): where a bar ends with a strong hit and one weak "
+            "hit after it, end the line there on a piana word; never force a tronca ending.",
+            "Count the syllables as in Spanish verse, with sinalefa: a vowel that ends a word and a vowel that starts the next one share a "
+            "syllable. Spanish words mostly carry their stress on the second-last syllable (llanas): where a bar ends with a strong hit and one weak "
+            "hit after it, end the line there on a llana word; never force an aguda ending.",
+            "French stress falls on the last syllable of each group of words: end every line on its strong hit. A final mute e is not a syllable.",
+        };
+        p << "IN THIS LANGUAGE: " << metreNotes[juce::jlimit (0, 7, rq.language)] << "\n";
+    }
+    if (rq.alternates && rq.meter.empty() && ! oneWord && rq.length > 0)
+        p << "\nAfter the script, put a line with three hyphens (---) and under it two more lines the producer could swap in "
+             "(another hook, another way to close). They are spares and will not be spoken: nothing else goes under the hyphens.\n";
     return p;
 }
 
@@ -1291,7 +1412,7 @@ std::vector<Writer::MeterMiss> Writer::meterMisses (const juce::String& text, co
 {
     std::vector<MeterMiss> out;
     if (rq.meter.empty()) return out;
-    juce::StringArray ls; ls.addLines (text);
+    juce::StringArray ls; ls.addLines (mainPart (text));
     int li = 0;
     for (auto l : ls)
     {
@@ -1305,14 +1426,226 @@ std::vector<Writer::MeterMiss> Writer::meterMisses (const juce::String& text, co
     return out;
 }
 
-juce::String Writer::aiFixPrompt (const juce::String& firstPrompt, const juce::String& draft, const std::vector<MeterMiss>& misses)
+juce::String Writer::aiFixPrompt (const juce::String& firstPrompt, const juce::String& draft, const std::vector<MeterMiss>& misses,
+                                  const std::vector<Tell>& found)
 {
     juce::String p = firstPrompt;
-    p << "\nYour first draft was:\n" << draft << "\n\nCounted syllable by syllable, these lines miss the metre:\n";
-    for (auto& m : misses) p << "  line " << m.line << " has " << m.got << " syllables, it needs exactly " << m.want << "\n";
-    p << "Rewrite ONLY those lines so the counts are exact (count out loud: every vowel sound that is sung is one syllable). "
-         "Keep every other line word for word, keep the tags in square brackets. Output the full script again and nothing else.\n";
+    p << "\nYour first draft was:\n" << draft << "\n";
+    if (! misses.empty())
+    {
+        p << "\nCounted syllable by syllable, these lines miss the metre:\n";
+        for (auto& m : misses) p << "  line " << m.line << " has " << m.got << " syllables, it needs exactly " << m.want << "\n";
+    }
+    if (! found.empty())
+    {
+        p << "\nThese lines read like generated text, and the record must not:\n";
+        for (auto& t : found) p << "  line " << t.line << ": " << t.why << "\n";
+        p << "Say the same thing the way a person would say it out loud: plainer, more exact, less finished.\n";
+    }
+    p << "Rewrite ONLY those lines";
+    if (! misses.empty()) p << " so the counts are exact (count out loud: every vowel sound that is sung is one syllable)";
+    p << ". Keep every other line word for word, keep the tags in square brackets"
+      << (alternatesPart (draft).isNotEmpty() ? ", keep the spare lines under the hyphens" : "")
+      << ". Output the full script again and nothing else.\n";
     return p;
+}
+
+//======================================================================================
+// NON DEVE SEMBRARE GENERATO
+// Un controllo fatto qui, senza chiedere a nessuno: le costruzioni e le parole che tradiscono un testo scritto da una
+// macchina, più gli slogan da club. Le righe che ne hanno tornano a Claude una volta, insieme a quelle fuori metrica.
+//======================================================================================
+namespace
+{
+struct TellPhrase { const char* text; const char* why; };
+
+// in ogni lingua: prima le costruzioni, poi le parole di repertorio, poi gli slogan da club
+const TellPhrase tellsEn[] = {
+    { "not just ", "the frame 'not just X'" }, { "not only ", "the frame 'not only X but Y'" }, { "more than just ", "the frame 'more than just X'" },
+    { "isn't about ", "the frame 'it isn't about X, it's about Y'" }, { "is not about ", "the frame 'it is not about X, it is about Y'" },
+    { "tapestry", "a stock word (tapestry)" }, { "symphony", "a stock word (symphony)" }, { "testament", "a stock word (testament)" },
+    { "embrace", "a stock word (embrace)" }, { "unfold", "a stock word (unfold)" }, { "ignite", "a stock word (ignite)" },
+    { "whispers of", "a stock image (whispers of)" }, { "echoes of", "a stock image (echoes of)" }, { "dance of", "a stock image (dance of)" },
+    { "in the heart of", "a stock phrase (in the heart of)" }, { "kaleidoscope", "a stock word (kaleidoscope)" }, { "labyrinth", "a stock word (labyrinth)" },
+    { "resonate", "a stock word (resonate)" }, { "transcend", "a stock word (transcend)" }, { "ethereal", "a stock word (ethereal)" },
+    { "celestial", "a stock word (celestial)" }, { "eternity", "a stock word (eternity)" }, { "destiny", "a stock word (destiny)" },
+    { "beneath the surface", "a stock phrase (beneath the surface)" }, { "delve", "a stock word (delve)" }, { "realm", "a stock word (realm)" },
+    { "beacon", "a stock word (beacon)" }, { "vibrant", "a stock word (vibrant)" }, { "woven", "a stock word (woven)" },
+    { "unravel", "a stock word (unravel)" }, { "boundless", "a stock word (boundless)" }, { "fleeting", "a stock word (fleeting)" },
+    { "liminal", "a stock word (liminal)" }, { "neon", "a stock image (neon)" }, { "velvet", "a stock image (velvet)" },
+    { "concrete jungle", "a stock phrase (concrete jungle)" }, { "never sleeps", "a stock phrase (the city that never sleeps)" },
+    { "shadows dance", "a stock image (shadows dance)" }, { "heartbeat of", "a stock image (heartbeat of)" },
+    { "feel the music", "a club slogan (feel the music)" }, { "feel the rhythm", "a club slogan (feel the rhythm)" }, { "feel the beat", "a club slogan (feel the beat)" },
+    { "feel the bass", "a club slogan (feel the bass)" }, { "dance floor", "a club word (dance floor)" }, { "dancefloor", "a club word (dancefloor)" },
+    { "the dj", "a club word (the DJ)" }, { "party", "a club word (party)" }, { "hands up", "a club slogan (hands up)" }, { "hands in the air", "a club slogan (hands in the air)" },
+    { "take me higher", "a club slogan (take me higher)" }, { "lose control", "a club slogan (lose control)" }, { "lose yourself", "a club slogan (lose yourself)" },
+    { "we are one", "a club slogan (we are one)" }, { "music is the answer", "a club slogan (music is the answer)" }, { "let the music", "a club slogan (let the music)" },
+    { "let the rhythm", "a club slogan (let the rhythm)" }, { "night is young", "a club slogan (the night is young)" }, { "tonight is the night", "a club slogan (tonight is the night)" },
+    { "set you free", "a club slogan (set you free)" }, { "move your body", "a club slogan (move your body)" }, { "good vibes", "a club slogan (good vibes)" },
+    { "can you feel", "a club slogan (can you feel it)" }, { "the vibe", "a club word (the vibe)" },
+};
+const TellPhrase tellsIt[] = {
+    { "non \xC3\xA8 solo ", "la costruzione 'non \xC3\xA8 solo X'" }, { "non solo ", "la costruzione 'non solo X ma Y'" },
+    { "sinfonia", "parola di repertorio (sinfonia)" }, { "danza di", "immagine di repertorio (danza di)" }, { "danza del", "immagine di repertorio (danza del)" },
+    { "abbraccia", "parola di repertorio (abbraccia)" }, { "destino", "parola di repertorio (destino)" }, { "eternit", "parola di repertorio (eternit\xC3\xA0)" },
+    { "infinito", "parola di repertorio (infinito)" }, { "sussurri", "immagine di repertorio (sussurri)" }, { "echi di", "immagine di repertorio (echi di)" },
+    { "nel cuore della notte", "frase fatta (nel cuore della notte)" }, { "sotto la superficie", "frase fatta (sotto la superficie)" }, { "neon", "immagine di repertorio (neon)" },
+    { "senti la musica", "slogan da club (senti la musica)" }, { "senti il ritmo", "slogan da club (senti il ritmo)" }, { "pista da ballo", "parola da club (pista da ballo)" },
+    { "il dj", "parola da club (il DJ)" }, { "la festa", "parola da club (la festa)" }, { "perdi il controllo", "slogan da club (perdi il controllo)" },
+    { "siamo una cosa sola", "slogan da club (siamo una cosa sola)" }, { "lasciati andare", "slogan da club (lasciati andare)" },
+};
+const TellPhrase tellsEs[] = {
+    { "no es solo ", "la frase hecha 'no es solo X'" }, { "no solo ", "la frase hecha 'no solo X sino Y'" },
+    { "sinfon", "palabra de repertorio (sinfon\xC3\xAD""a)" }, { "danza de", "imagen de repertorio (danza de)" }, { "abraza", "palabra de repertorio (abraza)" },
+    { "destino", "palabra de repertorio (destino)" }, { "eternidad", "palabra de repertorio (eternidad)" }, { "infinito", "palabra de repertorio (infinito)" },
+    { "susurros", "imagen de repertorio (susurros)" }, { "ecos de", "imagen de repertorio (ecos de)" }, { "en el coraz\xC3\xB3n de", "frase hecha (en el coraz\xC3\xB3n de)" },
+    { "ne\xC3\xB3n", "imagen de repertorio (ne\xC3\xB3n)" }, { "siente la m\xC3\xBAsica", "lema de club (siente la m\xC3\xBAsica)" }, { "siente el ritmo", "lema de club (siente el ritmo)" },
+    { "pista de baile", "palabra de club (pista de baile)" }, { "el dj", "palabra de club (el DJ)" }, { "la fiesta", "palabra de club (la fiesta)" },
+    { "pierde el control", "lema de club (pierde el control)" }, { "somos uno", "lema de club (somos uno)" },
+};
+const TellPhrase tellsPt[] = {
+    { "n\xC3\xA3o \xC3\xA9 s\xC3\xB3 ", "a frase feita 'n\xC3\xA3o \xC3\xA9 s\xC3\xB3 X'" }, { "n\xC3\xA3o s\xC3\xB3 ", "a frase feita 'n\xC3\xA3o s\xC3\xB3 X mas Y'" },
+    { "sinfonia", "palavra de repert\xC3\xB3rio (sinfonia)" }, { "dan\xC3\xA7""a de", "imagem de repert\xC3\xB3rio (dan\xC3\xA7""a de)" }, { "abra\xC3\xA7""a", "palavra de repert\xC3\xB3rio (abra\xC3\xA7""a)" },
+    { "destino", "palavra de repert\xC3\xB3rio (destino)" }, { "eternidade", "palavra de repert\xC3\xB3rio (eternidade)" }, { "infinito", "palavra de repert\xC3\xB3rio (infinito)" },
+    { "sussurros", "imagem de repert\xC3\xB3rio (sussurros)" }, { "ecos de", "imagem de repert\xC3\xB3rio (ecos de)" }, { "no cora\xC3\xA7\xC3\xA3o de", "frase feita (no cora\xC3\xA7\xC3\xA3o de)" },
+    { "neon", "imagem de repert\xC3\xB3rio (neon)" }, { "sinta a m\xC3\xBAsica", "lema de clube (sinta a m\xC3\xBAsica)" }, { "sente a m\xC3\xBAsica", "lema de clube (sente a m\xC3\xBAsica)" },
+    { "sinta o ritmo", "lema de clube (sinta o ritmo)" }, { "pista de dan\xC3\xA7""a", "palavra de clube (pista de dan\xC3\xA7""a)" }, { "o dj", "palavra de clube (o DJ)" },
+    { "a festa", "palavra de clube (a festa)" }, { "perde o controle", "lema de clube (perde o controle)" }, { "somos um", "lema de clube (somos um)" },
+};
+const TellPhrase tellsFr[] = {
+    { "pas seulement ", "la tournure 'pas seulement X'" }, { "n'est pas juste ", "la tournure 'ce n'est pas juste X'" },
+    { "symphonie", "mot de r\xC3\xA9pertoire (symphonie)" }, { "danse de", "image de r\xC3\xA9pertoire (danse de)" }, { "embrasse", "mot de r\xC3\xA9pertoire (embrasse)" },
+    { "destin", "mot de r\xC3\xA9pertoire (destin)" }, { "\xC3\xA9ternit", "mot de r\xC3\xA9pertoire (\xC3\xA9ternit\xC3\xA9)" }, { "infini", "mot de r\xC3\xA9pertoire (infini)" },
+    { "murmures", "image de r\xC3\xA9pertoire (murmures)" }, { "\xC3\xA9""chos de", "image de r\xC3\xA9pertoire (\xC3\xA9""chos de)" }, { "au c\xC5\x93ur de", "tournure toute faite (au c\xC5\x93ur de)" },
+    { "n\xC3\xA9on", "image de r\xC3\xA9pertoire (n\xC3\xA9on)" }, { "sens la musique", "slogan de club (sens la musique)" }, { "sens le rythme", "slogan de club (sens le rythme)" },
+    { "piste de danse", "mot de club (piste de danse)" }, { "le dj", "mot de club (le DJ)" }, { "la f\xC3\xAAte", "mot de club (la f\xC3\xAAte)" },
+    { "perds le contr\xC3\xB4le", "slogan de club (perds le contr\xC3\xB4le)" }, { "nous sommes un", "slogan de club (nous sommes un)" },
+};
+
+int wordsIn (const juce::String& s)
+{
+    juce::StringArray t; t.addTokens (s, " \t", ""); t.removeEmptyStrings();
+    return t.size();
+}
+
+/** la frase c'è come parola intera (o inizio di parola)? "party" non deve scattare su "departy", "neon" non su "neonato" */
+bool hasPhrase (const juce::String& line, const juce::String& phrase)
+{
+    int from = 0;
+    for (;;)
+    {
+        const int at = line.indexOf (from, phrase);
+        if (at < 0) return false;
+        const bool startOk = at == 0 || ! juce::CharacterFunctions::isLetter (line[at - 1]);
+        const int end = at + phrase.length();
+        const bool endsOnLetter = juce::CharacterFunctions::isLetter (phrase.getLastCharacter());
+        // la fine: se la frase finisce con una lettera, dopo può esserci solo una s, una e, o una desinenza corta
+        bool endOk = true;
+        if (endsOnLetter && end < line.length() && juce::CharacterFunctions::isLetter (line[end]))
+        {
+            int tail = 0; while (end + tail < line.length() && juce::CharacterFunctions::isLetter (line[end + tail])) ++tail;
+            endOk = tail <= 3;                                        // unfold-s, unfold-ing, embrace-d; non "neon-ato"
+        }
+        if (startOk && endOk) return true;
+        from = at + 1;
+    }
+}
+}
+
+std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int language, const juce::String& allowIn, bool metered)
+{
+    std::vector<Tell> out;
+    const auto allow = allowIn.toLowerCase();
+    juce::StringArray raw; raw.addLines (mainPart (textIn));
+    juce::StringArray lines;                               // senza tag, senza A:/B:, senza segni davanti
+    for (auto l : raw)
+    {
+        l = l.trim();
+        if (l.isEmpty()) continue;
+        juce::String clean; int depth = 0;
+        for (auto p = l.getCharPointer(); ! p.isEmpty(); ++p)
+        {
+            if (*p == '[') { ++depth; continue; }
+            if (*p == ']') { depth = juce::jmax (0, depth - 1); continue; }
+            if (depth == 0) clean << juce::String::charToString (*p);
+        }
+        clean = clean.trim();
+        if (clean.startsWithChar ('~')) clean = clean.substring (1).trim();
+        if (clean.startsWithIgnoreCase ("A:") || clean.startsWithIgnoreCase ("B:")) clean = clean.substring (2).trim();
+        lines.add (clean);
+    }
+    auto add = [&out] (int line, const juce::String& why)
+    {
+        for (auto& t : out) if (t.line == line) return;                // una ragione per riga basta
+        out.push_back ({ line, why });
+    };
+
+    const TellPhrase* table = tellsEn; int n = (int) (sizeof (tellsEn) / sizeof (tellsEn[0]));
+    if (language == 5)      { table = tellsIt; n = (int) (sizeof (tellsIt) / sizeof (tellsIt[0])); }
+    else if (language == 6) { table = tellsEs; n = (int) (sizeof (tellsEs) / sizeof (tellsEs[0])); }
+    else if (language == 2) { table = tellsPt; n = (int) (sizeof (tellsPt) / sizeof (tellsPt[0])); }
+    else if (language == 7) { table = tellsFr; n = (int) (sizeof (tellsFr) / sizeof (tellsFr[0])); }
+    else if (language == 3 || language == 4) n = 0;                    // giapponese e cinese: solo i controlli di forma
+
+    int similes = 0;
+    for (int i = 0; i < lines.size(); ++i)
+    {
+        const auto low = lines[i].toLowerCase();
+        for (int k = 0; k < n; ++k)
+        {
+            const auto ph = juce::String::fromUTF8 (table[k].text);
+            if (hasPhrase (low, ph.trim()) && ! allow.contains (ph.trim())) { add (i + 1, juce::String::fromUTF8 (table[k].why)); break; }
+        }
+        // una lineetta o un punto e virgola in mezzo alla riga
+        if (low.containsChar (0x2014) || low.containsChar (0x2013) || low.contains (" - ") || low.containsChar (';'))
+            add (i + 1, "a dash or a semicolon in the middle of the line: nobody talks like that");
+        if (language == 0 || language == 1)
+        {
+            // "not X, but Y" / "It's not X. It's Y."
+            const int notAt = low.indexOf ("not "), butAt = low.indexOf (", but ");
+            if (notAt >= 0 && butAt > notAt) add (i + 1, "the frame 'not X, but Y'");
+            if ((low.contains ("isn't ") || low.contains ("is not ") || low.contains ("ain't ")) && (low.contains (". it's ") || low.contains (", it's ") || low.contains (". it is ")))
+                add (i + 1, "the frame 'it isn't X, it's Y'");
+            // elenco di tre: "a, b, and c" / "a, b and c"
+            {
+                const int c1 = low.indexOfChar (','), c2 = c1 >= 0 ? low.indexOfChar (c1 + 1, ',') : -1;
+                const int andAt = c1 >= 0 ? low.indexOf (c1, " and ") : -1;
+                if (c1 >= 0 && andAt > c1 && (c2 > c1 || andAt - c1 < 24) && wordsIn (low.substring (0, c1)) <= 3 && wordsIn (low.substring (andAt + 5)) <= 3)
+                    add (i + 1, "a list of three");
+            }
+            if (hasPhrase (low, "like a") || hasPhrase (low, "like an") || hasPhrase (low, "as if")) { if (++similes > 1) add (i + 1, "a second simile: one in the whole script is the limit"); }
+            // l'ultima riga che tira le somme
+            if (i == lines.size() - 1 && lines.size() >= 3
+                && (low.startsWith ("and that's ") || low.startsWith ("and that is ") || low.startsWith ("in the end") || low.startsWith ("after all")
+                    || low.startsWith ("because in the end") || low.startsWith ("and maybe that") || low.startsWith ("that's all ") || low.startsWith ("that is all ")))
+                add (i + 1, "a last line that sums everything up");
+            // nomi astratti in fila
+            {
+                int abstracts = 0;
+                for (auto* w : { "love", "soul", "dream", "dreams", "energy", "freedom", "spirit", "passion", "desire", "hope", "darkness", "light", "truth", "pain" })
+                    if (hasPhrase (low, w) && ! allow.contains (w)) ++abstracts;
+                if (abstracts >= 3) add (i + 1, "abstract nouns in a row instead of things");
+            }
+        }
+    }
+    // righe tutte lunghe uguali (non in metrica: lì le lunghezze le decide la musica)
+    if (! metered && lines.size() >= 4 && language != 3 && language != 4)
+    {
+        int lo = 1000, hi = 0;
+        for (auto& l : lines) { const int w = wordsIn (l); lo = juce::jmin (lo, w); hi = juce::jmax (hi, w); }
+        if (hi - lo <= 1 && hi >= 4)
+        {
+            // si chiede di accorciarne una: la più lunga che non ha già un altro difetto
+            int pick = -1, best = 0;
+            for (int i = 1; i < lines.size(); ++i)
+            {
+                bool taken = false; for (auto& t : out) taken = taken || t.line == i + 1;
+                if (! taken && wordsIn (lines[i]) >= best) { best = wordsIn (lines[i]); pick = i; }
+            }
+            if (pick >= 0) add (pick + 1, "every line has the same length: make this one much shorter (two or three words)");
+        }
+    }
+    return out;
 }
 
 juce::String Writer::tidy (const juce::String& raw)
@@ -1323,6 +1656,7 @@ juce::String Writer::tidy (const juce::String& raw)
     {
         l = l.trim();
         if (l.isEmpty() || l.startsWithChar ('#')) continue;
+        if (l.length() >= 3 && l.containsOnly ("-")) { if (! out.contains ("---") && ! out.isEmpty()) out.add ("---"); continue; }      // sotto: le righe di ricambio
         while (l.startsWithChar ('*') || l.startsWithChar ('-') || l.startsWithChar ('>')) l = l.substring (1).trim();
         l = l.replace ("**", "").replace ("*", "");
         if (l.length() > 1 && (l.startsWithChar ('"') || l.startsWith (juce::String::fromUTF8 ("\xe2\x80\x9c")))) l = l.substring (1);

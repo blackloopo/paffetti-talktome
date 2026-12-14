@@ -61,6 +61,10 @@ namespace scale
     juce::StringArray keyNames();             // C, C#, D ...
     /** La nota della scala più vicina (scaleIndex >= 1). */
     float snap (float midi, int key, int scaleIndex) noexcept;
+    /** Quante note ha la scala in un'ottava (12 per PLAYED KEY e CHROMATIC). */
+    int size (int scaleIndex) noexcept;
+    /** La nota della scala che sta 'degrees' gradi sopra (o sotto, se negativo) quella più vicina a midi. */
+    float shiftDegrees (float midi, int key, int scaleIndex, int degrees) noexcept;
     inline float hzOf (float midi) noexcept   { return 440.0f * std::pow (2.0f, (midi - 69.0f) / 12.0f); }
     inline float midiOf (float hz) noexcept   { return 69.0f + 12.0f * std::log2 (juce::jmax (1.0f, hz) / 440.0f); }
 }

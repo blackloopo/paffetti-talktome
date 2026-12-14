@@ -29,7 +29,19 @@ struct PlaySettings
     float lock = 0.7f;              // quanto la nota resta ferma (0 = cantilena naturale spostata sulle note, 1 = nota fissa)
     float formant = 0.0f;           // timbro, in semitoni (0 = naturale)
     bool  melody = false;           // FLOW: le sillabe seguono la melodia caricata (note e ritmo), non la metrica
+    // 0.5.0
+    const char* stepsOverride = nullptr;  // un disegno al posto di quello della tabella (CUSTOM, chiusura piana); la stringa non viene mai liberata
+    float feelMs = 0.0f;            // FEEL: di quanti millisecondi le parole cadono dietro al beat
+    float human = 0.0f;             // HUMAN: 0 = esatto; su = tempi, livelli e intonazione si muovono come in una voce vera
+    int   harmony = 0;              // voci in più sotto quella principale (vedi harmonyNames)
+    float harmonyLevel = 0.45f;
+    bool  dub = false;              // DUB VERSION: parlano solo i colpi forti, il resto lo riempie l'eco
 };
+
+inline juce::StringArray harmonyNames()
+{
+    return { "HARMONY OFF", "3RD UP", "5TH UP", "3RD + 5TH", "OCTAVE DOWN", "OCTAVE UP", "OCTAVES" };
+}
 
 struct Transport
 {
@@ -48,6 +60,10 @@ public:
     const Take* getTake() const noexcept                 { return takePtr.load(); }
     /** La partitura (sillabe sulle note della melodia). Stesse regole del take: deve restare viva 2 secondi dopo la sostituzione. */
     void setScore (const SingScore* s) noexcept           { scorePtr.store (s); }
+    /** AD-LIB: un secondo take (esclamazioni, risposte) che si suona dai tasti da C5 in su, una frase per tasto,
+        sopra tutto il resto. Stesse regole del take: deve restare vivo 2 secondi dopo la sostituzione. */
+    void setAdlib (const Take* t) noexcept                { adlibPtr.store (t); }
+    const Take* getAdlib() const noexcept                 { return adlibPtr.load(); }
 
     /** out: 2 canali, già azzerati. */
     void process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const Transport&, const PlaySettings&);
@@ -56,12 +72,16 @@ public:
     /** Fa sentire un pezzo del take (una parola, una frase). */
     void auditionRegion (int startSample, int endSample) noexcept { audA.store (startSample); audB.store (endSample); auditionCmd.store (3); }
     bool isBusy() const noexcept                         { return busy.load(); }
+    /** Quanti campioni ha suonato finora: chi tiene in vita un take sostituito lo libera solo dopo che il motore
+        è andato avanti (se l'audio è fermo le voci non sfumano, e il take deve restare dov'è). */
+    juce::int64 processed() const noexcept               { return processedSamples.load(); }
 
     // per l'interfaccia
     std::atomic<float> playhead { -1.0f };               // posizione nel take (0..1) della voce più recente
     std::atomic<int>   flowStep { -1 };                  // passo corrente del disegno ritmico
 
     static constexpr int baseNote = 36;                  // C1: prima frase / prima parola
+    static constexpr int adlibNote = 84;                 // C5: prima frase del take AD-LIB
 
 private:
     struct Voice
@@ -84,10 +104,17 @@ private:
         int singNote = 60;                   // il tasto suonato (per PLAYED KEY)
         float curNote = -1000.0f;            // nota corrente, lisciata
         juce::uint32 rng = 12345;
+        // 0.5.0
+        bool say = false;                    // riga "detta" dentro un take misto: niente intonazione, niente allungamento
+        int harm = 0;                        // voce d'armonia: 1 terza sopra, 2 quinta sopra, 3 ottava sotto, 4 ottava sopra
+        float panL = 1.0f, panR = 1.0f;
+        float scoop = 0.0f;                  // HUMAN: la nota viene presa da sotto, di tanto (semitoni)
+        float drift = 0.0f, driftTarget = 0.0f, vibPhase = 0.0f;
+        double voicedSec = 0.0, driftLeft = 0.0;
     };
-    struct Unit { int start = 0, end = 0, anchor = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; };
+    struct Unit { int start = 0, end = 0, anchor = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; bool say = false; };
 
-    enum { kKey = 0, kFlow = 1, kAudition = 2 };
+    enum { kKey = 0, kFlow = 1, kAudition = 2, kAdlib = 3 };
     enum { maxVoices = 16, maxUnits = 1024, ringSize = 4096, ringMask = ringSize - 1 };
     struct SingPlan { float sv = 1, su = 1; int from = 0; bool liveNote = false; int note = 60; float noteSemis = 0; bool melody = false; };
 
@@ -106,12 +133,18 @@ private:
     void flowTrigger (const Take*, const PlaySettings&, const Transport&, int samplePos);
     void flowTriggerScore (const Take*, const PlaySettings&, const Transport&, int samplePos);
     double preBeatsFor (const Take*, const Unit&, const PlaySettings&, const Transport&, double gapBeats) const;
+    /** FEEL e HUMAN: di quanto (in battiti) la prossima parola cade spostata rispetto al suo passo. */
+    double flowShift (const PlaySettings&, const Transport&, bool accent, double gapBeats);
+    /** HARMONY: le voci in più, copiate da quella appena partita. */
+    void addHarmonies (Voice* mainVoice, const PlaySettings&);
     double beatAt (int samplePos) const noexcept          { return blockBeat0 + (double) samplePos * beatsPerSample; }
 
     double sr = 48000.0;
     std::atomic<const Take*> takePtr { nullptr };
     std::atomic<const SingScore*> scorePtr { nullptr };
+    std::atomic<const Take*> adlibPtr { nullptr };
     const Take* lastTake = nullptr;
+    const Take* lastAdlib = nullptr;
     Voice voices[maxVoices];
     float rings[maxVoices][ringSize] = {};
     PlaySettings rps;                        // le impostazioni del blocco in corso (lette mentre si suona)
@@ -119,6 +152,7 @@ private:
     juce::uint32 ageCounter = 0;
     std::atomic<int> auditionCmd { 0 }, audA { 0 }, audB { 0 };
     std::atomic<bool> busy { false };
+    std::atomic<juce::int64> processedSamples { 0 };
 
     // flow
     struct Flow
@@ -130,12 +164,15 @@ private:
         double pre = 0;              // di quanti battiti la prossima parola parte prima del suo passo (la consonante prima della vocale)
         const SingScore* score = nullptr;   // se c'è, si suona la partitura (MELODY)
         int ev = 0; double origin = 0; float melNote = 60.0f;
+        double shift = 0;            // FEEL + HUMAN: di quanto la prossima parola cade dopo (o prima) del suo passo
+        juce::uint32 rng = 0x9E3779B9u;
     } flow;
     StepClock clock;
     Unit units[maxUnits];
     int unitCount = 0;
     double freeBeat = 0, blockBeat0 = 0, beatsPerSample = 0, expectedBeat = 0;
     int lastPattern = -1, lastRate = -1, lastUnit = -1;
+    const char* lastSteps = nullptr;
     void resyncFlow (double nowBeat);
 };
 

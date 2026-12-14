@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.4.1
+TALKTOME  –  versione 0.5.0
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -44,6 +44,19 @@ IN TRE MOSSE
                ([whispering], [tired], [gradually building]...). Quelle che fanno un
                suono ([laughs], [sighs]...) diventano una fetta a sé, come una parola.
                Le righe che cominciano con A: e B: diventano un dialogo a due voci.
+               RIGA PER RIGA (0.5.0): metti il cursore su una riga, o selezionane alcune,
+               e premi in alto a destra del copione:
+                 SING ~    la riga è cantata: davanti compare il segno ~. Le righe
+                           segnate seguono STRETCH, TUNE e HARMONY; le altre restano
+                           parlate, al naturale. Strofa detta, ritornello cantato.
+                           Se nessuna riga è segnata, tutto segue la fascia SING come prima.
+                 WHISPER   la riga è sussurrata (mette [whispering] davanti).
+                 SAY       toglie i segni: la riga è detta e basta.
+               Su un take già registrato da quelle righe, SING e SAY valgono subito.
+               RIGHE DI RICAMBIO (0.5.0): con AI acceso, sotto una riga di tre trattini
+               (---) arrivano due righe in più, da scambiare con quelle sopra se ti
+               piacciono di più. Tutto quello che sta sotto i trattini non viene detto
+               e non costa crediti. Puoi usarla anche tu, per tenere da parte delle righe.
 3  THE VOICE   clic sulla casella A (o B) per scegliere la voce. MY VOICES = quelle del
                tuo account. VOICE LIBRARY = tutta la libreria di ElevenLabs (migliaia
                di voci): a sinistra 100 tipi di voce pronti. In testa il gruppo
@@ -61,7 +74,60 @@ IN TRE MOSSE
                INTENSITY: basso = voce ferma, alto = la voce si lascia andare.
                Premi TALK. Il take compare nella lista TAKES ed è già salvato come WAV
                48 kHz / 24 bit.
+               AD-LIB (0.5.0): le risposte dietro la voce principale (un sì, un mm, una
+               o due parole). Clic su AD-LIB > Record ad-libs: vengono scritte (da Claude
+               sul tuo pezzo, se AI è acceso; altrimenti sei pronte per stile e lingua) e
+               registrate come un secondo take. Costa crediti come un TALK corto, circa
+               cinquanta. Da quel momento i tasti da C5 in su suonano una esclamazione a
+               testa, sopra tutto il resto, in qualunque modalità; con TUNE acceso su una
+               scala vengono intonate anche loro. Con la voce B accesa le dice lei.
+               Nello stesso menu: usare come ad-lib il take selezionato, o toglierli.
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
+
+
+STYLE: GLI STILI DELL'ATLANTE DELLE VOCI  (novità della 0.5.0)
+La fascia STYLE, sotto la riga di stato, sceglie un modo intero di stare sul pezzo: come
+sono scritte le parole, su che metrica cadono, se sono dette o cantate, con che suono.
+I codici sono quelli dell'Atlante delle voci.
+  STYLE OFF      non imposta niente: TALKTOME si usa come prima.
+  AUTO           lo stile lo sceglie il plugin dal pezzo, al prossimo WRITE: dalle note
+                 che hai scritto in TRACK, dal tempo del progetto, dalla lingua, dalla
+                 melodia se c'è. Con AI acceso sceglie Claude e dice perché; con AI
+                 spento sceglie il plugin dalle parole delle tue note. Finché il pezzo
+                 resta lo stesso la scelta non cambia, e i comandi non vengono ritoccati.
+  Nel plugin        Nell'Atlante
+  P1 COLD TALK      Parlato freddo europeo: piatto e vicino, una riga asciutta e poi
+                    una battuta di niente
+  P2 PREACHER       Il predicatore e il padrone di casa: una riga, un silenzio, una risposta
+  P3 LAZY FLOW      Parlato-cantato deep: basso e in ritardo, mezzo parlato e mezzo rappato
+  P4 MURMUR         Mormorato Detroit: una voce trovata su un nastro
+  C1 HOOK           Cantato pop caldo: una riga corta da canticchiare, con una terza sopra
+  C2 SOUL           Cantato black spirituale: una voce che testimonia, terza e quinta dietro
+  C3 FUNK           Funk a strati: spinto, giocato, un'ottava sotto e un falsetto sopra
+  C4 BREATH         Soffiato a pezzi: frammenti che si sciolgono uno nell'altro
+  D1 DUB VOICE      Voce da sound system: cantilena sul levare, dentro un'eco lunga
+  D2 ONE WORD       La parola sola: lontana, che gira nell'eco
+  R1 JAZZ RAP       Rap jazz, da conversazione: una battuta boom bap, un filo dietro al beat
+  R2 RHYME CHAIN    Rap a incastro: fitto e piatto, le rime scavalcano la battuta
+Dove l'Atlante dice che uno stile in una lingua va preso con cautela (per esempio il
+predicatore in italiano, che fa subito comizio), la fascia STYLE lo scrive, e lo sa anche
+Claude quando scrive.
+Scegliere uno stile imposta: FLOW, la metrica, WORD / PHRASE / SYLLABLE, SWING, GATE,
+ACCENT, FLUID, FEEL, HUMAN, STRETCH, TUNE (con scala e LOCK), HARMONY, CHANT, METER, il
+CHARACTER, il tono, l'intensità e il tipo di testo. La riga di stato dice che cosa è
+cambiato; nella fascia leggi che cos'è lo stile e che tipo di voce gli sta bene.
+La tonalità (KEY) resta quella che hai messo tu: mettila sulla tonalità del pezzo.
+Tutti i comandi restano tuoi: dopo lo stile li regoli a mano come sempre.
+  UNDO        rimette ogni comando com'era prima dello stile. Se ne provi tre di fila,
+              torna a com'era prima del primo.
+  KEEP MINE   acceso = uno stile non tocca i comandi che hai regolato a mano (e la riga
+              di stato dice quali ha lasciato stare).
+  MY WORDS    il tuo quaderno: parole, nomi, posti, modi di dire tuoi, uno per riga, in
+              qualunque lingua. Con AI acceso Claude ne usa due o tre dove stanno bene;
+              con AI spento ogni tanto una tua riga intera (due parole o più) prende il
+              posto di una riga del testo. Resta sul computer, per tutti i progetti.
+Con uno stile scelto lo scrittore scrive in quel registro: per ogni stile c'è scritto
+chi parla, di cosa, come sono fatte le righe. Negli stili rap chiede anche le rime.
 
 
 SUONARLO DALLA TASTIERA (come il Simpler di Live)
@@ -104,6 +170,14 @@ Scegli la metrica con le frecce (clic sul nome = elenco completo):
   STRAIGHT 8, ON THE FOUR, OFFBEAT, SIXTEENS, TRESILLO, CLAVE, PREACHER, SYNCOPATED,
   TRIPLET, TRIPLET SWAY, DOTTED, TWO-STEP, CHANT, JACK, ROLLING, BURST, BACKBEAT,
   HALF TIME, THE ONE          un disegno ritmico fisso: una parola per ogni pallino
+  COLD TALK, LAZY FLOW, HOOK, MANTRA, FUNK PUSH, ONE DROP, BOOM BAP, RHYME CHAIN
+                              (0.5.0) le metriche dell'Atlante, una per stile
+  CUSTOM                      (0.5.0) la tua. Clic sul riquadro dei pallini: parti da una
+                              copia della metrica che stai ascoltando o da una battuta
+                              vuota, poi clicchi i punti: un clic = un colpo, un altro =
+                              colpo forte, un altro = niente. Una o due battute.
+                              Dallo stesso menu, con AI acceso: Ask Claude for a pattern,
+                              e la metrica te la scrive Claude sul pezzo.
 WORD / PHRASE / SYLLABLE (sopra la forma d'onda)  un pallino = una parola, una frase
           intera (THE ONE + PHRASE = una frase sull'uno di ogni battuta) oppure una
           sillaba (le parole lunghe si spezzano sul ritmo: è il modo più "cantato")
@@ -116,6 +190,24 @@ WHOLE WORDS  acceso = ogni parola si sente fino in fondo e la successiva aspetta
 SWING, GATE (quanto dura ogni parola: al massimo = intera), ACCENT (differenza fra i
 pallini grandi e i piccoli)
 Per le metriche a tempo funzionano bene lo stile CHANT e le frasi con parole corte.
+
+Nuovi nella 0.5.0:
+FEEL      di quanto le parole cadono dietro al beat, da 0 (ON IT, sulla griglia) a 40
+          millisecondi. Tra 15 e 25 la voce si siede sul groove invece di corrergli dietro.
+HUMAN     a zero è tutto esatto. Alzandolo ogni parola cade un po' prima o un po' dopo
+          (mai più di 13 millisecondi) e un po' più forte o più piano; le note cantate
+          vengono prese da sotto, non stanno mai del tutto ferme e, se durano, prendono
+          un filo di vibrato. Nei plugin nuovi parte al 25%. La stessa frase esce sempre
+          uguale: quello che senti è quello che trascini in Live.
+DUB       DUB VERSION: parlano solo i colpi forti della metrica (i pallini grandi), ogni
+          parola rimasta suona fino in fondo, il resto del testo passa in silenzio e l'eco
+          riempie i vuoti (sale da solo finché DUB è acceso, anche con ECHO a zero).
+          Quali parole restano dipende dalla metrica: cambiala e cambiano i frammenti.
+SOFT END  chiusura piana. In italiano, spagnolo e brasiliano le parole finiscono quasi
+          sempre su una sillaba debole: con SOFT END acceso, la lingua giusta e SYLLABLE,
+          ogni battuta che chiude su un colpo forte prende un colpo debole in più (il
+          pallino azzurro), e la riga può finire come finisce la lingua. METER conta
+          anche quella sillaba. Nelle altre lingue non fa niente.
 
 
 SING: LE PAROLE DENTRO LA MUSICA  (novità della 0.4.0)
@@ -141,6 +233,12 @@ TUNE      la voce viene intonata.
                   la nota né la velocità.
           Con TUNE o MELODY accesi, sulla forma d'onda compare la linea azzurra
           dell'intonazione della voce; i puntini azzurri in basso sono le sillabe.
+HARMONY   (0.5.0) altre voci sotto quella principale, costruite dallo stesso take:
+          3RD UP (una terza sopra), 5TH UP (una quinta), 3RD + 5TH, OCTAVE DOWN,
+          OCTAVE UP, OCTAVES. Stanno un po' di lato e partono un filo dopo. La manopola
+          VOICES dice quanto si sentono. La terza e la quinta restano in tonalità: per
+          questo la terza vuole TUNE acceso su una scala (non PLAYED KEY), la quinta
+          almeno TUNE o MELODY; le ottave funzionano sempre.
 METER     WRITE conta le sillabe. Con una melodia caricata: una riga per ogni frase
           della melodia, una sillaba per ogni nota. Senza melodia: tante sillabe quanti
           pallini ha una battuta della metrica scelta. Dopo WRITE la riga in alto dice
@@ -177,6 +275,11 @@ MELODY    canticchi una melodia, e la voce di TALKTOME la canta con le sue parol
           6. Per un testo fatto su misura: accendi METER, premi WRITE e poi TALK.
           Con TUNE acceso su una scala, anche le note della melodia vengono agganciate
           alla tonalità. La melodia viene salvata nel set di Live.
+          NOTE TROPPO LUNGHE (0.5.0): una vocale parlata dura poco, e si può tenere
+          fino a un certo punto: oltre otto volte la sua durata si sente che è ferma. Se
+          nella melodia ci sono note più lunghe di così per le sillabe di questo take, il
+          plugin lo scrive in arancione sopra la fascia SING: prova un altro FIT, o
+          riscrivi con METER (Claude mette le vocali aperte sulle note lunghe).
 
 Cose da sapere
 - La melodia entra come file registrato: uno strumento non può ascoltare il microfono
@@ -189,6 +292,10 @@ Cose da sapere
 - Riconoscimento della melodia: funziona meglio con note staccate. Un "mmm" continuo
   non separa due note uguali di fila; sopra il DO acuto (circa 500 Hz) è meno sicuro.
   Guarda sempre le note nel riquadro: se una è di troppo, toglila come al punto 5.
+- HARMONY: le voci in più hanno lo stesso timbro della principale. Suonano come la
+  stessa persona che si raddoppia, non come un coro di persone diverse.
+- Il rap (R1, R2): una voce generata non rappa, legge. Il plugin mette le sue sillabe
+  sulla battuta, dietro al beat, ma il flow di un rapper vero non c'è.
 
 
 CHARACTER
@@ -209,6 +316,9 @@ Trascina il tasto verde DRAG TO LIVE su una traccia audio.
 Puoi anche trascinare un tuo WAV dentro la finestra di TALKTOME: lo taglia a pezzi e lo
 puoi suonare e mettere a tempo come un take. (Se lo lasci sul riquadro della melodia,
 nella fascia SING, viene letto come melodia canticchiata.)
+È anche la strada più diretta perché non sembri generato: una voce vera, la tua o di
+qualcuno che conosci, registrata con il telefono. Tutto il resto del plugin (metriche,
+FEEL, HUMAN, STRETCH, TUNE, HARMONY, DUB, CHARACTER) funziona su quel file come su un take.
 
 
 SCRITTORE AI: I TESTI LI SCRIVE CLAUDE  (facoltativo; rifatto nella 0.4.1)
@@ -249,10 +359,34 @@ METER acceso: Claude conta le sillabe riga per riga. Il plugin le riconta e, se 
 è sbagliata, gliela rimanda una volta da correggere. La riga in alto ti dice le sillabe
 ottenute e quelle volute. Caricare una melodia accende METER da solo.
 
+NON DEVE SEMBRARE GENERATO  (0.5.0)
+A Claude arriva anche la regola: il testo deve sembrare la registrazione di una persona
+vera che qualcuno ha campionato. Niente "non è X, ma Y", niente elenchi di tre, niente
+lineette e punti e virgola, niente ultima riga che tira le somme, niente parole di
+repertorio (tapestry, symphony, neon, whispers...), niente righe tutte lunghe uguali.
+Dopo che Claude ha scritto, il plugin rilegge il testo per conto suo, senza chiedere a
+nessuno: se trova una di queste cose, o uno slogan da club, rimanda a Claude solo quelle
+righe, una volta, insieme a quelle fuori metrica. La riga di stato dice quante ne ha
+fatte riscrivere. Quello che hai scritto tu in TRACK o in MY WORDS non viene mai
+considerato un difetto: se una frase la vuoi, scrivila lì e resta.
+Il controllo conosce un elenco di segni, in inglese, italiano, spagnolo, portoghese e
+francese: toglie i più riconoscibili, non può garantire tutto. L'ultima parola è la tua:
+il copione si corregge a mano prima di TALK.
+LE SILLABE NELLE ALTRE LINGUE (0.5.0): in italiano, spagnolo e brasiliano il conto tiene
+conto della sinalefe (la vocale che chiude una parola e quella che apre la successiva
+stanno nella stessa sillaba: "la mia anima" fa quattro); in francese la e muta in fondo
+non conta e gli iati sì (po-ète, cré-er); in giapponese si contano le more, e a Claude
+viene chiesto di scrivere le righe in kana perché il conto sia esatto. A Claude vengono
+dette le stesse regole, così conta come conta il plugin.
+
 QUANTO COSTA
 Claude Sonnet 5.5 costa 2 dollari per milione di token letti e 10 per milione di token
 scritti. Stima (non misurata sul tuo account): un testo normale sta sotto il centesimo;
 con METER, dove Claude ragiona di più e a volte riscrive, da due a sette centesimi.
+Nella 0.5.0 ci sono tre richieste in più, tutte piccole (stima: sotto il centesimo
+l'una): la scelta dello stile con AUTO (solo quando cambiano le note sul pezzo, il tempo
+o la lingua), il ritorno delle righe che suonano scritte (solo se ce ne sono), e le
+esclamazioni o la metrica quando le chiedi tu.
 Il numero vero di token di ogni richiesta è nel LOG di SETUP, e la spesa nella Console
 alla voce Usage.
 
@@ -273,6 +407,13 @@ della parola, consonante compresa. Nel parlato tutto legato (senza pause) un con
 può cadere qualche centesimo prima o dopo: se una fetta non ti convince, in CLASSIC o
 1-SHOT puoi sempre ritagliare a mano con le due maniglie azzurre.
 I take fatti con la versione 0.1.0 restano validi: per avere i tagli nuovi rigenerali.
+
+
+I PROGETTI DI PRIMA  (0.5.0)
+Un set salvato con la 0.4.1 si riapre e suona com'era: FEEL e HUMAN restano a zero,
+SOFT END spento, nessuno stile scelto, la metrica è quella salvata. La finestra è più
+alta di 42 punti (la fascia STYLE). Solo se avevi automatizzato da Live il parametro
+Flow Pattern, quell'automazione va ridisegnata: l'elenco delle metriche è più lungo.
 
 
 SE QUALCOSA NON VA

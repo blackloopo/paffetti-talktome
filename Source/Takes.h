@@ -24,6 +24,7 @@ struct Word
     bool sentenceEnd = false;        // dopo la parola c'è . ! ? …
     bool clauseEnd   = false;        // dopo la parola c'è , ; : —
     juce::String text;
+    int line = 0;                    // a quale riga del copione appartiene (0 = la prima riga detta)
 };
 
 struct Phrase { int firstWord = 0, lastWord = 0; int start = 0, end = 0; };
@@ -43,6 +44,19 @@ struct Take : public juce::ReferenceCountedObject
     PitchMap::Ptr pitch;                  // altezza della voce, periodi, sillabe (vedi Sing.h); calcolata prima di suonare
     juce::File file;                      // WAV su disco
     juce::int64 createdMs = 0;
+    /** Righe cantate (segnate con ~ nel copione): una voce per riga detta, 1 = cantata. Se almeno una riga è segnata,
+        il take è "misto": le righe segnate seguono STRETCH e TUNE, le altre restano parlate, al naturale. */
+    std::vector<unsigned char> lineSung;
+    bool adlib = false;                   // take di esclamazioni (AD-LIB), da suonare da C5 in su
+
+    bool mixed() const noexcept           { for (auto s : lineSung) if (s != 0) return true; return false; }
+    /** In un take misto: questa parola sta su una riga detta (non cantata)? */
+    bool wordIsSaid (int w) const noexcept
+    {
+        if (w < 0 || w >= (int) words.size() || lineSung.empty()) return false;
+        const int l = words[(size_t) w].line;
+        return mixed() && (l < 0 || l >= (int) lineSung.size() || lineSung[(size_t) l] == 0);
+    }
 
     int  length() const noexcept          { return audio.getNumSamples(); }
     double seconds() const noexcept       { return length() / sampleRate; }
@@ -89,6 +103,9 @@ std::vector<Word> wordsFromEnergy (const juce::AudioBuffer<float>& mono, double 
 void snapWordsToValleys (std::vector<Word>&, const juce::AudioBuffer<float>& mono, double sampleRate);
 /** Toglie i tag [fra parentesi] e i prefissi "A:" / "B:" dal testo. */
 juce::String stripTags (const juce::String& text);
+/** Dice a ogni parola del take su quale riga del copione sta. lines = le righe dette, in ordine, senza segni davanti.
+    Si va a lettere contate (non a parole): regge anche quando le parole sono state unite o spezzate in modo diverso. */
+void assignLines (Take&, const juce::StringArray& lines);
 
 /** Costruisce un take pronto: decodifica, 48 kHz, taglio dei silenzi, livello, parole. */
 Take::Ptr buildTake (const juce::MemoryBlock& audioData, const juce::String& formatHint,

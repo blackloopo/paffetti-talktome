@@ -484,6 +484,28 @@ namespace scale
         }
         return (float) bestNote;
     }
+
+    int size (int scaleIndex) noexcept
+    {
+        const int mask = masks[juce::jlimit (0, (int) (sizeof (masks) / sizeof (masks[0])) - 1, scaleIndex)];
+        int c = 0;
+        for (int i = 0; i < 12; ++i) c += (mask >> i) & 1;
+        return c;
+    }
+
+    float shiftDegrees (float midi, int key, int scaleIndex, int degrees) noexcept
+    {
+        const int mask = masks[juce::jlimit (1, (int) (sizeof (masks) / sizeof (masks[0])) - 1, scaleIndex)];
+        int note = (int) snap (midi, key, scaleIndex);
+        const int dir = degrees >= 0 ? 1 : -1;
+        int left = std::abs (degrees);
+        for (int guard = 0; left > 0 && guard < 96; ++guard)
+        {
+            note += dir;
+            if (((mask >> (((note - key) % 12 + 12) % 12)) & 1) != 0) --left;
+        }
+        return (float) note;
+    }
 }
 
 //======================================================================================
@@ -595,15 +617,69 @@ static int romanceWord (const juce::String& raw, bool french, bool portuguese)
             ++j;
         }
         // "qu" e "gu" davanti a vocale: la u non conta
-        count += french ? 1 : juce::jmax (1, strong);
+        if (french)
+        {
+            // un gruppo di vocali è una sillaba sola (eau, oui, nuit), tranne dove c'è uno iato segnato da un accento
+            // o da una dieresi: cré-é, po-ète, thé-âtre, na-ïf, no-ël
+            int add = 1;
+            for (int q = i + 1; q < j; ++q)
+            {
+                const auto a = w[q - 1], b = w[q];
+                const bool marked = a == 0x00E9 || a == 0x00E8 || b == 0x00E9 || b == 0x00E8 || b == 0x00EF || b == 0x00EB;
+                const bool muteE = a == 0x00E9 && b == 'e' && (q == n - 1 || (q == n - 2 && w[n - 1] == 's'));      // "ée" in fondo: la e non si sente
+                if (marked && ! muteE) ++add;
+            }
+            count += add;
+        }
+        else count += juce::jmax (1, strong);
         i = j;
     }
     if (french && count > 1)
     {
-        if (w.endsWith ("es") || w.endsWith ("e")) --count;
-        else if (w.endsWith ("ent") && n > 4) --count;
+        // la e muta in fondo (anche con la s del plurale): non è una sillaba, se è lei da sola a fare il gruppo
+        const int k = w.endsWith ("es") ? n - 2 : (w.endsWith ("e") ? n - 1 : -1);
+        if (k >= 1)
+        {
+            const auto prev = w[k - 1];
+            const bool afterQu = prev == 'u' && k >= 2 && (w[k - 2] == 'q' || w[k - 2] == 'g');      // musique, langue
+            if (! isVowelAny (prev) || afterQu) --count;
+        }
+        else if (w.endsWith ("ent") && n > 4)
+        {
+            // "-ent" tace solo nei verbi (ils parlent); nei nomi, negli aggettivi e negli avverbi si sente (moment, souvent)
+            static const juce::StringArray verbsInMent { "aiment", "dorment", "ferment", "fument", "forment", "calment", "nomment", "riment", "arment",
+                                                         "charment", "expriment", "allument", "consomment", "estiment", "animent", "enferment" };
+            static const juce::StringArray notVerbs { "souvent", "content", "absent", "argent", "accident", "violent", "urgent", "patient", "talent",
+                                                      "parent", "client", "serpent", "couvent", "agent", "ardent", "innocent", "torrent", "continent",
+                                                      "occident", "orient", "excellent", "apparent", "transparent", "prudent", "silent", "accent", "moment" };
+            const bool said = (w.endsWith ("ment") && ! verbsInMent.contains (w)) || notVerbs.contains (w)
+                              || w.endsWith (juce::String::fromUTF8 ("r\xC3\xA9""cent")) || w.endsWith (juce::String::fromUTF8 ("pr\xC3\xA9sent"))
+                              || w.endsWith (juce::String::fromUTF8 ("diff\xC3\xA9rent")) || w.endsWith (juce::String::fromUTF8 ("\xC3\xA9vident"))
+                              || w.endsWith (juce::String::fromUTF8 ("fr\xC3\xA9quent"));
+            if (! said) --count;
+        }
     }
     return juce::jmax (n > 0 ? 1 : 0, count);
+}
+
+/** Sinalefe (italiano, spagnolo, portoghese): la vocale che chiude una parola e quella che apre la successiva
+    stanno nella stessa sillaba, se in mezzo non c'è un segno di punteggiatura. */
+static bool startsWithVowelSound (const juce::String& w)
+{
+    if (w.isEmpty()) return false;
+    const auto c = juce::CharacterFunctions::toLowerCase (w[0]);
+    if (c == 'h') return w.length() > 1 && isVowelAny (w[1]);          // la h non si sente: ho, hai, la hora
+    if (c == 'y') return w.length() == 1 || ! isVowelAny (w[1]);       // "y" da sola è una vocale; in "yo", "ya" è una consonante
+    return isVowelAny (c);
+}
+static bool endsWithSoftVowel (const juce::String& w)
+{
+    if (w.isEmpty()) return false;
+    const auto c = juce::CharacterFunctions::toLowerCase (w.getLastCharacter());
+    static const juce::String stressed = juce::String::fromUTF8 ("\xC3\xA0\xC3\xA8\xC3\xA9\xC3\xAC\xC3\xB2\xC3\xB9\xC3\xA1\xC3\xAD\xC3\xB3\xC3\xBA\xC3\xA3\xC3\xB5");
+    if (stressed.containsChar (c)) return false;                       // città, perché, está: la vocale accentata resta a sé
+    if (c == 'y') return w.length() == 1;                              // soy, hoy, muy: la y finale non si lega; "y" da sola sì
+    return isVowelAny (c);
 }
 
 int maxSyllablesOfWord (const juce::String& word)
@@ -627,10 +703,17 @@ int countSyllables (const juce::String& text, int language)
 {
     int total = 0, depth = 0;
     juce::String cur;
+    const bool sinalefe = language == 2 || language == 5 || language == 6;
+    bool prevSoft = false;                                 // la parola prima finisce con una vocale non accentata, e non c'è stata una pausa
     auto flush = [&]
     {
         if (cur.isEmpty()) return;
-        if (language == 2 || language == 5 || language == 6) total += romanceWord (cur, false, language == 2);
+        if (sinalefe)
+        {
+            total += romanceWord (cur, false, language == 2);
+            if (prevSoft && startsWithVowelSound (cur) && total > 1) --total;       // le due vocali fanno una sillaba sola
+            prevSoft = endsWithSoftVowel (cur);
+        }
         else if (language == 7) total += romanceWord (cur, true, false);
         else total += englishWord (cur);
         cur.clear();
@@ -645,7 +728,11 @@ int countSyllables (const juce::String& text, int language)
         else if (isKana (c))              { flush(); total += isSmallKana (c) ? 0 : 1; }
         else if (isHangul (c))            { flush(); total += 1; }
         else if (juce::CharacterFunctions::isLetterOrDigit (c) || c == '\'' || c == 0x2019 || (c > 0x7f && c < 0x2000)) cur << juce::String::charToString (c);
-        else flush();
+        else
+        {
+            flush();
+            if (! juce::CharacterFunctions::isWhitespace (c) && c != '~') prevSoft = false;      // una virgola, un punto: la voce si ferma, niente sinalefe
+        }
     }
     flush();
     return total;

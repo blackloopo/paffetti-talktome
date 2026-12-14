@@ -233,7 +233,24 @@ class H(BaseHTTPRequestHandler):
                                        "usage": {"input_tokens": 900, "output_tokens": mt}})
             user = body.get('messages', [{}])[0].get('content', '')
             m = re.search(r'Word: (.*)', user); w = m.group(1).strip() if m else 'it'
+            spare = "\n---\nLeave the door on the latch.\nCount the stairs again." if 'three hyphens' in user else ""
             if 'Reply with the single word' in user: text = "ready"
+            elif 'CHOOSE THE STYLE' in user:
+                # AUTO: la scelta dello stile (due righe: codice e perché)
+                if 'nochoice' in user: text = "I would rather not say."
+                elif 'gospel' in user.lower(): text = "C2\nGospel chords and a slow tempo ask for a sung testimony."
+                else: text = "P3\nLate night and a deep groove: low talk fits."
+            elif 'WRITE THE PATTERN' in user:
+                text = "Here it is:\nX..x..x.X.x.....\n..x.X.....x.X..."
+            elif 'WRITE THE AD-LIBS' in user:
+                text = "1. Mm-hm\n2. Say it.\n3. The stairs.\n4. Yeah.\n5. Still wet.\n6. Go on."
+            elif 'read like generated text' in user:
+                # la correzione: le righe che suonavano scritte da una macchina, dette come le direbbe una persona
+                text = "[low, unhurried] The city keeps the lights on.\nA street, then the river.\nKeys on the table.\nWe wait." + spare
+            elif 'Word: tapestrytest' in user:
+                text = "[low, unhurried] The city is a tapestry of neon.\nNot a street, but a river.\nKeys on the table.\nWe wait." + spare
+            elif 'RHYME: this is rap' in user:
+                text = "[warm, close to the microphone] Corner store light, I count what I owe.\nRain on the glass, taking it slow.\nKeys in my coat, the bus on the hour.\nBread and a paper, no sugar, no flour."
             elif 'miss the metre' in user:
                 # la correzione: le righe adesso hanno le sillabe giuste (8, 6, 8, 5)
                 text = "[low, unhurried] I came to talk about the night.\nJust nod if you heard me.\nI'm not asking you to believe.\nHold the night for four."
@@ -241,9 +258,9 @@ class H(BaseHTTPRequestHandler):
                 # prima stesura: la seconda riga ha una sillaba di troppo
                 text = "[low, unhurried] I came to talk about the night.\nJust nod if you really heard me.\nI'm not asking you to believe.\nHold the night for four."
             elif 'THE TRACK, in the producer' in user:
-                text = f"[low, unhurried] The first tram knows your name.\nKeys in the door, the street still wet.\n{w} waits on the stairs."
+                text = f"[low, unhurried] The first tram knows your name.\nKeys in the door, the street still wet.\n{w} waits on the stairs." + spare
             else:
-                text = f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave the light on.\""
+                text = f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave the light on.\"" + spare
             return self.send(200, {"type": "message", "role": "assistant", "model": body.get('model'), "content": [tb, {"type": "text", "text": text}],
                                    "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": think + 60}})
 

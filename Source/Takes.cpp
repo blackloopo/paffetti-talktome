@@ -81,12 +81,20 @@ juce::var Take::toJson() const
             auto* wo = new juce::DynamicObject();
             wo->setProperty ("s", w.start); wo->setProperty ("e", w.end); wo->setProperty ("a", w.anchor); wo->setProperty ("t", w.text);
             wo->setProperty ("f", (w.sentenceEnd ? 1 : 0) | (w.clauseEnd ? 2 : 0) | (w.clear ? 4 : 0));
+            if (w.line != 0) wo->setProperty ("l", w.line);
             ws.add (juce::var (wo));
         }
         return ws;
     };
     o->setProperty ("words", pack (words));
     if (! autoWords.empty()) o->setProperty ("autoWords", pack (autoWords));
+    if (mixed())
+    {
+        juce::String sung;
+        for (auto v : lineSung) sung << (v != 0 ? "1" : "0");
+        o->setProperty ("sung", sung);
+    }
+    if (adlib) o->setProperty ("adlib", true);
     return juce::var (o);
 }
 
@@ -106,11 +114,56 @@ void Take::fromJson (const juce::var& v)
                 Word w; w.start = (int) wv["s"]; w.end = (int) wv["e"]; w.text = wv["t"].toString();
                 const int f = (int) wv["f"]; w.sentenceEnd = (f & 1) != 0; w.clauseEnd = (f & 2) != 0; w.clear = (f & 4) != 0;
                 w.anchor = wv.hasProperty ("a") ? juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), (int) wv["a"]) : -1;
+                w.line = wv.hasProperty ("l") ? juce::jmax (0, (int) wv["l"]) : 0;
                 if (w.end > w.start) dst.push_back (w);
             }
     };
     unpack (v["words"], words);
     unpack (v["autoWords"], autoWords);
+    lineSung.clear();
+    { const auto sung = v["sung"].toString(); for (int i = 0; i < sung.length(); ++i) lineSung.push_back (sung[i] == '1' ? 1 : 0); }
+    adlib = (bool) v["adlib"];
+}
+
+//======================================================================================
+// A QUALE RIGA APPARTIENE OGNI PAROLA
+// Le parole del take e le righe del copione si accoppiano contando le lettere (e i caratteri giapponesi / cinesi):
+// la parola sta sulla riga in cui cade la sua prima lettera. I suoni dei tag ("(laughs)") restano sulla riga in corso.
+//======================================================================================
+static int lettersIn (const juce::String& s)
+{
+    int n = 0, depth = 0;
+    for (auto p = s.getCharPointer(); ! p.isEmpty(); ++p)
+    {
+        const auto c = *p;
+        if (c == '[') { ++depth; continue; }
+        if (c == ']') { depth = juce::jmax (0, depth - 1); continue; }
+        if (depth == 0 && isWordChar (c)) ++n;
+    }
+    return n;
+}
+
+void assignLines (Take& t, const juce::StringArray& lines)
+{
+    for (auto& w : t.words) w.line = 0;
+    if (lines.size() < 2 || t.words.empty()) return;
+    std::vector<int> upTo;                      // lettere fino alla fine di ogni riga
+    int total = 0;
+    for (auto& l : lines) { total += lettersIn (l); upTo.push_back (total); }
+    if (total <= 0) return;
+    int wordLetters = 0;
+    for (auto& w : t.words) if (! w.text.startsWithChar ('(')) wordLetters += lettersIn (w.text);
+    // se il take ha perso o aggiunto qualche lettera rispetto al testo, si va in proporzione
+    const double k = wordLetters > 0 ? (double) total / (double) wordLetters : 1.0;
+    int seen = 0, line = 0;
+    for (auto& w : t.words)
+    {
+        const bool sound = w.text.startsWithChar ('(');
+        const double at = ((double) seen + 0.5) * k;          // dove cade la prima lettera della parola
+        if (! sound) while (line + 1 < (int) upTo.size() && at >= (double) upTo[(size_t) line]) ++line;
+        w.line = line;
+        if (! sound) seen += lettersIn (w.text);
+    }
 }
 
 //======================================================================================

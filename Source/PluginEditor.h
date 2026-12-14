@@ -167,16 +167,23 @@ private:
     double dragViewStart = 0;
 };
 
-/** Disegno della metrica: un punto per passo. */
-class PatternView : public juce::Component
+/** Disegno della metrica: un punto per passo. Con CUSTOM i punti si cliccano (colpo, colpo forte, niente);
+    un clic sulle altre metriche apre il menu per farne una propria o farsela scrivere da Claude. */
+class PatternView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit PatternView (TalkProcessor& p) : proc (p) {}
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
     void update();
+    /** Per le prove: un clic sul passo k della battuta bar. */
+    void testClick (int bar, int k);
 private:
+    void layout (int len, int perBar, float& padX, float& top, float& rowH, float& cw) const;
+    void clickStep (int index);
     TalkProcessor& proc;
     int shownPattern = -1, shownStep = -2;
+    juce::String shownSteps;
 };
 
 /** La melodia riconosciuta, disegnata nota per nota; ci si trascina sopra il file canticchiato. */
@@ -278,18 +285,22 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-/** Il pezzo raccontato a parole: lo scrittore AI ci scrive sopra. */
+/** Un foglio da scrivere a parole proprie. kind 0 = THE TRACK (il pezzo raccontato: resta nel progetto);
+    kind 1 = MY WORDS (il quaderno: parole, nomi e modi di dire dell'utente, valgono in tutti i progetti). */
 class TrackPanel : public juce::Component
 {
 public:
-    explicit TrackPanel (TalkProcessor&);
+    explicit TrackPanel (TalkProcessor&, int kind = 0);
     void open();
     void paint (juce::Graphics&) override;
     void resized() override;
     std::function<void()> onClose;
     void testType (const juce::String& t)        { ed.setText (t, true); }
+    void testClose()                             { closeBtn.onClick(); }
 private:
+    juce::String& target() const;
     TalkProcessor& proc;
+    const int kind;
     juce::TextEditor ed;
     juce::TextButton closeBtn { "CLOSE" }, clearBtn { "CLEAR" };
 };
@@ -311,11 +322,15 @@ public:
     void filesDropped (const juce::StringArray&, int, int) override;
     void fileDragMove (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
-    /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup */
+    /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup, 5 track, 6 my words */
     void testOpen (int which);
     ui::SetupPanel& testSetup()   { return setup; }
     ui::TrackPanel& testTrack()   { return track; }
+    ui::TrackPanel& testWords()   { return words; }
+    ui::PatternView& testPattern(){ return patView; }
     juce::String testHitB();
+    /** per le prove: mette il cursore del copione sulla riga data e preme SAY (0), WHISPER (1) o SING (2) */
+    void testMarkLine (int line, int kind);
 
 private:
     void timerCallback() override;
@@ -336,6 +351,10 @@ private:
     juce::String shownStatus;
 
     juce::TextButton setupBtn { "SETUP" };
+    // STYLE: i profili dell'Atlante
+    ui::Stepper styleStep;
+    juce::TextButton undoBtn { "UNDO" }, keepBtn { "KEEP MINE" }, wordsBtn { "MY WORDS" };
+    juce::String shownStyleLine;
     // 1 · parola
     juce::TextEditor wordEd;
     juce::OwnedArray<juce::TextButton> styleBtns;
@@ -344,11 +363,13 @@ private:
     juce::TextButton writeBtn { "WRITE" }, aiBtn { "AI" };
     // 2 · copione
     juce::TextEditor scriptEd;
+    juce::TextButton sayBtn { "SAY" }, whisperBtn { "WHISPER" }, singLineBtn { "SING ~" };
+    void markScriptLines (int kind);
     // 3 · voce
     ui::VoiceSlot slotA, slotB;
     ui::Knob intensity;
     ui::Seg takesSeg;
-    juce::TextButton talkBtn { "TALK" };
+    juce::TextButton talkBtn { "TALK" }, adlibBtn { "AD-LIB" };
     // take
     juce::ListBox takeList;
     ui::Seg modeSeg;
@@ -363,12 +384,12 @@ private:
     ui::Stepper patStep;
     ui::PatternView patView;
     ui::Seg unitSeg, rateSeg, breathSeg;
-    juce::TextButton loopBtn { "LOOP" }, fitBtn { "WHOLE WORDS" };
-    ui::Knob swingKnob, gateKnob, accentKnob, fluidKnob;
+    juce::TextButton loopBtn { "LOOP" }, fitBtn { "WHOLE WORDS" }, dubBtn { "DUB" }, softBtn { "SOFT END" };
+    ui::Knob swingKnob, gateKnob, accentKnob, fluidKnob, feelKnob, humanKnob;
     // SING
     juce::TextButton stretchBtn { "STRETCH" }, tuneBtn { "TUNE" }, meterBtn { "METER" }, chantBtn { "CHANT" }, melodyBtn { "MELODY" };
-    ui::Stepper keyStep, scaleStep, fitStep, rhythmStep;
-    ui::Knob lockKnob, formantKnob;
+    ui::Stepper keyStep, scaleStep, fitStep, rhythmStep, harmStep;
+    ui::Knob lockKnob, formantKnob, harmKnob;
     ui::MelodyView melodyView;
     int lastSingKey = -1;
     // carattere
@@ -379,7 +400,7 @@ private:
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttonAtts;
     ui::VoiceBrowser browser;
     ui::SetupPanel setup;
-    ui::TrackPanel track;
+    ui::TrackPanel track, words;
     juce::TextButton trackBtn { "TRACK" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TalkEditor)

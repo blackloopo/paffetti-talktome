@@ -9,6 +9,9 @@
 #include "Fx.h"
 #include "Writer.h"
 #include "Eleven.h"
+#include "Styles.h"
+#include <deque>
+#include <string>
 
 namespace ttm
 {
@@ -71,6 +74,56 @@ public:
     int characterIndex = 1;
     bool dragWet = true;
 
+    //---- STYLE: i profili dell'Atlante delle voci (vedi Styles.h)
+    int styleProfile = 0;                 // voce del selettore: 0 = OFF, 1 = AUTO, poi i profili
+    int autoProfile = -1;                 // con AUTO: il profilo scelto all'ultimo WRITE (-1 = non ancora)
+    juce::String autoWhy;                 // e perché
+    bool keepMine = false;                // KEEP MINE: un profilo non tocca i comandi regolati a mano
+    /** I comandi che un profilo imposta (per sapere quali sono stati toccati a mano). */
+    enum Ctl { cMode, cPattern, cUnit, cSwing, cGate, cAccent, cFluid, cFeel, cHuman, cStretch, cTune, cScale, cLock,
+               cChant, cMeter, cHarmony, cDub, cMelody, cCharacter, cMood, cIntensity, cTextType, cCount };
+    void touch (Ctl c) noexcept                      { if (! applying.load()) { touched[c].store (true); dirtySinceStyle.store (true); } }
+    bool isTouched (Ctl c) const noexcept            { return touched[c].load(); }
+    /** Dal selettore: un profilo si applica subito, AUTO aspetta il prossimo WRITE, OFF non tocca niente. */
+    void setStyle (int menuIndex);
+    void applyProfile (int profile, const juce::String& lead);
+    bool canUndoStyle() const noexcept               { return undo.valid; }
+    void undoStyle();
+    void setKeepMine (bool on);
+    /** Il profilo che vale adesso per chi scrive (-1 = nessuno). */
+    int activeProfile() const noexcept;
+    /** Due righe per l'interfaccia: che cos'è lo stile scelto, e il consiglio sulla voce. */
+    juce::String styleLine() const;
+
+    //---- metrica propria (CUSTOM) e chiusura piana
+    juce::String customSteps { "X..x..x.X.x....." };
+    bool softEnd = true;                  // SOFT END: in italiano, spagnolo e brasiliano le battute chiudono su un colpo debole
+    void setCustomSteps (const juce::String& raw, bool select);
+    void setSoftEnd (bool on);
+    bool softEndActive() const noexcept;  // vale adesso? (interruttore acceso, lingua giusta, BY SYLLABLE)
+    /** Il disegno che il motore sta usando adesso: tabella, CUSTOM o chiusura piana. */
+    juce::String effectiveSteps (int* stepsPerBar = nullptr, bool* softened = nullptr) const;
+    /** Claude scrive una metrica per il pezzo: diventa CUSTOM. */
+    void askPattern();
+
+    //---- parole tue: il quaderno (fuori dal progetto, vale in tutti i set)
+    juce::String myWords;
+
+    //---- AD-LIB: un take di esclamazioni da suonare dai tasti da C5 in su
+    ttm::Take::Ptr adlibTake;
+    /** Scrive le esclamazioni (Claude, se l'AI è accesa) e le registra: costa crediti come un TALK. */
+    void makeAdlibs();
+    void useTakeAsAdlib (int index);
+    void clearAdlib();
+    /** Le esclamazioni che verrebbero registrate senza l'AI (per dire quanto costa). */
+    juce::String adlibPreview() const;
+
+    //---- copione, riga per riga
+    /** Segna le righe fra due posizioni del copione: 0 = detta (toglie i segni), 1 = sussurrata, 2 = cantata. */
+    void markLines (int from, int to, int kind);
+    /** Con una melodia: quante note sono più lunghe di quanto questo take riesce a tenere bene (0 = nessuna). */
+    int longNotes = 0;
+
     //---- impostazioni globali (fuori dal progetto di Live: la chiave non finisce nei set)
     juce::String elevenKey, aiKey, aiModel { "claude-sonnet-5-5" }, voiceModel { "eleven_v4" }, takesFolder;
     //---- scrittore AI: la chiave è stata provata davvero?
@@ -100,7 +153,7 @@ public:
     void stopPreview();
 
     //---- copione e voce
-    void writeScript();
+    void writeScript()                               { writeScript (false); }
     void talk();
 
     //---- take
@@ -165,6 +218,39 @@ private:
     void runJob (std::function<void()> job);
     void swapEngineTake (ttm::Take::Ptr newTake);
     void applyRestoredState();
+    void writeScript (bool afterAuto);
+    void setAdlib (ttm::Take::Ptr);
+
+    // STYLE: quali comandi sono stati toccati a mano, e com'era tutto prima dell'ultimo stile (per UNDO)
+    struct TouchListener : juce::AudioProcessorValueTreeState::Listener
+    {
+        explicit TouchListener (TalkProcessor& o) : owner (o) {}
+        void parameterChanged (const juce::String& parameterID, float) override;
+        TalkProcessor& owner;
+    } touchListener { *this };
+    std::atomic<bool> touched[cCount];
+    std::atomic<bool> applying { false };
+    std::atomic<bool> dirtySinceStyle { true };      // qualcosa è stato regolato a mano dopo l'ultimo stile (o nessuno stile ancora)
+    struct StyleSnapshot
+    {
+        bool valid = false;
+        std::vector<std::pair<juce::String, float>> params;      // ogni parametro, da 0 a 1
+        int textType = 0, mood = 0, characterIndex = 0, profile = 0, autoProfile = -1;
+        float intensity = 0.5f;
+        bool chant = false, meter = false, touched[cCount] = {};
+        juce::String autoWhy;
+    } undo;
+    void takeSnapshot();
+    juce::int64 autoSig = 0;              // da cosa è stato scelto l'ultimo stile di AUTO (se non cambia, non si richiede)
+    juce::int64 autoSignature() const;
+
+    // metriche fuori tabella: stringhe che il suono legge senza chiedere memoria; non vengono mai liberate
+    std::deque<std::string> stepPool;
+    juce::CriticalSection stepLock;
+    std::atomic<const char*> customPtr { nullptr }, customSoftPtr { nullptr };
+    std::atomic<bool> softActive { false };          // interruttore acceso e lingua giusta (BY SYLLABLE lo guarda il suono)
+    const char* poolSteps (const juce::String&);
+    void updateSteps();
 
     ttm::FxChain fx;
     ttm::Eleven eleven;
@@ -176,13 +262,16 @@ private:
     juce::StringArray logLines;
 
     // i take sostituiti restano vivi qualche secondo: l'audio può ancora leggerli mentre sfumano
-    struct Retired { ttm::Take::Ptr take; juce::int64 when; };
+    // (e finché il motore non è andato avanti di almeno un secondo di audio: a motore fermo le voci non sfumano)
+    struct Retired { ttm::Take::Ptr take; juce::int64 when; juce::int64 mark = 0; bool preview = false; };
     std::vector<Retired> retired;
+    void retire (ttm::Take::Ptr, bool preview = false);
     ttm::Take::Ptr engineTake, previewTake;
     ttm::SingScore::Ptr engineScore;
-    struct RetiredScore { ttm::SingScore::Ptr score; juce::int64 when; };
+    struct RetiredScore { ttm::SingScore::Ptr score; juce::int64 when; juce::int64 mark = 0; };
     std::vector<RetiredScore> retiredScores;
     juce::StringArray pendingTakeFiles; int pendingSelected = -1;
+    juce::String pendingAdlib;
     juce::AudioBuffer<float> previewBuf;
 
     std::atomic<float>* pv (const char* paramId) const { return apvts.getRawParameterValue (paramId); }

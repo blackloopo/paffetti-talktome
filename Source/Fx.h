@@ -15,6 +15,7 @@ struct FxParams
     float space = 0, size = 0.5f;
     float outDb = 0;
     double bpm = 120.0;
+    bool dub = false;               // DUB VERSION: l'eco sale almeno a un livello da versione dub, qualunque sia la manopola
 };
 
 namespace fx
@@ -337,11 +338,11 @@ public:
         }
 
         //---- eco a nastro, a tempo
-        const float echoTarget = juce::jlimit (0.0f, 1.0f, p.echo);
+        const float echoTarget = juce::jlimit (0.0f, 1.0f, p.dub ? juce::jmax (p.echo, 0.46f) : p.echo);
         if (echoTarget > 0.001f || echoSm > 0.001f || echoTail > 0)
         {
             const float targetTime = juce::jlimit (32.0f, (float) (sr * 2.5), (float) (echoDivBeatsLocal (p.echoDiv) * 60.0 / juce::jmax (40.0, p.bpm) * sr));
-            const float fb = juce::jlimit (0.0f, 0.92f, p.echoFb);
+            const float fb = juce::jlimit (0.0f, 0.92f, p.dub ? juce::jmax (p.echoFb, 0.60f) : p.echoFb);
             const float step = (echoTarget - echoSm) / (float) n;
             for (int i = 0; i < n; ++i)
             {
