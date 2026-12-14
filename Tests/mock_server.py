@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Finto server ElevenLabs/Anthropic per provare TALKTOME senza rete e senza chiave.
 Risponde con le stesse forme della documentazione ufficiale. Uso: mock_server.py [porta]"""
+import time
 import base64, json, re, subprocess, sys, tempfile, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -255,6 +256,7 @@ class H(BaseHTTPRequestHandler):
                     else: out.append(l)
                 text = '\n'.join(out)
                 if 'dropline' in user: text = '\n'.join(out[:-1])
+                if 'slowedit' in user: time.sleep(1.2)          # per vedere la riga di stato della seconda passata
             elif 'CHOOSE THE STYLE' in user:
                 # AUTO: la scelta dello stile (due righe: codice e perché)
                 if 'nochoice' in user: text = "I would rather not say."

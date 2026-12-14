@@ -276,6 +276,7 @@ private:
     std::vector<RetiredScore> retiredScores;
     juce::StringArray pendingTakeFiles; int pendingSelected = -1;
     juce::String pendingAdlib;
+    juce::String restoredNote;                        // che cosa è stato aggiornato caricando un progetto di una versione precedente
     juce::AudioBuffer<float> previewBuf;
 
     std::atomic<float>* pv (const char* paramId) const { return apvts.getRawParameterValue (paramId); }

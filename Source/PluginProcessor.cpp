@@ -813,8 +813,8 @@ void TalkProcessor::writeScript (bool afterAuto)
     {
         if (isWorking() && ! afterAuto) return;
         const bool twoPasses = rq.family == "RAP" || rq.family == "SUNG";    // due passate, con più ragionamento
-        setStatus (styleNote + (twoPasses ? (rq.family == "RAP" ? "Claude is writing the verse and then editing it (up to a minute)..."
-                                                              : "Claude is writing the hook and then editing it (up to a minute)...")
+        setStatus (styleNote + (twoPasses ? (rq.family == "RAP" ? "Claude is writing the verse and then editing it. This can take a minute or two..."
+                                                              : "Claude is writing the hook and then editing it. This can take a minute or two...")
                                         : (rq.meter.empty() ? "Claude is writing..." : "Claude is writing and counting the syllables (this takes a little longer)...")));
         const bool forFlow = (int) getParam (id::mode) == modeFlow && ! melOn;
         const auto patName = juce::String (pattern ((int) getParam (id::pattern)).name);
@@ -847,6 +847,13 @@ void TalkProcessor::writeScript (bool afterAuto)
                 {
                     for (auto& t : found) addLog ("ai writer: line " + juce::String (t.line) + " sounds written: " + t.why);
                     juce::String err2;
+                    if (crafted)                // la prima stesura c'è: lo si legge, così l'attesa non sembra un blocco
+                        juce::MessageManager::callAsync ([weak, styleNote, rap = rq.family == "RAP"]
+                        {
+                            if (weak != nullptr && weak->isWorking())
+                                weak->setStatus (styleNote + (rap ? "First draft written. Claude is now editing the verse (second pass)..."
+                                                                  : "First draft written. Claude is now editing the hook (second pass)..."));
+                        });
                     const auto ask = crafted ? Writer::aiEditPrompt (rq, first, text, misses, found) : Writer::aiFixPrompt (first, text, misses, found);
                     const auto again = Writer::tidy (eleven.aiWrite (key, model, sys, ask, err2, crafted ? juce::String ("medium") : effort));
                     if (again.isNotEmpty())
@@ -1758,6 +1765,7 @@ void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName ("TTM"), nullptr);
     juce::ValueTree x ("TTM");
+    x.setProperty ("ver", juce::String (TTM_VERSION), nullptr);      // dalla 0.6.0: con che versione è stato salvato
     x.setProperty ("word", script.word, nullptr);     x.setProperty ("text", script.text, nullptr);
     x.setProperty ("style", script.style, nullptr);   x.setProperty ("mood", script.mood, nullptr);
     x.setProperty ("length", script.length, nullptr); x.setProperty ("takesPerGo", script.takesPerGo, nullptr);
@@ -1845,6 +1853,35 @@ void TalkProcessor::setStateInformation (const void* data, int size)
         softEnd = x.hasProperty ("softEnd") ? (bool) x["softEnd"] : false;          // un progetto di prima non l'aveva: la sua metrica resta com'era
         pendingAdlib = x["adlib"].toString();
         undo.valid = false;
+
+        // 0.6.0: un progetto salvato con la 0.5.0 e uno stile rap ha ancora il disegno fisso di allora (BOOM BAP o
+        // RHYME CHAIN, a sillabe), che è il flow che non andava. Passa da solo a quello nuovo (RAP BARS: una riga per
+        // battuta), ma solo dove i comandi sono ancora quelli messi dallo stile: quelli regolati a mano restano.
+        restoredNote = {};
+        if (! x.hasProperty ("ver"))
+            if (const int prof = activeProfile(); prof >= 0 && juce::String (styles::get (prof).family) == "RAP")
+            {
+                const auto& rap = styles::get (prof);
+                const auto names = patternNames();
+                const auto was = juce::String (rap.code) == "R1" ? juce::String ("BOOM BAP") : juce::String ("RHYME CHAIN");
+                const int now = juce::jlimit (0, names.size() - 1, (int) getParam (id::pattern));
+                const int bars = names.indexOf (rap.pattern);
+                if (bars >= 0 && bars != now && names[now] == was && ! touched[cPattern].load())
+                {
+                    applying.store (true);
+                    setParam (id::pattern, (float) bars);
+                    if (! touched[cUnit].load())    setParam (id::unit, (float) rap.unit);
+                    if (! touched[cSwing].load())   setParam (id::swing, rap.swing);
+                    if (! touched[cAccent].load())  setParam (id::accent, rap.accent);
+                    if (! touched[cFluid].load())   setParam (id::fluid, rap.fluid);
+                    if (! touched[cStretch].load()) setParam (id::stretch, rap.stretch ? 1.0f : 0.0f);
+                    if (! touched[cChant].load())   script.chant = rap.chant;
+                    applying.store (false);
+                    restoredNote = juce::String ("This set was saved with an older TALKTOME: ") + rap.code + " " + rap.name
+                                 + " now uses the new rap flow, " + rap.pattern + " (one script line per bar). The old pattern, "
+                                 + was + ", is still in the FLOW list.";
+                }
+            }
         updateSteps();
     }
 
@@ -1867,6 +1904,7 @@ void TalkProcessor::applyRestoredState()
     if (pendingAdlib.isNotEmpty()) for (auto* t : takes) if (t->file.getFullPathName() == pendingAdlib) ad = t;
     setAdlib (ad);
     pendingAdlib = {};
+    if (restoredNote.isNotEmpty()) { addLog (restoredNote); setStatus (restoredNote); restoredNote = {}; }
     changed();
 }
 

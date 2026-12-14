@@ -7,13 +7,18 @@ lo metti a tempo sul beat e lo trascini in Live.
 
 
 INSTALLAZIONE
+Se TALKTOME è già installato e stai aggiornando: prima di tutto chiudi Ableton Live
+(Live > Quit Live). Con Live aperto resta in memoria il plugin vecchio, e Rescan non basta
+a cambiarlo: è quello che è successo passando alla 0.5.0.
 1. Doppio clic su "TALKTOME Installer.pkg".
 2. La prima volta il Mac lo blocca, perché non è firmato con un certificato Apple a
    pagamento. Apri System Settings > Privacy & Security, scorri in basso e premi
    "Open Anyway". Poi segui l'installer e metti la password del Mac.
-3. In Ableton Live: Settings > Plug-Ins > Rescan.
+3. Apri Ableton Live. Solo alla prima installazione: Settings > Plug-Ins > Rescan.
    Lo trovi negli strumenti (Plug-Ins) sotto Black Loops: TALKTOME.
    Va caricato su una traccia MIDI.
+4. Per sapere quale versione sta girando: in alto a destra nel plugin, accanto a SETUP,
+   c'è scritto V0.6.0. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
 
 
 LA CHIAVE ELEVENLABS (una volta sola)
@@ -99,7 +104,12 @@ Adesso JAZZ RAP e RHYME CHAIN usano la metrica RAP BARS:
   - ogni parola attacca sul sedicesimo più vicino. HUMAN allenta la presa: a zero le
     parole stanno esatte sul sedicesimo, alzandolo tengono un po' del loro posto naturale;
   - una riga corta non viene stirata: parte più tardi e arriva comunque sul quattro. Una
-    riga troppo lunga per una battuta ne prende due.
+    riga troppo lunga per una battuta ne prende due;
+  - se la voce legge piano, due battute le prendono tutte le righe. Lo decide il plugin
+    una volta per tutto il take, dalla riga di durata media, per non strizzare la voce a
+    meno di metà della sua durata: a 122 BPM succede quando fra la prima e l'ultima parola
+    della riga passano più di due secondi e mezzo circa. Per un flow più fitto serve una
+    voce che legge più svelta (provane un'altra con VOICES) o righe più corte.
 Il tasto va messo all'inizio di una battuta: se lo suoni a metà, il flow parte dalla
 battuta dopo. SPEED su 1/2x = una riga ogni due battute (flow a metà tempo).
 STRETCH deve restare acceso (lo accende lo stile): senza, le parole strette vengono
@@ -125,8 +135,9 @@ che Claude infilava una dopo l'altra. Adesso:
   - a Claude vengono mostrati tre esempi del livello voluto, scritti apposta per il plugin
     (non presi da dischi). Se ne copia una riga, il plugin gliela rimanda indietro;
   - per rap e ritornelli Claude ragiona di più e lavora in due passate: scrive, poi rilegge
-    da editor, cambia le righe più deboli e controlla che ce ne sia una da citare. Ci
-    mette fino a un minuto, e costa qualche centesimo in più (vedi QUANTO COSTA);
+    da editor, cambia le righe più deboli e controlla che ce ne sia una da citare. Ci può
+    mettere un minuto o due (non l'ho misurato: la riga di stato dice a che punto è), e
+    costa qualche centesimo in più (vedi QUANTO COSTA);
   - LUNGHEZZA con gli stili rap: 2 BARS (un distico da mettere in loop), 8 BARS, 16 BARS.
     Quante sillabe tiene una battuta lo decide il tempo del progetto (circa 9 a 122 BPM,
     12 a 90): il plugin lo dice a Claude e controlla solo le righe molto più lunghe o
@@ -500,11 +511,14 @@ Un set salvato con la 0.4.1 si riapre e suona com'era: FEEL e HUMAN restano a ze
 SOFT END spento, nessuno stile scelto, la metrica è quella salvata. La finestra è più
 alta di 42 punti (la fascia STYLE). Solo se avevi automatizzato da Live il parametro
 Flow Pattern, quell'automazione va ridisegnata: l'elenco delle metriche è più lungo.
-Dalla 0.5.0 alla 0.6.0: un set si riapre e suona com'era, con i comandi salvati. Se nel
-set avevi scelto JAZZ RAP o RHYME CHAIN, resta sulla metrica di prima (BOOM BAP o RHYME
-CHAIN): per avere il flow nuovo scegli di nuovo lo stile nella fascia STYLE, oppure metti
-a mano RAP BARS. L'elenco delle metriche ha una voce in più, in fondo (RAP BARS): vale
-di nuovo l'avviso sull'automazione di Flow Pattern.
+Dalla 0.5.0 alla 0.6.0: un set si riapre e suona com'era, con i comandi salvati. Una
+sola eccezione, voluta: se nel set avevi scelto JAZZ RAP o RHYME CHAIN e la metrica era
+ancora quella messa dallo stile (BOOM BAP o RHYME CHAIN), il plugin passa da solo al flow
+nuovo (RAP BARS, a parole, STRETCH e CHANT accesi) e lo scrive nella riga di stato. Se la
+metrica l'avevi cambiata a mano, resta la tua. Per tornare al flow di prima scegli BOOM BAP
+o RHYME CHAIN nell'elenco delle metriche e SYLLABLE: salvando il set, restano.
+L'elenco delle metriche ha una voce in più, in fondo (RAP BARS): vale di nuovo l'avviso
+sull'automazione di Flow Pattern.
 
 
 SE QUALCOSA NON VA

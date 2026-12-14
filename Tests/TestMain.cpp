@@ -17,6 +17,26 @@ static void check (bool cond, const juce::String& msg)
 
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
+/** Lo stato salvato nel progetto di Live, come testo. MemoryBlock::toString() non va bene: si ferma al primo byte a
+    zero dell'intestazione binaria, e un controllo "non contiene" fatto lì sopra passerebbe sempre. */
+static juce::String stateText (const juce::MemoryBlock& mb)
+{
+    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    return xml != nullptr ? xml->toString() : juce::String();
+}
+/** true se nello stato c'è un attributo che vale esattamente s (per le chiavi corte, che come parola possono capitare altrove). */
+static bool stateHasValue (const juce::XmlElement& e, const juce::String& s)
+{
+    for (int i = 0; i < e.getNumAttributes(); ++i) if (e.getAttributeValue (i) == s) return true;
+    for (auto* c : e.getChildIterator()) if (stateHasValue (*c, s)) return true;
+    return false;
+}
+static bool stateHasValue (const juce::MemoryBlock& mb, const juce::String& s)
+{
+    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    return xml != nullptr && stateHasValue (*xml, s);
+}
+
 static bool waitIdle (TalkProcessor& p, int maxMs = 30000)
 {
     pump (60);
@@ -2443,7 +2463,8 @@ int main (int argc, char** argv)
                    && proc2->takes.size() == p.takes.size() && proc2->selectedTake == 1
                    && proc2->currentTake() != nullptr && proc2->currentTake()->words.size() == p.currentTake()->words.size(),
                    "progetto salvato e riaperto: testo, voce, take e parole tornano uguali");
-            check (! mb.toString().contains ("good") && ! mb.toString().contains ("creator"), "la chiave non finisce nel progetto");
+            check (stateText (mb).contains ("sweat") && ! stateHasValue (mb, p.elevenKey) && p.elevenKey.isNotEmpty() && ! stateText (mb).contains ("xi-api-key"),
+                   "la chiave non finisce nel progetto (e nel progetto si riesce a leggere: c'è la parola)");
         }
 
         // cancellazione di un take
@@ -2582,6 +2603,16 @@ int main (int argc, char** argv)
             s.script.brief = "dropline"; s.writeScript(); waitIdle (s);
             check (! s.script.text.contains ("An edited bar") && s.script.text.contains ("I count what I owe") && s.getLog().joinIntoString ("\n").contains ("the edited version was not kept"),
                    "stile rap: se la passata dell'editor torna con una riga in meno, resta la bozza");
+            // l'attesa: la riga di stato dice quanto può durare, e quando la prima stesura c'è dice che è alla seconda passata
+            s.script.brief = "slowedit"; s.writeScript();
+            {
+                const bool told = s.getStatus().contains ("minute or two");
+                bool second = false;
+                for (int i = 0; i < 80 && s.isWorking(); ++i) { pump (50); if (s.getStatus().contains ("second pass")) second = true; }
+                waitIdle (s);
+                check (told && second && s.getStatus().contains ("Written by Claude") && s.getStatus().contains ("Edited: 1 line rewritten"),
+                       "stile rap: la riga di stato dice quanto può durare, poi che Claude è alla seconda passata, poi che ha finito");
+            }
             s.script.brief = {};
             s.talk(); waitIdle (s);
             {
@@ -2592,6 +2623,63 @@ int main (int argc, char** argv)
             s.script.useAi = false; s.writeScript();
             check (s.getStatus().contains ("need the AI writer"), "stile rap senza l'AI: il plugin dice che per il rap serve lo scrittore AI");
             s.script.useAi = true;
+
+            // un progetto salvato con la 0.5.0 e uno stile rap aveva il disegno fisso di allora: riaperto, passa da solo al
+            // flow nuovo. Ma non tocca quello che era stato scelto a mano, né i progetti salvati dalla 0.6.0 in poi.
+            {
+                auto reopened = [&] (const char* code, const juce::String& patName, bool savedBy060, bool patternByHand)
+                {
+                    s.setStyle (styles::first + styles::indexOfCode (code));
+                    juce::MemoryBlock mb; s.getStateInformation (mb);
+                    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+                    for (auto* c : xml->getChildIterator())
+                    {
+                        const auto pid = c->getStringAttribute ("id");
+                        if (pid == id::pattern) c->setAttribute ("value", (double) names.indexOf (patName));
+                        if (pid == id::unit)    c->setAttribute ("value", 2.0);
+                        if (pid == id::stretch) c->setAttribute ("value", 0.0);
+                    }
+                    if (auto* e = xml->getChildByName ("TTM"))
+                    {
+                        if (! savedBy060) e->removeAttribute ("ver");
+                        e->setAttribute ("chant", 0);
+                        auto t = e->getStringAttribute ("touched");
+                        if (patternByHand && t.length() > (int) TalkProcessor::cPattern) t = t.replaceSection ((int) TalkProcessor::cPattern, 1, "1");
+                        e->setAttribute ("touched", t);
+                    }
+                    juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                    auto o = std::make_unique<TalkProcessor>();
+                    o->setStateInformation (old.getData(), (int) old.getSize()); pump (300);
+                    return o;
+                };
+                const int bars = names.indexOf ("RAP BARS");
+                {
+                    juce::MemoryBlock mb; s.getStateInformation (mb);
+                    check (stateText (mb).contains (juce::String ("ver=\"") + TTM_VERSION + "\""), "nel progetto resta scritto con quale versione è stato salvato");
+                }
+                auto a = reopened ("R1", "BOOM BAP", false, false);
+                std::cout << "  " << a->getStatus() << std::endl;
+                check ((int) a->getParam (id::pattern) == bars && (int) a->getParam (id::unit) == 0 && a->getParam (id::stretch) > 0.5f && a->script.chant
+                       && ! a->isTouched (TalkProcessor::cPattern) && ! a->isTouched (TalkProcessor::cStretch)
+                       && a->getStatus().contains ("new rap flow") && a->getLog().joinIntoString ("\n").contains ("saved with an older TALKTOME"),
+                       "progetto della 0.5.0 con JAZZ RAP riaperto: passa da solo a RAP BARS (a parole, STRETCH e CHANT accesi) e lo dice");
+                auto b = reopened ("R2", "RHYME CHAIN", false, false);
+                check ((int) b->getParam (id::pattern) == bars && (int) b->getParam (id::unit) == 0 && b->getParam (id::stretch) > 0.5f && b->getStatus().contains ("R2 RHYME CHAIN"),
+                       "progetto della 0.5.0 con RHYME CHAIN riaperto: anche lui passa a RAP BARS");
+                auto c = reopened ("R1", "BOOM BAP", false, true);
+                check ((int) c->getParam (id::pattern) == names.indexOf ("BOOM BAP") && (int) c->getParam (id::unit) == 2 && c->getParam (id::stretch) < 0.5f
+                       && ! c->getStatus().contains ("new rap flow"),
+                       "progetto della 0.5.0 con la metrica scelta a mano: resta com'era");
+                auto d = reopened ("R1", "BOOM BAP", true, false);
+                check ((int) d->getParam (id::pattern) == names.indexOf ("BOOM BAP") && (int) d->getParam (id::unit) == 2 && ! d->getStatus().contains ("new rap flow"),
+                       "progetto salvato dalla 0.6.0 con BOOM BAP su uno stile rap: è una scelta, resta com'è");
+                auto e = reopened ("R1", "NATURAL 1/8", false, false);
+                check ((int) e->getParam (id::pattern) == names.indexOf ("NATURAL 1/8") && ! e->getStatus().contains ("new rap flow"),
+                       "progetto della 0.5.0 con un'altra metrica su uno stile rap: resta com'è");
+                auto f = reopened ("C1", "BOOM BAP", false, false);
+                check ((int) f->getParam (id::pattern) == names.indexOf ("BOOM BAP") && ! f->getStatus().contains ("new rap flow"),
+                       "progetto della 0.5.0 con uno stile non rap: nessun cambio");
+            }
             s.undoStyle(); s.setStyle (styles::off);
 
             std::cout << "\n== 0.5.0 DAL PLUGIN INTERO: RIGHE CANTATE, CUSTOM, CHIUSURA PIANA, AD-LIB ==" << std::endl;
@@ -2680,7 +2768,9 @@ int main (int argc, char** argv)
                        && q->isTouched (TalkProcessor::cFeel) && ! q->isTouched (TalkProcessor::cPattern)
                        && q->adlibTake != nullptr && q->adlibTake->file == s.adlibTake->file && std::abs (q->getParam (id::human) - s.getParam (id::human)) < 1.0e-4f,
                        "progetto riaperto: stile, KEEP MINE, comandi toccati a mano, FEEL, HUMAN, CUSTOM, SOFT END e AD-LIB tornano uguali");
-                check (! mb.toString().contains ("ai-good") && ! mb.toString().contains ("Piazza Tasso"), "nel progetto non finiscono né la chiave né il quaderno");
+                check (stateText (mb).contains ("styleProfile") && ! stateText (mb).contains ("ai-good") && ! stateText (mb).contains ("Piazza Tasso")
+                       && ! stateHasValue (mb, s.elevenKey) && s.elevenKey.isNotEmpty(),
+                       "nel progetto non finiscono né le chiavi né il quaderno");
 
                 // un progetto salvato con la 0.4.1 non ha FEEL e HUMAN: deve suonare com'era
                 auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
@@ -2774,7 +2864,8 @@ int main (int argc, char** argv)
                     auto q = std::make_unique<TalkProcessor>();
                     q->setStateInformation (mb.getData(), (int) mb.getSize()); pump (100);
                     check (q->script.brief == p.script.brief, "TRACK: il racconto del pezzo torna col progetto di Live");
-                    check (! mb.toString().contains ("ai-good"), "la chiave dell'AI non finisce nel progetto");
+                    check (stateText (mb).contains ("tornare a casa") && ! stateText (mb).contains ("ai-good") && ! stateHasValue (mb, p.elevenKey),
+                          "le chiavi non finiscono nel progetto");
                 }
                 te->testOpen (0);
                 // giapponese: i caratteri devono vedersi (non quadratini) nel testo e sotto la forma d'onda
