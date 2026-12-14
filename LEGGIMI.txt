@@ -126,8 +126,12 @@ Tutti i comandi restano tuoi: dopo lo stile li regoli a mano come sempre.
               qualunque lingua. Con AI acceso Claude ne usa due o tre dove stanno bene;
               con AI spento ogni tanto una tua riga intera (due parole o più) prende il
               posto di una riga del testo. Resta sul computer, per tutti i progetti.
-Con uno stile scelto lo scrittore scrive in quel registro: per ogni stile c'è scritto
-chi parla, di cosa, come sono fatte le righe. Negli stili rap chiede anche le rime.
+Con uno stile scelto e AI acceso, Claude scrive in quel registro: per ogni stile gli
+viene detto chi parla, di cosa, come sono fatte le righe. Negli stili rap gli vengono
+chieste anche le rime.
+Con AI spento lo scrittore interno non ha testi fatti apposta per ogni stile: lo stile
+gli sceglie il tipo di testo e il tono più vicini fra quelli che ha (e niente rime).
+I comandi vengono impostati lo stesso; il registro vero dello stile c'è con AI acceso.
 
 
 SUONARLO DALLA TASTIERA (come il Simpler di Live)
