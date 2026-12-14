@@ -32,6 +32,7 @@ struct PitchMap : public juce::ReferenceCountedObject
 
     int hop = 480;                            // campioni fra un valore di f0 e il successivo (10 ms)
     std::vector<float> f0;                    // Hz; 0 = senza voce
+    std::vector<unsigned char> quiet;         // 1 = in quell'istante c'è (quasi) silenzio
     std::vector<PitchMark> marks;             // in ordine di posizione
     std::vector<Syllable> sylls;              // la memoria è riservata una volta sola (vedi buildSyllables)
     std::atomic<int> syllCount { 0 };
@@ -42,7 +43,7 @@ struct PitchMap : public juce::ReferenceCountedObject
     float hzAt (int sample) const noexcept;
     /** L'ultimo segno con pos <= sample (ricerca binaria). */
     int markIndexAt (int sample) const noexcept;
-    /** Secondi con voce e senza voce fra due punti del take. */
+    /** Secondi con voce e senza voce fra due punti del take. Il silenzio in coda (dopo l'ultimo suono) non conta. */
     void voicedUnvoiced (int from, int to, double sampleRate, double& voicedSec, double& unvoicedSec) const noexcept;
 };
 

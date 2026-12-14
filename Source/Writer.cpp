@@ -1,4 +1,5 @@
 #include "Writer.h"
+#include "Sing.h"
 #include <vector>
 
 // Regole di scrittura (valgono per ogni riga qui sotto):
@@ -909,6 +910,135 @@ juce::String Writer::styleHint (int i)   { return styles()[(size_t) juce::jlimit
 bool Writer::isDialogue (int i)          { return juce::jlimit (0, (int) styles().size() - 1, i) == (int) styles().size() - 1; }
 float Writer::moodIntensity (int m)      { return moods[juce::jlimit (0, numMoods - 1, m)].intensity; }
 
+//======================================================================================
+// IN METRICA
+// Ogni riga deve avere un numero preciso di sillabe (quante sono le note della frase della melodia, o i colpi della
+// metrica scelta). Le righe vengono composte con le frasi dello stile, intere o a due o tre per volta, scegliendo
+// quelle che fanno tornare il conto.
+//======================================================================================
+namespace
+{
+juce::String writeMetered (const WriterRequest& rq, const juce::String& wordIn, int lang, int styleIdx,
+                           const char* moodStart, const char* moodMid, const char* moodEnd)
+{
+    juce::Random r (rq.seed);
+    const auto word = lang > 0 ? translateWord (wordIn, lang) : wordIn;
+    struct Piece { juce::String text; int syl = 0; bool hasWord = false, used = false; };
+    std::vector<Piece> pieces;
+    auto addLine = [&] (const char* tpl)
+    {
+        auto full = lang > 0 ? fixGrammar (fill (tpl, word), lang) : fill (tpl, word);
+        // una riga può contenere più frasi: ognuna è un pezzo
+        juce::String cur;
+        auto flush = [&]
+        {
+            cur = cur.trim();
+            if (cur.isEmpty()) return;
+            Piece p; p.text = cur; p.syl = countSyllables (cur, lang); p.hasWord = cur.containsIgnoreCase (word);
+            if (p.syl > 0) { bool dup = false; for (auto& q : pieces) dup = dup || q.text == p.text; if (! dup) pieces.push_back (p); }
+            cur.clear();
+        };
+        for (auto c = full.getCharPointer(); ! c.isEmpty(); ++c)
+        {
+            cur << juce::String::charToString (*c);
+            if (*c == '.' || *c == '?' || *c == '!' || *c == 0x3002 || *c == 0xFF1F || *c == 0xFF01) flush();
+        }
+        flush();
+    };
+    if (lang > 0)
+    {
+        const auto& L = langs()[(size_t) lang];
+        for (auto* l : L.open) addLine (l);
+        for (auto* l : L.body) addLine (l);
+        for (auto* l : L.close) addLine (l);
+    }
+    else
+    {
+        const auto& st = styles()[(size_t) styleIdx];
+        for (auto* l : st.open) addLine (l);
+        for (auto* l : st.body) addLine (l);
+        for (auto* l : st.close) addLine (l);
+        if (auto* th = themeFor (word)) for (auto* l : *th) addLine (l);
+        // un po' di riserva dagli stili più asciutti, per far tornare i conti
+        for (auto& other : styles())
+            if (juce::String (other.name) == "CHANT" || juce::String (other.name) == "INSTRUCTIONS") for (auto* l : other.body) addLine (l);
+    }
+    if (pieces.empty()) return {};
+    // ordine a caso (dipende dal seme)
+    for (int i = (int) pieces.size() - 1; i > 0; --i) std::swap (pieces[(size_t) i], pieces[(size_t) r.nextInt (i + 1)]);
+
+    const int nLines = rq.length <= 0 ? 1 : (rq.length == 1 ? 4 : 8);
+    juce::StringArray lines;
+    bool wordUsed = false;
+    for (int li = 0; li < nLines; ++li)
+    {
+        const int target = juce::jmax (1, rq.meter[(size_t) li % rq.meter.size()]);
+        const bool needWord = ! wordUsed && (li >= nLines / 2 || nLines == 1 || r.nextInt (3) == 0);
+        std::vector<int> pick;
+        const int n = (int) pieces.size();
+        auto ok = [&] (int i) { return ! pieces[(size_t) i].used; };
+        for (int pass = 0; pass < 2 && pick.empty(); ++pass)
+        {
+            const bool wantWord = needWord && pass == 0;
+            for (int i = 0; i < n && pick.empty(); ++i)
+                if (ok (i) && pieces[(size_t) i].syl == target && (! wantWord || pieces[(size_t) i].hasWord)) pick = { i };
+            for (int i = 0; i < n && pick.empty(); ++i)
+            {
+                if (! ok (i) || pieces[(size_t) i].syl >= target) continue;
+                for (int j = 0; j < n && pick.empty(); ++j)
+                    if (j != i && ok (j) && pieces[(size_t) i].syl + pieces[(size_t) j].syl == target
+                        && (! wantWord || pieces[(size_t) i].hasWord || pieces[(size_t) j].hasWord)) pick = { i, j };
+            }
+            for (int i = 0; i < n && pick.empty(); ++i)
+            {
+                if (! ok (i) || pieces[(size_t) i].syl >= target - 1) continue;
+                for (int j = 0; j < n && pick.empty(); ++j)
+                {
+                    if (j == i || ! ok (j) || pieces[(size_t) i].syl + pieces[(size_t) j].syl >= target) continue;
+                    for (int k = 0; k < n && pick.empty(); ++k)
+                        if (k != i && k != j && ok (k) && pieces[(size_t) i].syl + pieces[(size_t) j].syl + pieces[(size_t) k].syl == target
+                            && (! wantWord || pieces[(size_t) i].hasWord || pieces[(size_t) j].hasWord || pieces[(size_t) k].hasWord)) pick = { i, j, k };
+                }
+            }
+        }
+        if (pick.empty())
+        {
+            // nessuna combinazione esatta: il pezzo più vicino
+            int bi = -1, bd = 1000;
+            for (int i = 0; i < n; ++i) if (ok (i) && std::abs (pieces[(size_t) i].syl - target) < bd) { bd = std::abs (pieces[(size_t) i].syl - target); bi = i; }
+            if (bi < 0) { for (auto& q : pieces) q.used = false; bi = 0; }
+            pick = { bi };
+        }
+        juce::String line;
+        if (li == 0) line << moodStart << " ";
+        else if (moodMid != nullptr && nLines >= 4 && li == nLines / 2) line << moodMid << " ";
+        else if (moodEnd != nullptr && nLines >= 3 && li == nLines - 1) line << moodEnd << " ";
+        for (size_t q = 0; q < pick.size(); ++q)
+        {
+            auto& pc = pieces[(size_t) pick[q]];
+            pc.used = true; wordUsed = wordUsed || pc.hasWord;
+            line << (q > 0 ? " " : "") << pc.text;
+        }
+        lines.add (line);
+    }
+    return lines.joinIntoString ("\n");
+}
+}
+
+juce::String Writer::syllableCounts (const juce::String& text, int language)
+{
+    juce::StringArray in; in.addLines (text);
+    juce::StringArray out;
+    for (auto l : in)
+    {
+        l = l.trim();
+        if (l.isEmpty()) continue;
+        if (l.startsWith ("A:") || l.startsWith ("B:")) l = l.substring (2);
+        out.add (juce::String (countSyllables (l, language)));
+    }
+    return out.joinIntoString (" ");
+}
+
 juce::String Writer::write (const WriterRequest& rq)
 {
     juce::Random r (rq.seed);
@@ -919,6 +1049,8 @@ juce::String Writer::write (const WriterRequest& rq)
     const int length = juce::jlimit (0, 2, rq.length);
 
     const int lang = juce::jlimit (0, (int) langs().size() - 1, rq.language);
+    if (! rq.meter.empty() && ! isDialogue (styleIdx))
+        return writeMetered (rq, word, lang, styleIdx, mood.start, mood.mid, mood.end);
     if (lang > 0)
         return writeOtherLanguage (rq, lang, isDialogue (styleIdx), mood.start, mood.mid, mood.end);
 
@@ -1087,6 +1219,14 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
              "hard words of one or two syllables, and lines of 4 to 8 words, so each word can sit on its own step.\n";
     if (isDialogue (styleIdx))
         p << "Two speakers, A and B. Short questions, shorter answers.\n";
+    if (! rq.meter.empty())
+    {
+        p << "METRE (strict): this text will be sung, one syllable per note. Count the syllables of every line. ";
+        p << "Line by line the syllable counts must be exactly: ";
+        const int nl = rq.length <= 0 ? 1 : (rq.length == 1 ? 4 : 8);
+        for (int i = 0; i < nl; ++i) p << (i ? ", " : "") << rq.meter[(size_t) i % rq.meter.size()];
+        p << ". Write exactly " << nl << (nl == 1 ? " line" : " lines") << ". Prefer short, singable words with open vowels; put the stressed syllables on the first and last notes.\n";
+    }
     return p;
 }
 

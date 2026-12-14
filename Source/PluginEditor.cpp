@@ -459,15 +459,51 @@ void WaveView::paint (juce::Graphics& g)
         }
     }
 
+    // SING: le sillabe (dove attacca ogni vocale) e la linea dell'intonazione
+    const bool bySyll = (mode == modeSlice || mode == modeFlow) && (int) proc.getParam (id::unit) == 2 && take->pitch != nullptr && take->pitch->syllCount.load() > 0;
+    const bool singShown = take->pitch != nullptr
+                           && (proc.getParam (id::stretch) > 0.5f || proc.getParam (id::tune) > 0.5f || proc.getParam (id::melodyOn) > 0.5f || bySyll);
+    if (singShown)
+    {
+        const auto& pm = *take->pitch;
+        const int ns = pm.syllCount.load();
+        g.setColour (col::aqua.withAlpha (bySyll ? 0.9f : 0.55f));
+        for (int i = 0; i < ns; ++i)
+        {
+            const float xa = xOf (pm.sylls[(size_t) i].anchor);
+            if (xa < -2.0f || xa > (float) w + 2.0f) continue;
+            g.fillRect (xa - 0.5f, (float) h - 24.0f, 1.0f, 6.0f);
+            g.fillEllipse (xa - 2.0f, (float) h - 27.0f, 4.0f, 4.0f);
+        }
+        if ((proc.getParam (id::tune) > 0.5f || proc.getParam (id::melodyOn) > 0.5f) && ! pm.f0.empty() && pm.hop > 0)
+        {
+            // un punto ogni due pixel: la nota della voce, più alta = più in alto (due ottave attorno al suo registro)
+            const float centre = pm.medianMidi;
+            juce::Path line; bool pen = false;
+            for (int x = 0; x < w; x += 2)
+            {
+                const int smp = (int) (posOfX ((float) x) * (double) n);
+                const int fi = smp / pm.hop;
+                const float hz = fi >= 0 && fi < (int) pm.f0.size() ? pm.f0[(size_t) fi] : 0.0f;
+                if (hz <= 0.0f) { pen = false; continue; }
+                const float y = juce::jlimit (12.0f, (float) h - 30.0f, mid - (scale::midiOf (hz) - centre) / 12.0f * amp * 0.9f);
+                if (pen) line.lineTo ((float) x, y); else line.startNewSubPath ((float) x, y);
+                pen = true;
+            }
+            g.setColour (col::aqua.withAlpha (0.85f));
+            g.strokePath (line, juce::PathStrokeType (1.4f));
+        }
+    }
+
     // in SLICE: il tasto di ogni fetta
     if (mode == modeSlice)
     {
         g.setFont (bebas (11.0f)); g.setColour (col::aqua);
         float lastX = -100.0f;
-        const int count = byPhrase ? (int) take->phrases.size() : (int) take->words.size();
+        const int count = bySyll ? take->pitch->syllCount.load() : byPhrase ? (int) take->phrases.size() : (int) take->words.size();
         for (int i = 0; i < count && i < 92; ++i)
         {
-            const float x0 = xOf (byPhrase ? take->phrases[(size_t) i].start : take->words[(size_t) i].start);
+            const float x0 = xOf (bySyll ? take->pitch->sylls[(size_t) i].start : byPhrase ? take->phrases[(size_t) i].start : take->words[(size_t) i].start);
             const int note = Engine::baseNote + i;
             const auto name = juce::MidiMessage::getMidiNoteName (note, true, note % 12 == 0, 3);
             const float need = note % 12 == 0 ? 18.0f : 15.0f;
@@ -657,6 +693,76 @@ void WaveView::mouseDoubleClick (const juce::MouseEvent& e)
             setView (a - pad, b + pad);
             return;
         }
+}
+
+//======================================================================================
+void MelodyView::update()
+{
+    const int step = proc.getParam (id::melodyOn) > 0.5f ? proc.engine.flowStep.load() : -1;
+    if (proc.melody.get() != shown || step != shownStep || proc.fit != shownFit) { shown = proc.melody.get(); shownStep = step; shownFit = proc.fit; repaint(); }
+}
+
+void MelodyView::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (col::bg0); g.fillRoundedRectangle (r, 6.0f);
+    const bool on = proc.getParam (id::melodyOn) > 0.5f;
+    auto mel = proc.melody;
+    if (mel == nullptr || mel->notes.empty())
+    {
+        g.setColour (dragOver ? col::aqua : col::dim); g.setFont (bebas (15.0f));
+        g.drawText ("DROP YOUR HUMMED MELODY", 0, getHeight() / 2 - 20, getWidth(), 18, juce::Justification::centred);
+        g.setFont (courier (10.5f));
+        g.drawText ("an audio file, or click here", 0, getHeight() / 2 + 2, getWidth(), 14, juce::Justification::centred);
+    }
+    else
+    {
+        int lo = 127, hi = 0;
+        for (auto& n : mel->notes) { lo = juce::jmin (lo, n.midi); hi = juce::jmax (hi, n.midi); }
+        const float pad = 5.0f, w = r.getWidth() - 2 * pad, h = r.getHeight() - 2 * pad - 10.0f;
+        const double len = juce::jmax (1.0, mel->lengthBeats);
+        const int range = juce::jmax (4, hi - lo + 1);
+        g.setColour (col::line.withAlpha (0.5f));
+        for (double b = 0; b <= len + 0.001; b += 4.0) g.fillRect (pad + (float) (b / len) * w, pad, 1.0f, h);
+        for (auto& n : mel->notes)
+        {
+            const float x = pad + (float) (n.beat / len) * w, nw = juce::jmax (2.0f, (float) (n.len / len) * w - 1.0f);
+            const float y = pad + h - (float) (n.midi - lo + 1) / (float) range * h;
+            g.setColour ((on ? col::aqua : col::dim).withAlpha (n.phraseStart ? 1.0f : 0.8f));
+            g.fillRoundedRectangle (x, y, nw, juce::jmax (2.5f, h / (float) range - 1.0f), 1.5f);
+        }
+        g.setColour (dragOver ? col::aqua : col::dim); g.setFont (courier (10.0f));
+        g.drawText (mel->describe(), getLocalBounds().reduced (5, 1).removeFromBottom (12), juce::Justification::centredLeft, true);
+    }
+    g.setColour (dragOver ? col::aqua : col::line); g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, dragOver ? 1.5f : 1.0f);
+}
+
+void MelodyView::mouseUp (const juce::MouseEvent& e)
+{
+    if (! getLocalBounds().contains (e.getPosition())) return;
+    juce::PopupMenu m;
+    m.addItem (1, proc.melody != nullptr ? "Load another hummed melody..." : "Choose a hummed melody (audio file)...");
+    m.addSeparator();
+    m.addItem (3, "One note too many? Merge the shortest note", proc.melody != nullptr && proc.melody->notes.size() > 2);
+    m.addItem (4, "Back to the notes as recognised", proc.melody != nullptr && ! proc.melody->recognised.empty());
+    m.addSeparator();
+    m.addItem (2, "Remove the melody", proc.melody != nullptr);
+    juce::Component::SafePointer<MelodyView> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 2) safe->proc.clearMelody();
+        if (r == 3) safe->proc.simplifyMelody();
+        if (r == 4) safe->proc.restoreMelody();
+        if (r == 1)
+        {
+            safe->chooser = std::make_unique<juce::FileChooser> ("Choose the recording of your melody", juce::File(), "*.wav;*.aif;*.aiff;*.mp3;*.m4a;*.flac");
+            safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
+            {
+                if (safe != nullptr && fc.getResult().existsAsFile()) safe->proc.importMelody (fc.getResult());
+            });
+        }
+    });
 }
 
 //======================================================================================
@@ -1082,7 +1188,7 @@ using namespace ui;
 
 namespace
 {
-    constexpr int W = 1060, H = 704;
+    constexpr int W = 1060, H = 806;
     const juce::Rectangle<int> rSay    { 10, 80, 280, 262 };
     const juce::Rectangle<int> rScript { 296, 80, 464, 262 };
     const juce::Rectangle<int> rVoice  { 766, 80, 284, 262 };
@@ -1090,7 +1196,8 @@ namespace
     const juce::Rectangle<int> rWave   { 252, 348, 608, 166 };
     const juce::Rectangle<int> rPlay   { 866, 348, 184, 166 };
     const juce::Rectangle<int> rFlow   { 10, 520, 1040, 84 };
-    const juce::Rectangle<int> rChar   { 10, 610, 1040, 86 };
+    const juce::Rectangle<int> rSing   { 10, 610, 1040, 96 };
+    const juce::Rectangle<int> rChar   { 10, 712, 1040, 86 };
 }
 
 TalkEditor::TalkEditor (TalkProcessor& p)
@@ -1104,6 +1211,9 @@ TalkEditor::TalkEditor (TalkProcessor& p)
       gateKnob (p, id::gate, "GATE", col::amber, [] (double v) { return v >= 1.95 ? juce::String ("FULL") : pct (v); }),
       accentKnob (p, id::accent, "ACCENT", col::amber),
       fluidKnob (p, id::fluid, "FLUID", col::aqua),
+      lockKnob (p, id::tuneLock, "LOCK", col::aqua),
+      formantKnob (p, id::formant, "TIMBRE", col::orange, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " st"; }),
+      melodyView (p),
       loKnob (p, id::loCut, "LOW CUT", col::green, hz),
       hiKnob (p, id::hiCut, "HIGH CUT", col::green, hz),
       gritKnob (p, id::grit, "GRIT", col::orange),
@@ -1248,6 +1358,8 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     addChildComponent (slicePlaySeg);
     wetBtn.setClickingTogglesState (true);
     wetBtn.setToggleState (proc.dragWet, juce::dontSendNotification);
+    meterBtn.setToggleState (proc.script.meter, juce::dontSendNotification);
+    chantBtn.setToggleState (proc.script.chant, juce::dontSendNotification);
     wetBtn.setTooltip ("What DRAG TO LIVE gives you: ON = the take printed with the CHARACTER section (tape, radio, church...). OFF = the clean voice.");
     wetBtn.onClick = [this] { proc.dragWet = wetBtn.getToggleState(); sync(); };
     addAndMakeVisible (wetBtn);
@@ -1260,7 +1372,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     patStep.setIndex = [this] (int i) { proc.setParam (id::pattern, (float) i); repaint (rFlow); };
     addAndMakeVisible (patStep);
     addAndMakeVisible (patView);
-    unitSeg.items = { "BY WORD", "BY PHRASE" }; unitSeg.getIndex = choiceGet (id::unit);
+    unitSeg.items = { "WORD", "PHRASE", "SYLLABLE" }; unitSeg.getIndex = choiceGet (id::unit);
     unitSeg.setIndex = [this] (int i) { proc.setParam (id::unit, (float) i); wave.repaint(); };
     rateSeg.items = { "1/2", "1x", "2x" }; rateSeg.getIndex = choiceGet (id::rate); rateSeg.setIndex = choiceSet (id::rate);
     breathSeg.items = breathNames(); breathSeg.getIndex = choiceGet (id::breath); breathSeg.setIndex = choiceSet (id::breath);
@@ -1269,6 +1381,58 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     attachToggle (loopBtn, id::flowLoop);
     attachToggle (fitBtn, id::fit);
     fitBtn.setTooltip ("ON: every word is heard to its end, the next one waits for the next dot. OFF: one word per dot, cut on the grid.");
+
+    //---- SING: le parole dentro la musica
+    attachToggle (stretchBtn, id::stretch);
+    attachToggle (tuneBtn, id::tune);
+    attachToggle (melodyBtn, id::melodyOn);
+    for (auto* b : { &meterBtn, &chantBtn }) { b->setClickingTogglesState (true); addAndMakeVisible (*b); }
+    stretchBtn.setTooltip ("STRETCH: time and pitch come apart. In FLOW every word (or syllable) is stretched or squeezed to fill its step; on the keys, playing higher or lower no longer changes the speed.");
+    tuneBtn.setTooltip ("TUNE: the voice is pulled onto the notes of KEY + SCALE. With PLAYED KEY the key you press is the note that is sung (C3 = the natural register of the voice); in FLOW, play other keys while holding to sing a melody.");
+    meterBtn.setTooltip ("METER: WRITE counts the syllables. With a melody: one line per phrase of the melody, one syllable per note. Without: as many syllables as the pattern has hits in a bar.");
+    chantBtn.setTooltip ("CHANT: at the next TALK the voice is asked to read in rhythm, like a chant (tags are added for you).");
+    melodyBtn.setTooltip ("MELODY: in FLOW the syllables follow your hummed melody (notes and rhythm) instead of the pattern. Drop the recording on the box to the right.");
+    stretchBtn.onClick = [this] { proc.setStatus (stretchBtn.getToggleState() ? "STRETCH ON: words fill their space, the pitch stays. Best in FLOW, try BY SYLLABLE." : "STRETCH OFF."); };
+    tuneBtn.onClick = [this] { proc.setStatus (tuneBtn.getToggleState() ? "TUNE ON: voice locked to " + scale::keyNames()[(int) proc.getParam (id::tuneKey)] + " " + scale::names()[(int) proc.getParam (id::tuneScale)] + ". LOCK = how firmly." : juce::String ("TUNE OFF.")); wave.repaint(); };
+    meterBtn.onClick = [this]
+    {
+        proc.script.meter = meterBtn.getToggleState();
+        proc.setStatus (proc.script.meter ? "METER ON: the next WRITE counts the syllables (per line: " + proc.meterHint() + ")." : juce::String ("METER OFF."));
+        proc.changed();
+    };
+    chantBtn.onClick = [this]
+    {
+        proc.script.chant = chantBtn.getToggleState();
+        proc.setStatus (proc.script.chant ? "CHANT ON: at the next TALK the voice reads in rhythm, like a chant." : "CHANT OFF.");
+        proc.changed();
+    };
+    melodyBtn.onClick = [this]
+    {
+        if (melodyBtn.getToggleState() && proc.melody == nullptr) proc.setStatus ("MELODY needs a hummed melody: drop the recording on the box to the right (or click it).");
+        else proc.setStatus (melodyBtn.getToggleState() ? "MELODY ON: pick FLOW and hold a key. The syllables follow your melody. Try the FIT options." : "MELODY OFF: FLOW follows the pattern again.");
+        wave.repaint();
+    };
+    keyStep.items = scale::keyNames(); keyStep.getIndex = choiceGet (id::tuneKey);
+    keyStep.setIndex = [this] (int i) { proc.setParam (id::tuneKey, (float) i); };
+    scaleStep.items = scale::names(); scaleStep.getIndex = choiceGet (id::tuneScale); scaleStep.fontHeight = 15.0f;
+    scaleStep.setIndex = [this] (int i)
+    {
+        proc.setParam (id::tuneScale, (float) i);
+        if (i == 0) proc.setStatus ("PLAYED KEY: the key you press is the note that is sung. C3 to B3 = the natural register of this voice.");
+    };
+    for (auto& n : fitNames()) fitStep.items.add ("FIT: " + n);
+    fitStep.fontHeight = 15.0f; fitStep.textColour = col::aqua;
+    fitStep.getIndex = [this] { return proc.fit; };
+    fitStep.setIndex = [this] (int i) { proc.setFit (i); };
+    for (auto& n : rhythmNames()) rhythmStep.items.add ("RHYTHM: " + n);
+    rhythmStep.fontHeight = 15.0f; rhythmStep.textColour = col::aqua;
+    rhythmStep.getIndex = [this] { return proc.melody != nullptr ? proc.melody->rhythm : 0; };
+    rhythmStep.setIndex = [this] (int i) { if (proc.melody != nullptr) proc.setMelodyRhythm (i); else proc.setStatus ("Load a melody first."); };
+    lockKnob.slider.setTooltip ("LOCK: low = the natural rise and fall of the voice, moved onto the notes. High = each syllable held on its note.");
+    formantKnob.slider.setTooltip ("TIMBRE: darker (left) or brighter (right) voice without changing the note or the speed.");
+    for (auto* c : { &keyStep, &scaleStep, &fitStep, &rhythmStep }) addAndMakeVisible (*c);
+    for (auto* k : { &lockKnob, &formantKnob }) addAndMakeVisible (*k);
+    addAndMakeVisible (melodyView);
     fluidKnob.slider.setTooltip ("FLUID: 0 = every word cut clean on its dot. Up = the words melt into each other, and where the voice was speaking without a break it keeps going.");
     for (auto* k : { &swingKnob, &gateKnob, &accentKnob, &fluidKnob }) addAndMakeVisible (*k);
 
@@ -1285,7 +1449,7 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     for (auto* k : { &loKnob, &hiKnob, &gritKnob, &driveKnob, &wobbleKnob, &squashKnob, &noiseKnob, &echoKnob, &fbKnob, &spaceKnob, &sizeKnob, &outKnob })
         addAndMakeVisible (*k);
 
-    refreshables = { &moodStep, &langStep, &lengthSeg, &takesSeg, &modeSeg, &patStep, &unitSeg, &slicePlaySeg, &rateSeg, &breathSeg, &charStep, &noiseStep, &echoStep };
+    refreshables = { &keyStep, &scaleStep, &fitStep, &rhythmStep, &moodStep, &langStep, &lengthSeg, &takesSeg, &modeSeg, &patStep, &unitSeg, &slicePlaySeg, &rateSeg, &breathSeg, &charStep, &noiseStep, &echoStep };
 
     //---- pannelli sopra
     browser.onClose = [this] { browser.setVisible (false); sync(); };
@@ -1380,7 +1544,7 @@ void TalkEditor::resized()
         auto top = wv.removeFromTop (24);
         modeSeg.setBounds (top.removeFromLeft (252)); top.removeFromLeft (6);
         revBtn.setBounds (top.removeFromRight (72)); top.removeFromRight (6);
-        unitSeg.setBounds (top.removeFromLeft (122)); top.removeFromLeft (6);
+        unitSeg.setBounds (top.removeFromLeft (168)); top.removeFromLeft (6);
         slicePlaySeg.setBounds (top);
         wv.removeFromTop (6);
         wave.setBounds (wv);
@@ -1403,6 +1567,22 @@ void TalkEditor::resized()
         fitBtn.setBounds (584, y + 46, 110, 24);
         int x = 808;
         for (auto* k : { &swingKnob, &gateKnob, &accentKnob, &fluidKnob }) { k->setBounds (x, y + 8, 56, 68); x += 60; }
+    }
+    // sing
+    {
+        const int y = rSing.getY();
+        stretchBtn.setBounds (20, y + 30, 92, 24);
+        tuneBtn.setBounds (20, y + 62, 92, 24);
+        keyStep.setBounds (120, y + 62, 66, 24);
+        scaleStep.setBounds (192, y + 62, 158, 24);
+        lockKnob.setBounds (360, y + 20, 56, 68);
+        formantKnob.setBounds (420, y + 20, 56, 68);
+        meterBtn.setBounds (492, y + 30, 84, 24);
+        chantBtn.setBounds (492, y + 62, 84, 24);
+        melodyBtn.setBounds (592, y + 30, 84, 24);
+        fitStep.setBounds (682, y + 30, 164, 24);
+        rhythmStep.setBounds (592, y + 62, 254, 24);
+        melodyView.setBounds (854, y + 22, 186, 66);
     }
     // carattere
     {
@@ -1534,11 +1714,23 @@ void TalkEditor::paint (juce::Graphics& g)
         g.drawText ("FLOW  /  WORDS ON THE BEAT", rFlow.getX() + 20, rFlow.getY() + 4, 220, 20, juce::Justification::centredLeft);
         g.setFont (courier (11.0f)); g.setColour (flowOn ? col::dim : col::amber);
         const auto& pat = pattern ((int) proc.getParam (id::pattern));
-        g.drawFittedText (flowOn ? juce::String (pat.hint) : juce::String ("pick FLOW above to hear it: hold a key and the words follow the beat"),
+        const bool sung = flowOn && proc.getParam (id::melodyOn) > 0.5f && proc.melody != nullptr;
+        if (sung) g.setColour (col::aqua);
+        g.drawFittedText (sung ? juce::String ("MELODY is on: your hummed melody sets notes and rhythm, not this pattern")
+                               : flowOn ? juce::String (pat.hint) : juce::String ("pick FLOW above to hear it: hold a key and the words follow the beat"),
                           20, rFlow.getY() + 52, 206, 28, juce::Justification::topLeft, 2);
         g.setFont (bebas (13.0f)); g.setColour (col::dim);
         g.drawText ("BREATH", 458, rFlow.getY() + 12, 54, 24, juce::Justification::centredRight);
         g.drawText ("SPEED", 650, rFlow.getY() + 12, 38, 24, juce::Justification::centredRight);
+    }
+    {
+        panel (g, rSing, "", col::aqua);
+        g.setColour (col::cream); g.setFont (bebas (16.0f));
+        g.drawText ("SING  /  WORDS INTO THE MUSIC", rSing.getX() + 20, rSing.getY() + 4, 260, 20, juce::Justification::centredLeft);
+        g.setColour (col::dim); g.setFont (courier (11.0f));
+        g.drawText ("time and pitch come apart", 120, rSing.getY() + 30, 230, 24, juce::Justification::centredLeft);
+        g.setColour (col::line.withAlpha (0.6f));
+        g.fillRect (484, rSing.getY() + 26, 1, 62); g.fillRect (584, rSing.getY() + 26, 1, 62);
     }
     panel (g, rChar, "CHARACTER", col::orange);
 }
@@ -1577,13 +1769,32 @@ void TalkEditor::deleteKeyPressed (int row) { proc.deleteTake (row); }
 
 bool TalkEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    for (auto& f : files) if (juce::File (f).hasFileExtension ("wav;aif;aiff;mp3;flac")) return true;
+    for (auto& f : files) if (juce::File (f).hasFileExtension ("wav;aif;aiff;mp3;flac;m4a")) return true;
     return false;
 }
 
-void TalkEditor::filesDropped (const juce::StringArray& files, int, int)
+void TalkEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    for (auto& f : files) if (juce::File (f).hasFileExtension ("wav;aif;aiff;mp3;flac")) proc.importTake (juce::File (f));
+    // sulla fascia SING (riquadro della melodia) il file è una melodia canticchiata; altrove è una registrazione da tagliare
+    const bool onMelody = rSing.contains (x, y) && x >= 584;
+    melodyView.dragOver = false; melodyView.repaint();
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;mp3;flac;m4a"))
+        {
+            if (onMelody) { proc.importMelody (juce::File (f)); break; }
+            proc.importTake (juce::File (f));
+        }
+}
+
+void TalkEditor::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    const bool over = rSing.contains (x, y) && x >= 584;
+    if (over != melodyView.dragOver) { melodyView.dragOver = over; melodyView.repaint(); }
+}
+
+void TalkEditor::fileDragExit (const juce::StringArray&)
+{
+    if (melodyView.dragOver) { melodyView.dragOver = false; melodyView.repaint(); }
 }
 
 void TalkEditor::sync()
@@ -1597,6 +1808,8 @@ void TalkEditor::sync()
     if (std::abs (intensity.slider.getValue() - (double) proc.script.intensity) > 0.001 && ! intensity.slider.isMouseButtonDown())
         intensity.slider.setValue (proc.script.intensity, juce::dontSendNotification);
     wetBtn.setToggleState (proc.dragWet, juce::dontSendNotification);
+    meterBtn.setToggleState (proc.script.meter, juce::dontSendNotification);
+    chantBtn.setToggleState (proc.script.chant, juce::dontSendNotification);
 
     slotA.name = proc.voiceA.name; slotA.desc = proc.voiceA.desc;
     slotB.name = proc.voiceB.name; slotB.desc = proc.voiceB.desc;
@@ -1632,6 +1845,12 @@ void TalkEditor::timerCallback()
     if ((int) proc.getParam (id::mode) != shownMode) updateModeControls();
     wave.setPlayhead (proc.engine.playhead.load());
     patView.update();
+    melodyView.update();
+    {
+        const int k = (proc.getParam (id::stretch) > 0.5f ? 1 : 0) | (proc.getParam (id::tune) > 0.5f ? 2 : 0) | (proc.getParam (id::melodyOn) > 0.5f ? 4 : 0)
+                      | ((int) proc.getParam (id::unit) << 3);
+        if (k != lastSingKey) { lastSingKey = k; wave.repaint(); }
+    }
     for (auto* r : refreshables) r->refresh();
 
     const bool busy = proc.engine.isBusy();

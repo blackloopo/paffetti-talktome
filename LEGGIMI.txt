@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.3.0
+TALKTOME  –  versione 0.4.0
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -71,7 +71,8 @@ CLASSIC   la frase intonata su tutta la tastiera (C3 = originale), polifonica: s
           taglia quella prima.
           In CLASSIC e 1-SHOT le due maniglie azzurre tagliano inizio e fine.
 SLICE     un tasto per fetta, da C1 in su (il nome del tasto è scritto sopra ogni fetta).
-          BY WORD = una parola per tasto, BY PHRASE = una frase per tasto.
+          WORD = una parola per tasto, PHRASE = una frase per tasto, SYLLABLE = una
+          sillaba per tasto.
           TRIGGER = la fetta intera; GATE = finché tieni il tasto;
           THRU = parte da lì e prosegue con le fette dopo finché tieni il tasto.
 FLOW      le parole cadono a tempo col progetto: tieni premuto un tasto (C3 = originale).
@@ -102,8 +103,9 @@ Scegli la metrica con le frecce (clic sul nome = elenco completo):
   STRAIGHT 8, ON THE FOUR, OFFBEAT, SIXTEENS, TRESILLO, CLAVE, PREACHER, SYNCOPATED,
   TRIPLET, TRIPLET SWAY, DOTTED, TWO-STEP, CHANT, JACK, ROLLING, BURST, BACKBEAT,
   HALF TIME, THE ONE          un disegno ritmico fisso: una parola per ogni pallino
-BY WORD / BY PHRASE (sopra la forma d'onda)  un pallino = una parola, oppure una frase
-          intera (THE ONE + BY PHRASE = una frase sull'uno di ogni battuta)
+WORD / PHRASE / SYLLABLE (sopra la forma d'onda)  un pallino = una parola, una frase
+          intera (THE ONE + PHRASE = una frase sull'uno di ogni battuta) oppure una
+          sillaba (le parole lunghe si spezzano sul ritmo: è il modo più "cantato")
 SPEED     metà / normale / doppio
 BREATH    a fine frase aspetta il prossimo battito (BEAT) o la prossima battuta (BAR)
 LOOP      finita la frase, ricomincia dalla battuta dopo
@@ -113,6 +115,79 @@ WHOLE WORDS  acceso = ogni parola si sente fino in fondo e la successiva aspetta
 SWING, GATE (quanto dura ogni parola: al massimo = intera), ACCENT (differenza fra i
 pallini grandi e i piccoli)
 Per le metriche a tempo funzionano bene lo stile CHANT e le frasi con parole corte.
+
+
+SING: LE PAROLE DENTRO LA MUSICA  (novità della 0.4.0)
+La fascia SING ha cinque interruttori. All'inizio sono tutti spenti, e finché restano
+spenti TALKTOME suona esattamente come prima. Si possono accendere uno alla volta o insieme.
+
+STRETCH   tempo e nota si separano.
+          In FLOW ogni parola (o sillaba) si allunga o si stringe per riempire il suo
+          spazio fino alla successiva, senza cambiare nota: la voce non lascia buchi e
+          non si accavalla. Il modo più musicale: FLOW + SYLLABLE + STRETCH.
+          In CLASSIC e 1-SHOT il tasto cambia la nota ma non la velocità (senza STRETCH
+          resta come prima: più acuto = più corto).
+TUNE      la voce viene intonata.
+          KEY + SCALE = tonalità e scala del pezzo (MINOR, MAJOR, DORIAN, PHRYGIAN,
+          MIXOLYDIAN, MINOR PENTA, MAJOR PENTA, BLUES, HARMONIC MINOR, ROOT + FIFTH,
+          ROOT ONLY, CHROMATIC): ogni sillaba va sulla nota della scala più vicina alla sua.
+          SCALE su PLAYED KEY = la nota la decide il tasto che premi (da C3 a B3 sei nel
+          registro naturale della voce). In FLOW tieni un tasto e suonane altri: la frase
+          continua e cambia nota senza ripartire. Così la melodia la suoni tu dalla tastiera.
+          LOCK    basso = resta la cantilena del parlato, spostata sulle note;
+                  alto = ogni sillaba ferma sulla sua nota (più "cantato", più robotico al massimo).
+          TIMBRE  voce più scura (a sinistra) o più chiara (a destra), senza cambiare né
+                  la nota né la velocità.
+          Con TUNE o MELODY accesi, sulla forma d'onda compare la linea azzurra
+          dell'intonazione della voce; i puntini azzurri in basso sono le sillabe.
+METER     WRITE conta le sillabe. Con una melodia caricata: una riga per ogni frase
+          della melodia, una sillaba per ogni nota. Senza melodia: tante sillabe quanti
+          pallini ha una battuta della metrica scelta. Dopo WRITE la riga in alto dice
+          quante sillabe ha ogni riga. Con lo scrittore AI è una richiesta, non una garanzia.
+CHANT     al prossimo TALK chiede alla voce una lettura ritmica, a cantilena (aggiunge
+          da solo le indicazioni al testo: qualche credito in più). Vale per i take nuovi.
+MELODY    canticchi una melodia, e la voce di TALKTOME la canta con le sue parole.
+          1. Registra la melodia su una traccia audio di Live, sul metronomo o sopra il
+             pezzo: una voce sola, senza musica sotto, con sillabe chiare ("da da da",
+             "na na na"), una sillaba per nota. Fino a un minuto e mezzo.
+          2. Porta il file dentro TALKTOME: trascinalo dal Finder sul riquadro a destra
+             della fascia SING, oppure fai clic sul riquadro e sceglilo. Vanno bene WAV,
+             AIFF, MP3, FLAC.
+             Per avere il file della sola melodia da una clip di Live: seleziona la clip
+             e premi Crop Clip (Shift + Cmd + J). Live scrive un file nuovo, con solo quel
+             pezzo, nella cartella del progetto: Samples > Processed > Crop.
+             (Le registrazioni intere stanno in Samples > Recorded.)
+          3. Nel riquadro compaiono le note riconosciute, e MELODY si accende da solo.
+             Scegli FLOW e tieni premuto un tasto: C3 = la melodia com'è, portata
+             nell'ottava della voce; gli altri tasti la trasportano. LOOP la fa ripetere.
+          4. FIT = come le parole si appoggiano alle note. Provali a orecchio:
+               NOTE BY NOTE    una sillaba per nota, in fila
+               PHRASES         ogni frase del testo su una frase della melodia; se le note
+                               sono di più, l'ultima vocale le tiene tutte
+               LONG VOWELS     come PHRASES, ma le note in più vanno alle vocali più lunghe
+               WORD PER NOTE   una parola intera per nota
+             RHYTHM = come vengono letti i tempi che hai canticchiato:
+               ON THE GRID     hai cantato sul tempo del progetto: ogni nota va sul
+                               sedicesimo più vicino (la scelta più sicura)
+               AUTO TEMPO      hai cantato a un altro tempo: lo stima e lo adatta
+               AS HUMMED       libero: le note restano dove le hai cantate
+          5. Una nota di troppo? Clic sul riquadro > Merge the shortest note (si può
+             ripetere). Back to the notes as recognised = torna com'era.
+          6. Per un testo fatto su misura: accendi METER, premi WRITE e poi TALK.
+          Con TUNE acceso su una scala, anche le note della melodia vengono agganciate
+          alla tonalità. La melodia viene salvata nel set di Live.
+
+Cose da sapere
+- La melodia entra come file registrato: uno strumento non può ascoltare il microfono
+  mentre suoni.
+- Con SING acceso la voce viene ricostruita un periodo alla volta: in FLOW questo è
+  compensato (le parole restano sul beat), in CLASSIC, 1-SHOT e SLICE la nota parte
+  10-20 millesimi di secondo dopo il tasto.
+- REVERSE spegne SING (al contrario non c'è niente da intonare).
+- Voci molto gravi o molto roche si intonano meno bene delle altre.
+- Riconoscimento della melodia: funziona meglio con note staccate. Un "mmm" continuo
+  non separa due note uguali di fila; sopra il DO acuto (circa 500 Hz) è meno sicuro.
+  Guarda sempre le note nel riquadro: se una è di troppo, toglila come al punto 5.
 
 
 CHARACTER
@@ -128,9 +203,11 @@ Trascina il tasto verde DRAG TO LIVE su una traccia audio.
 - In CLASSIC / 1-SHOT / SLICE trascini il take. Il pulsante sotto DRAG TO LIVE decide
   come esce: DRAG WITH FX: ON = con il CHARACTER (nastro, radio, chiesa...), OFF = pulito.
 - In FLOW trascini la frase già messa a tempo, lunga un numero intero di battute al
-  BPM del progetto.
+  BPM del progetto. Con SING acceso il file esce già allungato, intonato o cantato
+  sulla melodia, come lo senti.
 Puoi anche trascinare un tuo WAV dentro la finestra di TALKTOME: lo taglia a pezzi e lo
-puoi suonare e mettere a tempo come un take.
+puoi suonare e mettere a tempo come un take. (Se lo lasci sul riquadro della melodia,
+nella fascia SING, viene letto come melodia canticchiata.)
 
 
 SCRITTORE AI (facoltativo)

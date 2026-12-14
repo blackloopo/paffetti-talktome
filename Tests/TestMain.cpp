@@ -107,6 +107,170 @@ static double maxGridError (const std::vector<double>& on, const std::vector<dou
     return worst;
 }
 
+
+//======================================================================================
+// SING: aiuti per le prove
+//======================================================================================
+struct MidiEv { double sec; int note; bool on; };
+
+/** come runEngine, ma con più tasti, una partitura e la registrazione della testina */
+static juce::AudioBuffer<float> runEngineEvents (const Take& take, PlaySettings ps, double bpm, double seconds, const std::vector<MidiEv>& evs,
+                                                 const SingScore* score = nullptr, std::vector<float>* heads = nullptr)
+{
+    const double sr = 48000.0; const int block = 256;
+    Engine e; e.prepare (sr); e.setTake (&take); e.setScore (score);
+    Transport tr; tr.bpm = bpm; tr.playing = true;
+    const int total = (int) (seconds * sr);
+    juce::AudioBuffer<float> out (2, total); out.clear();
+    juce::AudioBuffer<float> buf (2, block);
+    for (int pos = 0; pos + block <= total; pos += block)
+    {
+        buf.clear();
+        juce::MidiBuffer midi;
+        for (auto& ev : evs)
+        {
+            const int at = (int) (ev.sec * sr);
+            if (at >= pos && at < pos + block)
+                midi.addEvent (ev.on ? juce::MidiMessage::noteOn (1, ev.note, 1.0f) : juce::MidiMessage::noteOff (1, ev.note), at - pos);
+        }
+        tr.ppq = (double) pos / sr * bpm / 60.0;
+        e.process (buf, midi, tr, ps);
+        out.copyFrom (0, pos, buf, 0, 0, block); out.copyFrom (1, pos, buf, 1, 0, block);
+        if (heads != nullptr) heads->push_back (e.playhead.load());
+    }
+    return out;
+}
+
+/** voce finta: ogni parola è un soffio piano (la consonante) e poi una o più sillabe intonate (impulsi con due formanti).
+    wordsHz[parola][sillaba] = altezza in Hz. vowelStarts: dove attacca ogni vocale (campioni). */
+static Take::Ptr makeVoiceTake (const std::vector<std::vector<double>>& wordsHz, double sylSec = 0.16, double consSec = 0.05, double gapSec = 0.05,
+                                int sentenceEvery = 4, std::vector<int>* vowelStarts = nullptr)
+{
+    Take::Ptr t = new Take();
+    const double sr = 48000.0;
+    const int cl = (int) (consSec * sr), sl = (int) (sylSec * sr), gl = (int) (gapSec * sr);
+    int total = 9600;
+    for (auto& w : wordsHz) total += cl + sl * (int) w.size() + gl;
+    t->audio.setSize (1, total); t->audio.clear();
+    auto* d = t->audio.getWritePointer (0);
+    juce::Random rng (11);
+    int a = 0, wi = 0;
+    for (auto& w : wordsHz)
+    {
+        for (int i = 0; i < cl; ++i) d[a + i] = 0.02f * (rng.nextFloat() * 2.0f - 1.0f);
+        double phase = 0.0;
+        for (size_t sy = 0; sy < w.size(); ++sy)
+        {
+            const double hz = w[sy];
+            const int K = juce::jmax (1, (int) (3500.0 / hz));
+            std::vector<double> wk ((size_t) K + 1, 0.0); double sum = 0.0;
+            for (int k = 1; k <= K; ++k)
+            {
+                const double f = k * hz;
+                wk[(size_t) k] = (0.3 + std::exp (-std::pow ((f - 700.0) / 250.0, 2.0)) + 0.7 * std::exp (-std::pow ((f - 1200.0) / 300.0, 2.0))) / (double) k;
+                sum += wk[(size_t) k];
+            }
+            const int b = a + cl + (int) sy * sl;
+            if (vowelStarts != nullptr) vowelStarts->push_back (b);
+            const double lo = sy == 0 ? 0.6 : 0.12, hiEnd = sy + 1 == w.size() ? 0.0 : 0.12;      // la prima vocale attacca netta: si misura meglio
+            for (int i = 0; i < sl; ++i)
+            {
+                const double x = (double) i / sr;
+                const double env = juce::jmin (lo + (1.0 - lo) * juce::jmin (1.0, x / 0.012), hiEnd + (1.0 - hiEnd) * juce::jmin (1.0, (sylSec - x) / 0.025));
+                double v = 0.0;
+                for (int k = 1; k <= K; ++k) v += wk[(size_t) k] * std::cos ((double) k * phase);
+                d[b + i] = (float) (0.6 * env * v / sum);
+                phase += juce::MathConstants<double>::twoPi * hz / sr;
+            }
+        }
+        Word wd; wd.start = a; wd.anchor = a + cl; wd.end = a + cl + sl * (int) w.size() + gl;
+        wd.text = juce::String::repeatedString ("da", (int) w.size());
+        wd.sentenceEnd = ((wi + 1) % sentenceEvery == 0) || wi + 1 == (int) wordsHz.size();
+        t->words.push_back (wd);
+        a = wd.end; ++wi;
+    }
+    t->name = "voce finta"; t->id = "sing0001";
+    t->buildPhrases();
+    ensureSing (*t);
+    return t;
+}
+
+/** l'altezza di un audio, istante per istante (la stessa analisi dei take, usata qui come strumento di misura) */
+struct PitchRead
+{
+    PitchMap::Ptr pm; double sr = 48000.0;
+    PitchRead (const juce::AudioBuffer<float>& b, double rate, double maxHz = 500.0) : sr (rate)
+    {
+        juce::AudioBuffer<float> mono (1, b.getNumSamples());
+        mono.copyFrom (0, 0, b, 0, 0, b.getNumSamples());
+        pm = analysePitch (mono, rate, 60.0, maxHz);
+    }
+    /** la nota (mediana) fra due istanti; 0 se non c'è voce */
+    float midi (double t0, double t1) const
+    {
+        std::vector<float> v;
+        for (int f = (int) (t0 * sr / pm->hop); f <= (int) (t1 * sr / pm->hop) && f < (int) pm->f0.size(); ++f)
+            if (f >= 0 && pm->f0[(size_t) f] > 0.0f) v.push_back (scale::midiOf (pm->f0[(size_t) f]));
+        if (v.empty()) return 0.0f;
+        std::sort (v.begin(), v.end());
+        return v[v.size() / 2];
+    }
+};
+
+static float hzToMidi (double hz) { return scale::midiOf ((float) hz); }
+/** distanza (in semitoni) dalla nota con quel nome, in qualunque ottava */
+static float pitchClassError (float midi, int pc)
+{
+    float d = std::fmod (midi - (float) pc, 12.0f); if (d < 0) d += 12.0f;
+    return juce::jmin (d, 12.0f - d);
+}
+static double lastLoud (const juce::AudioBuffer<float>& b, double sr, float thr = 0.02f)
+{
+    const float* d = b.getReadPointer (0);
+    for (int i = b.getNumSamples() - 1; i >= 0; --i) if (std::abs (d[i]) > thr) return (double) i / sr;
+    return 0.0;
+}
+/** quanto è "chiaro" un suono: energia delle differenze / energia */
+static double brightness (const juce::AudioBuffer<float>& b)
+{
+    const float* d = b.getReadPointer (0); double a = 0, e = 0;
+    for (int i = 1; i < b.getNumSamples(); ++i) { a += (double) (d[i] - d[i - 1]) * (d[i] - d[i - 1]); e += (double) d[i] * d[i]; }
+    return e > 0 ? a / e : 0.0;
+}
+/** una melodia canticchiata finta: "da da da" con le note e i tempi dati (battiti a quel bpm) */
+static juce::AudioBuffer<float> makeHum (const std::vector<MelNote>& notes, double bpm, double sr = 48000.0, double cents = 0.0)
+{
+    double endBeat = 0; for (auto& n : notes) endBeat = juce::jmax (endBeat, n.beat + n.len);
+    const double spb = 60.0 / bpm;
+    juce::AudioBuffer<float> b (1, (int) ((endBeat * spb + 0.6) * sr)); b.clear();
+    auto* d = b.getWritePointer (0);
+    juce::Random rng (3);
+    const int lead = (int) (0.2 * sr);
+    for (auto& n : notes)
+    {
+        const double hz = 440.0 * std::pow (2.0, ((double) n.midi - 69.0 + cents / 100.0) / 12.0);
+        const int a = lead + (int) (n.beat * spb * sr), len = (int) (juce::jmax (0.08, n.len * spb - 0.03) * sr);
+        const int cons = (int) (0.018 * sr);
+        double phase = 0.0;
+        const int K = juce::jmax (1, (int) (3000.0 / hz));
+        for (int i = 0; i < len; ++i)
+        {
+            const double x = (double) i / sr, dur = (double) len / sr;
+            if (i < cons) { d[a + i] += 0.015f * (rng.nextFloat() * 2.0f - 1.0f); continue; }       // la "d"
+            const double xv = x - 0.018;
+            const double scoop = -0.6 * std::exp (-xv / 0.03);                                       // si arriva alla nota da sotto
+            const double vib = 0.15 * std::sin (juce::MathConstants<double>::twoPi * 5.2 * xv) * juce::jmin (1.0, xv / 0.2);
+            const double f = hz * std::pow (2.0, (scoop + vib) / 12.0);
+            const double env = juce::jmin (1.0, xv / 0.02) * juce::jmin (1.0, (dur - x) / 0.04);
+            double v = 0.0;
+            for (int k = 1; k <= K; ++k) v += std::cos ((double) k * phase) / (double) (k * k) * (k == 1 ? 1.0 : 1.6);
+            d[a + i] += (float) (0.35 * env * v);
+            phase += juce::MathConstants<double>::twoPi * f / sr;
+        }
+    }
+    return b;
+}
+
 static void savePng (juce::Component& c, const juce::File& f)
 {
     auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
@@ -173,7 +337,27 @@ int main (int argc, char** argv)
         ps.key = (int) get ("key", 9); ps.scale = (int) get ("scale", 6); ps.lock = (float) get ("lock", 1.0); ps.formant = (float) get ("formant", 0);
         ps.pattern = (int) get ("pattern", 3); ps.unit = (int) get ("unit", 0); ps.gate = (float) get ("gate", 1.0); ps.fluid = (float) get ("fluid", 0);
         ps.accent = 0.0f; ps.fit = get ("fit", 0) > 0.5;
-        auto out = renderOffline (*t, ps, nullptr, get ("bpm", 120), 48000.0);
+        SingScore::Ptr score;
+        for (int i = 5; i < argc; ++i)
+            if (juce::String (argv[i]).startsWith ("melody="))
+            {
+                // melody=file.wav: le sillabe vanno sulla melodia canticchiata (fit=0..3, rhythm=0..2)
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (juce::String (argv[i]).fromFirstOccurrenceOf ("=", false, false))));
+                if (rd == nullptr) { std::cout << "melodia non letta" << std::endl; return 1; }
+                juce::AudioBuffer<float> mono (1, (int) rd->lengthInSamples);
+                rd->read (&mono, 0, (int) rd->lengthInSamples, 0, true, false);
+                juce::String rep;
+                auto mel = melodyFromAudio (mono, rd->sampleRate, get ("bpm", 120), (int) get ("rhythm", 0), rep);
+                std::cout << "melodia: " << rep << std::endl;
+                if (mel == nullptr) return 1;
+                score = buildScore (*t, *mel, (int) get ("fit", 1));
+                juce::String ev;
+                for (auto& e : score->events) ev << juce::String (e.beat, 3) << "," << juce::String (e.len, 3) << "," << e.syl << "," << (e.midi + score->transpose) << "\n";
+                juce::File (juce::String (argv[4]) + ".score.csv").replaceWithText (ev);
+                ps.mode = modeFlow; ps.melody = true; ps.fit = false;
+            }
+        auto out = renderOffline (*t, ps, nullptr, get ("bpm", 120), 48000.0, score.get());
         juce::File of (argv[4]); of.deleteFile();
         juce::WavAudioFormat wav;
         if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (of), 48000.0, 1, 16, {}, 0)))
@@ -724,6 +908,479 @@ int main (int argc, char** argv)
     }
 
     //----------------------------------------------------------------------------------
+    std::cout << "\n== SING: ANALISI DELLA VOCE ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        std::vector<std::vector<double>> spec = { { 110 }, { 147, 165 }, { 196 }, { 220, 196, 175 }, { 131 }, { 262 } };
+        std::vector<int> vs;
+        auto t = makeVoiceTake (spec, 0.16, 0.05, 0.05, 3, &vs);
+        std::vector<double> truth; for (auto& w : spec) for (double h : w) truth.push_back (h);
+        const auto& pm = *t->pitch;
+        const int S = pm.syllCount.load();
+        float worst = 0.0f; double worstAnchor = 0.0;
+        for (int i = 0; i < juce::jmin (S, (int) truth.size()); ++i)
+        {
+            worst = juce::jmax (worst, std::abs (pm.sylls[(size_t) i].midi - hzToMidi (truth[(size_t) i])));
+            worstAnchor = juce::jmax (worstAnchor, std::abs ((double) (pm.sylls[(size_t) i].anchor - vs[(size_t) i]) / sr));
+        }
+        std::cout << "  sillabe trovate " << S << " su " << truth.size() << "; nota sbagliata al massimo di " << juce::String (worst, 2)
+                  << " semitoni; attacco della vocale fuori al massimo di " << juce::String (worstAnchor * 1000.0, 1) << " ms" << std::endl;
+        check (S == (int) truth.size(), "analisi: tutte le sillabe trovate (9), né una di più né una di meno");
+        check (worst < 0.35f, "analisi: la nota di ogni sillaba è giusta entro un terzo di semitono");
+        check (worstAnchor < 0.030, "analisi: l'attacco di ogni vocale è trovato entro 30 ms");
+        check (std::abs (pm.medianMidi - hzToMidi (175.0)) < 4.0f, "analisi: il registro della voce è quello giusto");
+
+        //---- senza cambiare niente, quello che esce è quello che c'era
+        PlaySettings ps; ps.mode = modeClassic; ps.stretch = true; ps.attackMs = 0.5f;
+        const double len = (double) t->length() / sr;
+        auto out = runEngine (*t, ps, 120.0, len + 0.4, 60);
+        double best = 0.0; int bestLag = 0;
+        {
+            const float* a = t->audio.getReadPointer (0); const float* b = out.getReadPointer (0);
+            const int n = t->length();
+            double ea = 0; for (int i = 0; i < n; ++i) ea += (double) a[i] * a[i];
+            for (int lag = 0; lag < 1400; lag += 1)
+            {
+                double c = 0, eb = 0;
+                for (int i = 0; i < n; i += 3) { c += (double) a[i] * b[i + lag]; eb += (double) b[i + lag] * b[i + lag]; }
+                const double r = c / std::sqrt (juce::jmax (1.0e-12, (ea / 3.0) * eb));
+                if (r > best) { best = r; bestLag = lag; }
+            }
+        }
+        std::cout << "  SING senza cambi: somiglianza con l'originale " << juce::String (best, 4) << " (ritardo " << juce::String (bestLag / 48.0, 1) << " ms)" << std::endl;
+        check (best > 0.97, "SING a riposo: la voce esce uguale a prima (somiglianza > 0.97)");
+        check (bestLag / 48.0 < 22.0, "SING: il ritardo interno resta sotto i 22 ms");
+
+        //---- il tasto cambia la nota, non la durata
+        auto up = runEngine (*t, ps, 120.0, len + 0.4, 65);
+        PitchRead pr (up, sr);
+        const double lat = bestLag / sr;
+        float worstUp = 0.0f; int k = 0;
+        for (auto& w : spec) for (double h : w)
+        {
+            const double a = (double) vs[(size_t) k] / sr + lat;
+            worstUp = juce::jmax (worstUp, std::abs (pr.midi (a + 0.04, a + 0.12) - (hzToMidi (h) + 5.0f)));
+            ++k;
+        }
+        const double endSame = lastLoud (out, sr), endUp = lastLoud (up, sr);
+        PlaySettings old = ps; old.stretch = false;
+        const double endOld = lastLoud (runEngine (*t, old, 120.0, len + 0.4, 65), sr);
+        std::cout << "  tasto 5 semitoni sopra: errore massimo " << juce::String (worstUp, 2) << " semitoni; durata " << juce::String (endUp, 3) << " s (a riposo "
+                  << juce::String (endSame, 3) << " s, col motore di prima " << juce::String (endOld, 3) << " s)" << std::endl;
+        check (worstUp < 0.3f, "STRETCH sui tasti: +5 semitoni giusti su ogni sillaba");
+        check (std::abs (endUp - endSame) < 0.02, "STRETCH sui tasti: la durata non cambia con la nota");
+        check (endOld < endSame * 0.80, "senza STRETCH resta tutto com'era: più acuto = più corto");
+
+        //---- TIMBRE sposta il colore, non la nota
+        PlaySettings pf = ps; pf.formant = 4.0f;
+        auto bright = runEngine (*t, pf, 120.0, len + 0.4, 60);
+        pf.formant = -4.0f;
+        auto dark = runEngine (*t, pf, 120.0, len + 0.4, 60);
+        PitchRead pb (bright, sr), pd (dark, sr);
+        float worstF = 0.0f; k = 0;
+        for (auto& w : spec) for (double h : w)
+        {
+            const double a = (double) vs[(size_t) k] / sr + lat;
+            worstF = juce::jmax (worstF, std::abs (pb.midi (a + 0.04, a + 0.12) - hzToMidi (h)));
+            worstF = juce::jmax (worstF, std::abs (pd.midi (a + 0.04, a + 0.12) - hzToMidi (h)));
+            ++k;
+        }
+        const double b0 = brightness (out), b1 = brightness (bright), b2 = brightness (dark);
+        std::cout << "  TIMBRE: chiarezza " << juce::String (b2, 4) << " (scuro)  " << juce::String (b0, 4) << " (naturale)  " << juce::String (b1, 4)
+                  << " (chiaro); la nota si sposta al massimo di " << juce::String (worstF, 2) << " semitoni" << std::endl;
+        check (b1 > b0 * 1.15 && b2 < b0 * 0.87, "TIMBRE: a destra più chiaro, a sinistra più scuro");
+        check (worstF < 0.3f, "TIMBRE: la nota non si muove");
+
+        //---- TUNE
+        auto scales = scale::names();
+        PlaySettings pt = ps; pt.tune = true; pt.lock = 1.0f; pt.key = 9; pt.scale = scales.indexOf ("ROOT ONLY");
+        PitchRead p1 (runEngine (*t, pt, 120.0, len + 0.4, 60), sr);
+        float worstRoot = 0.0f; k = 0;
+        for (auto& w : spec) for (size_t q = 0; q < w.size(); ++q)
+        {
+            const double a = (double) vs[(size_t) k] / sr + lat;
+            worstRoot = juce::jmax (worstRoot, pitchClassError (p1.midi (a + 0.05, a + 0.13), 9));
+            ++k;
+        }
+        pt.scale = scales.indexOf ("MINOR PENTA");
+        PitchRead p2 (runEngine (*t, pt, 120.0, len + 0.4, 60), sr);
+        float worstPenta = 0.0f; k = 0;
+        for (auto& w : spec) for (double h : w)
+        {
+            const double a = (double) vs[(size_t) k] / sr + lat;
+            worstPenta = juce::jmax (worstPenta, std::abs (p2.midi (a + 0.05, a + 0.13) - scale::snap (hzToMidi (h), 9, pt.scale)));
+            ++k;
+        }
+        pt.scale = 0;                                             // PLAYED KEY
+        PitchRead p3 (runEngine (*t, pt, 120.0, len + 0.4, 64), sr);
+        float worstKey = 0.0f, farthest = 0.0f; k = 0;
+        for (auto& w : spec) for (size_t q = 0; q < w.size(); ++q)
+        {
+            const double a = (double) vs[(size_t) k] / sr + lat;
+            const float m = p3.midi (a + 0.05, a + 0.13);
+            worstKey = juce::jmax (worstKey, pitchClassError (m, 4));
+            farthest = juce::jmax (farthest, std::abs (m - pm.medianMidi));
+            ++k;
+        }
+        std::cout << "  TUNE (LOCK al massimo): fuori dalla nota al massimo " << juce::String (worstRoot * 100.0f, 0) << " cent (ROOT ONLY, LA), "
+                  << juce::String (worstPenta * 100.0f, 0) << " cent (MINOR PENTA), " << juce::String (worstKey * 100.0f, 0) << " cent (PLAYED KEY, MI)" << std::endl;
+        check (worstRoot < 0.25f, "TUNE su ROOT ONLY: ogni sillaba canta un LA");
+        check (worstPenta < 0.25f, "TUNE su MINOR PENTA: ogni sillaba va sulla nota della scala più vicina alla sua");
+        check (worstKey < 0.25f && farthest < 7.0f, "TUNE su PLAYED KEY: il tasto MI fa cantare MI, nel registro della voce");
+
+        // LOCK basso: resta la cantilena del parlato (le note non sono tutte uguali), ma il centro è sulla scala
+        pt.scale = scales.indexOf ("ROOT ONLY"); pt.lock = 0.0f;
+        PitchRead p4 (runEngine (*t, pt, 120.0, len + 0.4, 60), sr);
+        check (p4.midi (0.0, len) > 0.0f, "TUNE con LOCK a zero: la voce c'è");
+
+        //---- SLICE a sillabe: un tasto per sillaba
+        PlaySettings pl; pl.mode = modeSlice; pl.unit = 2;
+        bool allRight = true;
+        for (int i = 0; i < S; ++i)
+        {
+            auto o = runEngine (*t, pl, 120.0, 0.5, Engine::baseNote + i);
+            PitchRead q (o, sr);
+            const float m = q.midi (0.0, 0.5);
+            if (std::abs (m - hzToMidi (truth[(size_t) i])) > 0.4f) { allRight = false; std::cout << "    sillaba " << i << ": nota " << m << " invece di " << hzToMidi (truth[(size_t) i]) << std::endl; }
+        }
+        check (allRight, "SLICE a sillabe: ogni tasto da C1 suona la sua sillaba");
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== SING: PAROLE CHE RIEMPIONO IL TEMPO (FLOW + STRETCH) ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        std::vector<std::vector<double>> spec = { { 150 }, { 165 }, { 185 }, { 140 }, { 175 }, { 196 }, { 160 }, { 130 } };
+        auto t = makeVoiceTake (spec, 0.14, 0.05, 0.04, 4);
+        auto names = patternNames();
+        PlaySettings ps; ps.mode = modeFlow; ps.gate = 1.0f; ps.accent = 0.0f; ps.pattern = names.indexOf ("STRAIGHT 8");
+        const int n = (int) spec.size();
+
+        auto measure = [&] (const juce::AudioBuffer<float>& out, double step, double& grid, double& fill)
+        {
+            auto on = onsetsOf (out, sr, 0.15f);
+            std::vector<double> got (on.begin() + (on.empty() ? 0 : 1), on.end()), exp;
+            for (int i = 1; i < n; ++i) exp.push_back (step * i);
+            grid = (int) on.size() == n ? maxGridError (got, exp) : 9.0;
+            if (std::getenv ("TTM_DEBUG") != nullptr) { std::cout << "    attacchi:"; for (double o : on) std::cout << " " << juce::String (o * 1000.0, 1); std::cout << std::endl;
+                std::cout << "    livello a +155..185 ms:"; for (int i = 0; i + 1 < n; ++i) std::cout << " " << juce::String (out.getMagnitude (0, (int) ((step * i + step - 0.095) * sr), (int) (0.03 * sr)), 2); std::cout << std::endl; }
+            if (std::getenv ("TTM_DEBUG") != nullptr) { std::cout << "    profilo 240..500 ms:"; for (int q = 0; q < 26; ++q) std::cout << " " << juce::String (out.getMagnitude (0, (int) ((0.24 + 0.01 * q) * sr), (int) (0.01 * sr)), 2); std::cout << std::endl; }
+            fill = 1.0;                                            // quanto suono c'è poco prima della parola dopo
+            for (int i = 1; i + 1 < n; ++i) fill = juce::jmin (fill, (double) out.getMagnitude (0, (int) ((step * i + step - 0.095) * sr), (int) (0.03 * sr)));
+            return (int) on.size();
+        };
+        double g0, f0, g1, f1;
+        ps.stretch = false;
+        const int c0 = measure (runEngine (*t, ps, 120.0, 2.4, 60), 0.25, g0, f0);
+        ps.stretch = true;
+        const int c1 = measure (runEngine (*t, ps, 120.0, 2.4, 60), 0.25, g1, f1);
+        std::cout << "  ottavi a 120: senza STRETCH " << c0 << " parole, fuori griglia " << juce::String (g0 * 1000.0, 2) << " ms, suono prima della parola dopo "
+                  << juce::String (f0, 3) << "; con STRETCH " << c1 << " parole, fuori griglia " << juce::String (g1 * 1000.0, 2) << " ms, suono " << juce::String (f1, 3) << std::endl;
+        check (c1 == n && g1 < 0.004, "FLOW + STRETCH: la vocale di ogni parola cade sul passo (entro 4 ms)");
+        check (f1 > 0.12 && f0 < 0.03, "FLOW + STRETCH: la parola si allunga fino alla successiva (senza STRETCH lì c'è silenzio)");
+
+        // la nota non cambia mentre la parola si allunga
+        {
+            auto out = runEngine (*t, ps, 120.0, 2.4, 60);
+            PitchRead pr (out, sr);
+            float worst = 0.0f;
+            for (int i = 1; i < n; ++i) worst = juce::jmax (worst, std::abs (pr.midi (0.25 * i + 0.03, 0.25 * i + 0.17) - hzToMidi (spec[(size_t) i][0])));
+            std::cout << "  parole allungate: la nota resta la loro, errore massimo " << juce::String (worst, 2) << " semitoni" << std::endl;
+            check (worst < 0.3f, "FLOW + STRETCH: allungare non cambia la nota");
+        }
+
+        // a ritmo fitto le parole si stringono
+        ps.pattern = names.indexOf ("SIXTEENS");
+        double g2, f2;
+        const int c2 = measure (runEngine (*t, ps, 120.0, 1.4, 60), 0.125, g2, f2);
+        std::cout << "  sedicesimi a 120 (parole più lunghe del passo): " << c2 << " parole, fuori griglia " << juce::String (g2 * 1000.0, 2) << " ms" << std::endl;
+        check (c2 == n && g2 < 0.004, "FLOW + STRETCH fitto: le parole si stringono e restano sul passo");
+
+        // FLOW a sillabe: una sillaba per passo, in ordine
+        std::vector<std::vector<double>> spec2 = { { 130, 165 }, { 196, 147 }, { 175, 220 }, { 139, 185 } };
+        auto t2 = makeVoiceTake (spec2, 0.15, 0.05, 0.05, 2);
+        std::vector<double> truth; for (auto& w : spec2) for (double h : w) truth.push_back (h);
+        ps.pattern = names.indexOf ("STRAIGHT 8"); ps.unit = 2;
+        auto out = runEngine (*t2, ps, 120.0, 2.4, 60);
+        PitchRead pr (out, sr);
+        float worst = 0.0f;
+        for (int i = 0; i < 8; ++i)
+        {
+            const float m = pr.midi (0.25 * i + 0.07, 0.25 * i + 0.17);
+            worst = juce::jmax (worst, std::abs (m - hzToMidi (truth[(size_t) i])));
+        }
+        std::cout << "  FLOW a sillabe: su ogni ottavo la sillaba giusta, errore di nota massimo " << juce::String (worst, 2) << " semitoni" << std::endl;
+        check (t2->pitch->syllCount.load() == 8 && worst < 0.4f, "FLOW BY SYLLABLE: una sillaba per passo, nell'ordine giusto");
+
+        // legato: con TUNE un altro tasto cambia la nota senza far ripartire la frase
+        ps.unit = 0; ps.tune = true; ps.scale = 0; ps.lock = 1.0f;
+        std::vector<float> heads;
+        auto leg = runEngineEvents (*t, ps, 120.0, 2.2, { { 0.0, 60, true }, { 0.9, 67, true }, { 1.6, 67, false } }, nullptr, &heads);
+        PitchRead pl (leg, sr);
+        const float a = pl.midi (0.30, 0.80), b = pl.midi (1.05, 1.50), c = pl.midi (1.78, 1.95);
+        auto headAt = [&] (double sec) { return heads[(size_t) juce::jlimit (0, (int) heads.size() - 1, (int) (sec * sr / 256.0))]; };
+        std::cout << "  legato: nota " << juce::String (a, 2) << " -> " << juce::String (b, 2) << " -> " << juce::String (c, 2) << "; posizione nel take a 0.8 s "
+                  << juce::String (headAt (0.8), 2) << ", a 1.3 s " << juce::String (headAt (1.3), 2) << std::endl;
+        check (pitchClassError (a, 0) < 0.25f && pitchClassError (b, 7) < 0.25f && pitchClassError (c, 0) < 0.25f, "FLOW + TUNE: DO, poi SOL col secondo tasto, poi di nuovo DO quando lo si lascia");
+        check (headAt (1.3) > headAt (0.8) + 0.1f, "FLOW + TUNE: il secondo tasto non fa ripartire la frase");
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== MELODY: LE SILLABE SULLE NOTE ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        // quattro parole di due sillabe, due frasi
+        std::vector<std::vector<double>> spec = { { 150, 150 }, { 150, 150 }, { 150, 150 }, { 150, 150 } };
+        auto t = makeVoiceTake (spec, 0.15, 0.05, 0.05, 2);
+        check (t->pitch->syllCount.load() == 8 && t->phrases.size() == 2, "take di prova: 8 sillabe in 2 frasi");
+        auto mk = [] (std::initializer_list<int> perPhrase, double len)
+        {
+            Melody::Ptr m = new Melody();
+            double beat = 0.0; int note = 60;
+            for (int cnt : perPhrase)
+            {
+                for (int i = 0; i < cnt; ++i) { m->notes.push_back ({ beat, len, note, i == 0 }); beat += len; note += (i % 2 ? -1 : 2); }
+                beat = std::ceil (beat / 4.0) * 4.0;
+            }
+            m->lengthBeats = juce::jmax (4.0, beat);
+            return m;
+        };
+        auto order = [] (const SingScore& sc)
+        {
+            int next = 0; double last = -1.0; bool ok = true;
+            for (auto& e : sc.events) { if (e.beat < last - 1.0e-9) ok = false; last = e.beat; if (e.syl >= 0) { if (e.syl != next) ok = false; ++next; } }
+            return ok ? next : -1;
+        };
+        auto holds = [] (const SingScore& sc) { int n = 0; for (auto& e : sc.events) if (e.syl < 0) ++n; return n; };
+
+        auto m44 = mk ({ 4, 4 }, 1.0);
+        auto s0 = buildScore (*t, *m44, 0);
+        check ((int) s0->events.size() == 8 && order (*s0) == 8 && holds (*s0) == 0, "NOTE BY NOTE: otto sillabe su otto note, una per nota");
+
+        auto m66 = mk ({ 6, 6 }, 0.5);
+        auto s1 = buildScore (*t, *m66, 1);
+        bool lastTakesAll = s1->events.size() == 12 && s1->events[3].syl == 3 && s1->events[4].syl < 0 && s1->events[5].syl < 0 && std::abs (s1->events[3].len - 1.5) < 1.0e-6;
+        check ((int) s1->events.size() == 12 && order (*s1) == 8 && holds (*s1) == 4 && lastTakesAll, "PHRASES: frase su frase; con più note che sillabe l'ultima sillaba tiene le note in più");
+        auto s2 = buildScore (*t, *m66, 2);
+        check ((int) s2->events.size() == 12 && order (*s2) == 8 && holds (*s2) == 4, "LONG VOWELS: le note in più vanno alle vocali, tutte le sillabe una volta sola e in ordine");
+
+        auto m33 = mk ({ 3, 3 }, 1.0);
+        auto s3 = buildScore (*t, *m33, 1);
+        check ((int) s3->events.size() == 8 && order (*s3) == 8 && holds (*s3) == 0, "PHRASES con più sillabe che note: una nota si divide, nessuna sillaba si perde");
+
+        auto s4 = buildScore (*t, *m44, 3);
+        bool pairs = s4->events.size() == 8;
+        for (size_t i = 0; pairs && i + 1 < 8; i += 2)
+            pairs = s4->events[i].midi == s4->events[i + 1].midi && std::abs (s4->events[i + 1].beat - (s4->events[i].beat + 0.5)) < 1.0e-6;
+        check (pairs && order (*s4) == 8, "WORD PER NOTE: le due sillabe di ogni parola si dividono la stessa nota");
+
+        auto m3 = mk ({ 3 }, 1.0);                                // melodia più corta del testo: ricomincia
+        auto s5 = buildScore (*t, *m3, 0);
+        check ((int) s5->events.size() == 8 && order (*s5) == 8 && std::abs (s5->lengthBeats - 12.0) < 1.0e-6 && std::abs (s5->events[3].beat - 4.0) < 1.0e-6,
+               "melodia più corta del testo: il giro ricomincia finché ci sono sillabe");
+
+        //---- e adesso si canta: quattro parole su DO MI SOL MI
+        std::vector<std::vector<double>> one = { { 150 }, { 150 }, { 150 }, { 150 } };
+        auto tv = makeVoiceTake (one, 0.14, 0.05, 0.04, 4);
+        Melody::Ptr mel = new Melody();
+        const int mnotes[4] = { 60, 64, 67, 64 };
+        for (int i = 0; i < 4; ++i) mel->notes.push_back ({ (double) i, 1.0, mnotes[i], i == 0 });
+        mel->lengthBeats = 4.0;
+        auto sc = buildScore (*tv, *mel, 0);
+        PlaySettings ps; ps.mode = modeFlow; ps.melody = true; ps.gate = 1.0f; ps.lock = 1.0f;
+        auto out = runEngineEvents (*tv, ps, 120.0, 2.6, { { 0.0, 60, true } }, sc.get());
+        auto on = onsetsOf (out, sr, 0.15f);
+        std::vector<double> got (on.begin() + (on.empty() ? 0 : 1), on.end()), exp = { 0.5, 1.0, 1.5 };
+        PitchRead pr (out, sr);
+        float worst = 0.0f; double held = 1.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            const double a = 0.5 * i + (i == 0 ? 0.08 : 0.0);
+            worst = juce::jmax (worst, std::abs (pr.midi (a + 0.08, a + 0.36) - (float) (mnotes[i] + sc->transpose)));
+            if (i < 3) held = juce::jmin (held, (double) out.getMagnitude (0, (int) ((0.5 * i + 0.36) * sr), (int) (0.04 * sr)));
+        }
+        if (std::getenv ("TTM_DEBUG") != nullptr) { std::cout << "    attacchi:"; for (double o : on) std::cout << " " << juce::String (o * 1000.0, 1); std::cout << std::endl; }
+        std::cout << "  melodia DO MI SOL MI (spostata di " << sc->transpose << " semitoni nel registro della voce): " << on.size() << " attacchi, fuori tempo al massimo "
+                  << juce::String (maxGridError (got, exp) * 1000.0, 2) << " ms; nota sbagliata al massimo di " << juce::String (worst * 100.0f, 0)
+                  << " cent; vocale tenuta fino a fine nota (livello " << juce::String (held, 2) << ")" << std::endl;
+        check ((int) on.size() == 4 && maxGridError (got, exp) < 0.005, "MELODY: ogni sillaba attacca sulla sua nota (entro 5 ms)");
+        check (worst < 0.25f, "MELODY: ogni sillaba canta la nota della melodia (entro 25 cent)");
+        check (held > 0.12, "MELODY: la vocale dura quanto la nota");
+        check (sc->transpose == -12, "MELODY: la melodia viene portata nell'ottava della voce");
+
+        // il tasto traspone
+        auto out2 = runEngineEvents (*tv, ps, 120.0, 2.6, { { 0.0, 62, true } }, sc.get());
+        PitchRead pr2 (out2, sr);
+        float worst2 = 0.0f;
+        for (int i = 1; i < 4; ++i) worst2 = juce::jmax (worst2, std::abs (pr2.midi (0.5 * i + 0.08, 0.5 * i + 0.36) - (float) (mnotes[i] + sc->transpose + 2)));
+        check (worst2 < 0.25f, "MELODY: il tasto RE alza tutta la melodia di un tono");
+
+        // con TUNE su una scala la melodia viene anche agganciata alla tonalità
+        auto pk = ps; pk.tune = true; pk.key = 0; pk.scale = scale::names().indexOf ("ROOT + FIFTH");
+        auto out3 = runEngineEvents (*tv, pk, 120.0, 2.6, { { 0.0, 60, true } }, sc.get());
+        PitchRead pr3 (out3, sr);
+        const float e2 = pr3.midi (0.5 + 0.08, 0.5 + 0.36);
+        check (juce::jmin (pitchClassError (e2, 0), pitchClassError (e2, 7)) < 0.25f, "MELODY + TUNE: il MI della melodia va sulla nota della scala (DO o SOL)");
+
+        // una vocale tenuta su più note (melisma): quattro sillabe su otto ottavi, l'ultima ne tiene cinque
+        Melody::Ptr mel8 = new Melody();
+        const int n8[8] = { 60, 62, 64, 65, 67, 65, 64, 62 };
+        for (int i = 0; i < 8; ++i) mel8->notes.push_back ({ 0.5 * i, 0.5, n8[i], i == 0 });
+        mel8->lengthBeats = 4.0;
+        auto sc8 = buildScore (*tv, *mel8, 1);
+        auto out4 = runEngineEvents (*tv, ps, 120.0, 2.6, { { 0.0, 60, true } }, sc8.get());
+        PitchRead pr4 (out4, sr);
+        float worst4 = 0.0f;
+        for (int i = 4; i < 8; ++i) worst4 = juce::jmax (worst4, std::abs (pr4.midi (0.25 * i + 0.07, 0.25 * i + 0.21) - (float) (n8[i] + sc8->transpose)));
+        auto on4 = onsetsOf (out4, sr, 0.15f);
+        std::cout << "  vocale tenuta su cinque note: errore massimo " << juce::String (worst4 * 100.0f, 0) << " cent, attacchi " << on4.size() << " (devono essere 4: le note cambiano senza riattaccare)" << std::endl;
+        check (worst4 < 0.3f && (int) on4.size() == 4, "MELODY: una vocale tenuta cambia nota senza ripartire");
+
+        // senza interruttore MELODY il FLOW torna alla metrica di prima
+        auto pn = ps; pn.melody = false; pn.pattern = patternNames().indexOf ("STRAIGHT 8");
+        auto out5 = runEngineEvents (*tv, pn, 120.0, 1.4, { { 0.0, 60, true } }, sc.get());
+        auto on5 = onsetsOf (out5, sr, 0.15f);
+        check ((int) on5.size() == 4 && std::abs (on5[1] - 0.25) < 0.004, "MELODY spento: il FLOW segue la metrica (ottavi), come prima");
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== MELODY: RICONOSCERE UNA MELODIA CANTICCHIATA ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        struct Case { const char* name; std::vector<MelNote> notes; double bpm; double cents; };
+        std::vector<Case> cases = {
+            { "otto note, ottavi e quarti, voce d'uomo", { { 0, 0.5, 50 }, { 0.5, 0.5, 52 }, { 1, 1, 53 }, { 2, 0.5, 57 }, { 2.5, 0.5, 55 }, { 3, 1, 53 }, { 4, 1, 52 }, { 5, 2, 50 } }, 120.0, 0.0 },
+            { "con sedicesimi e una pausa, voce di donna", { { 0, 0.25, 64 }, { 0.25, 0.25, 66 }, { 0.5, 0.5, 68 }, { 1, 1, 71 }, { 2.5, 0.5, 69 }, { 3, 0.5, 68 }, { 3.5, 0.5, 66 }, { 4, 2, 64 } }, 110.0, 0.0 },
+            { "cantata 30 cent calante", { { 0, 1, 55 }, { 1, 1, 58 }, { 2, 0.5, 60 }, { 2.5, 0.5, 62 }, { 3, 1, 60 }, { 4, 1.5, 58 }, { 5.5, 0.5, 57 }, { 6, 2, 55 } }, 100.0, -30.0 },
+        };
+        int rightNotes = 0, total = 0, rightOn = 0, rightLen = 0, rightCount = 0;
+        for (auto& c : cases)
+        {
+            auto hum = makeHum (c.notes, c.bpm, sr, c.cents);
+            juce::String report;
+            auto mel = melodyFromAudio (hum, sr, c.bpm, 0, report);
+            const int found = mel != nullptr ? (int) mel->notes.size() : 0;
+            int rn = 0, ro = 0, rl = 0;
+            if (found == (int) c.notes.size())
+            {
+                ++rightCount;
+                for (size_t i = 0; i < c.notes.size(); ++i)
+                {
+                    if (mel->notes[i].midi == c.notes[i].midi) ++rn;
+                    if (std::abs (mel->notes[i].beat - c.notes[i].beat) < 0.01) ++ro;
+                    if (std::abs (mel->notes[i].len - c.notes[i].len) <= 0.25 + 0.01) ++rl;
+                }
+            }
+            total += (int) c.notes.size(); rightNotes += rn; rightOn += ro; rightLen += rl;
+            std::cout << "  " << c.name << ": trovate " << found << " note su " << c.notes.size() << ", giuste " << rn << ", attacchi sul sedicesimo giusto " << ro
+                      << ", durate entro un sedicesimo " << rl << (mel != nullptr ? "  (accordatura " + juce::String (mel->tuningCents, 0) + " cent)" : juce::String()) << std::endl;
+        }
+        check (rightCount == (int) cases.size(), "melodia canticchiata (finta): il numero di note è giusto in tutti i casi");
+        check (rightNotes == total, "melodia canticchiata (finta): tutte le note riconosciute");
+        check (rightOn == total, "melodia canticchiata (finta): tutti gli attacchi sul sedicesimo giusto");
+        check (rightLen == total, "melodia canticchiata (finta): tutte le durate entro un sedicesimo");
+
+        // salvata e riaperta resta uguale
+        auto hum = makeHum (cases[0].notes, 120.0, sr);
+        juce::String report;
+        auto mel = melodyFromAudio (hum, sr, 120.0, 0, report);
+        auto back = mel != nullptr ? Melody::fromJson (mel->toJson()) : nullptr;
+        bool same = back != nullptr && back->notes.size() == mel->notes.size();
+        for (size_t i = 0; same && i < mel->notes.size(); ++i)
+            same = back->notes[i].midi == mel->notes[i].midi && std::abs (back->notes[i].beat - mel->notes[i].beat) < 1.0e-6 && std::abs (back->notes[i].len - mel->notes[i].len) < 1.0e-6;
+        check (same, "melodia salvata e riaperta: stesse note, stessi tempi");
+        if (mel != nullptr)
+        {
+            // lo stesso canto a un altro tempo di progetto: AS HUMMED tiene i secondi, ON THE GRID tiene i sedicesimi
+            Melody m2 (*mel);
+            m2.layout (90.0, 2);
+            check (! m2.notes.empty() && std::abs (m2.notes[2].beat * 60.0 / 90.0 - (mel->notes[2].beat * 0.5)) < 0.03, "AS HUMMED: a un altro tempo le note restano dove sono state cantate (in secondi)");
+        }
+    }
+
+    //----------------------------------------------------------------------------------
+    std::cout << "\n== METER: CONTARE LE SILLABE ==" << std::endl;
+    {
+        struct W { const char* w; int n; int lang; };
+        const W list[] = {
+            { "freedom", 2, 0 }, { "music", 2, 0 }, { "love", 1, 0 }, { "fire", 1, 0 }, { "people", 2, 0 }, { "beautiful", 3, 0 }, { "night", 1, 0 }, { "dancing", 2, 0 },
+            { "rhythm", 2, 0 }, { "every", 2, 0 }, { "table", 2, 0 }, { "little", 2, 0 }, { "walked", 1, 0 }, { "wanted", 2, 0 }, { "voices", 2, 0 }, { "time", 1, 0 },
+            { "remember", 3, 0 }, { "together", 3, 0 }, { "heaven", 2, 0 }, { "power", 2, 0 }, { "quiet", 2, 0 }, { "being", 2, 0 }, { "idea", 3, 0 }, { "something", 2, 0 },
+            { "temperature", 4, 0 }, { "already", 3, 0 }, { "running", 2, 0 }, { "house", 1, 0 }, { "places", 2, 0 }, { "moved", 1, 0 }, { "create", 2, 0 }, { "radio", 3, 0 },
+            { "libertà", 3, 5 }, { "musica", 3, 5 }, { "notte", 2, 5 }, { "cuore", 2, 5 }, { "ballare", 3, 5 }, { "silenzio", 3, 5 }, { "più", 1, 5 }, { "strada", 2, 5 },
+            { "libertad", 3, 6 }, { "corazón", 3, 6 }, { "noche", 2, 6 }, { "fuego", 2, 6 }, { "música", 3, 6 },
+            { "liberdade", 4, 2 }, { "coração", 3, 2 }, { "noite", 2, 2 }, { "ritmo", 2, 2 },
+            { "liberté", 3, 7 }, { "musique", 2, 7 }, { "nuit", 1, 7 }, { "danse", 1, 7 }, { "ensemble", 2, 7 },
+        };
+        int ok = 0, tot = 0; juce::String wrong;
+        for (auto& e : list)
+        {
+            ++tot;
+            const int got = countSyllables (juce::String::fromUTF8 (e.w), e.lang);
+            if (got == e.n) ++ok; else wrong << " " << juce::String::fromUTF8 (e.w) << "(" << got << " invece di " << e.n << ")";
+        }
+        std::cout << "  sillabe contate giuste su " << ok << " parole di " << tot << (wrong.isNotEmpty() ? "; sbagliate:" + wrong : juce::String()) << std::endl;
+        check (ok >= tot - 3, "conteggio delle sillabe: giusto su quasi tutte le parole di prova (al massimo 3 errori su " + juce::String (tot) + ")");
+        check (countSyllables ("[quiet, measured] Say freedom. Say it like you mean it.", 0) == 9, "conteggio: i [tag] non contano, la riga intera sì (9)");
+
+        // lo scrittore in metrica
+        int exact = 0, lines = 0, near = 0; juce::String sample;
+        for (int style = 0; style < 4; ++style)
+            for (int seed = 0; seed < 6; ++seed)
+            {
+                WriterRequest rq; rq.word = seed % 2 ? "freedom" : "night"; rq.style = style; rq.mood = seed % 3; rq.length = 1; rq.seed = 100 + seed; rq.language = 0;
+                rq.meter = { 8, 6, 8, 5 };
+                const auto text = Writer::write (rq);
+                juce::StringArray ls; ls.addLines (text); int li = 0;
+                for (auto& l : ls)
+                {
+                    if (l.trim().isEmpty()) continue;
+                    const int want = rq.meter[(size_t) (li % 4)], got = countSyllables (l, 0);
+                    ++lines; if (got == want) ++exact; if (std::abs (got - want) <= 1) ++near;
+                    ++li;
+                }
+                if (style == 0 && seed == 1) sample = text;
+            }
+        std::cout << "  scrittore in metrica (8-6-8-5 sillabe): righe esatte " << exact << " su " << lines << ", entro una sillaba " << near << std::endl;
+        std::cout << "  esempio:\n    " << sample.replace ("\n", "\n    ") << std::endl;
+        check (lines >= 24 * 4 && exact >= (lines * 9) / 10, "METER: almeno nove righe su dieci hanno esattamente le sillabe chieste");
+        check (near == lines, "METER: nessuna riga sbaglia di più di una sillaba");
+
+        // le altre lingue
+        {
+            const auto langs = Writer::languageNames();
+            int worstNear = 100;
+            for (int lang = 1; lang < langs.size(); ++lang)
+            {
+                int ex = 0, ln = 0, nr = 0;
+                for (int seed = 0; seed < 8; ++seed)
+                {
+                    WriterRequest rq; rq.word = seed % 2 ? "freedom" : "night"; rq.style = seed % 4; rq.mood = seed % 3; rq.length = 1; rq.seed = 300 + seed; rq.language = lang;
+                    rq.meter = { 8, 6, 8, 5 };
+                    juce::StringArray ls; ls.addLines (Writer::write (rq)); int li = 0;
+                    for (auto& l : ls)
+                    {
+                        if (l.trim().isEmpty()) continue;
+                        const int want = rq.meter[(size_t) (li % 4)], got = countSyllables (l, lang);
+                        ++ln; if (got == want) ++ex; if (std::abs (got - want) <= 1) ++nr;
+                        ++li;
+                    }
+                }
+                std::cout << "  METER in " << langs[lang] << ": righe esatte " << ex << " su " << ln << ", entro una sillaba " << nr << std::endl;
+                worstNear = juce::jmin (worstNear, ln > 0 ? nr * 100 / ln : 0);
+            }
+            check (worstNear == 100, "METER nelle altre lingue: nessuna riga sbaglia di più di una sillaba (contate dal plugin)");
+        }
+
+        // CHANT
+        const auto ch = chantText ("Say freedom.\nSay it like you mean it.\n[quiet] Slow down.\nThe door was never locked.");
+        juce::StringArray cl; cl.addLines (ch);
+        check (cl.size() == 4 && cl[0].startsWith ("[chanting") && ! cl[1].startsWith ("[") && cl[3].startsWith ("[chanting"), "CHANT: la richiesta di cantilena va sulla prima riga e poi ogni tre");
+        check (chantText ("[quiet, measured] Turn to the person next to you.").startsWith ("[quiet, measured, chanting"), "CHANT: se la riga ha già un tag, la richiesta entra nello stesso tag");
+        check (chantText (ch) == ch, "CHANT: applicato due volte non raddoppia");
+    }
+
+    //----------------------------------------------------------------------------------
     std::cout << "\n== CARATTERE (EFFETTI) ==" << std::endl;
     {
         const double sr = 48000.0; const int block = 256;
@@ -976,6 +1633,111 @@ int main (int argc, char** argv)
             check (f3.existsAsFile() && f3 != f2 && f3.getFileName().contains ("TAPE"), "trascinamento del take con carattere: file stampato a parte");
         }
 
+        // SING dal plugin intero: melodia canticchiata da un file, adattamenti, metrica, cantilena
+        {
+            std::cout << "\n== SING DAL PLUGIN INTERO ==" << std::endl;
+            const std::vector<MelNote> hn = { { 0, 0.5, 50 }, { 0.5, 0.5, 52 }, { 1, 1, 53 }, { 2, 0.5, 57 }, { 2.5, 0.5, 55 }, { 3, 1, 53 }, { 4, 1, 52 }, { 5, 2, 50 } };
+            auto hum = makeHum (hn, 120.0);
+            auto hf = outDir.getChildFile ("canticchiata.wav"); hf.deleteFile();
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatWriter> wr (wav.createWriterFor (new juce::FileOutputStream (hf), 48000.0, 1, 24, {}, 0));
+                wr->writeFromAudioSampleBuffer (hum, 0, hum.getNumSamples());
+            }
+            p.selectTake (0); pump (50);
+            p.setParam (id::mode, (float) modeFlow);
+            p.importMelody (hf); pump (50);
+            const bool got = p.melody != nullptr && p.melody->notes.size() == hn.size();
+            bool notesOk = got;
+            for (size_t i = 0; notesOk && i < hn.size(); ++i) notesOk = p.melody->notes[i].midi == hn[i].midi && std::abs (p.melody->notes[i].beat - hn[i].beat) < 0.01;
+            std::cout << "  " << p.getStatus() << std::endl;
+            check (notesOk, "melodia da file: otto note riconosciute, giuste e al posto giusto");
+            check (p.getParam (id::melodyOn) > 0.5f && p.scoreEventCount() > 0, "melodia caricata: MELODY si accende e la partitura è pronta");
+            juce::StringArray fits;
+            for (int f = 0; f < 4; ++f) { p.setFit (f); fits.add (juce::String (p.scoreEventCount())); }
+            std::cout << "  scatti della partitura per i quattro adattamenti: " << fits.joinIntoString (" / ") << std::endl;
+            check (! fits.contains ("0"), "i quattro adattamenti (FIT) danno tutti una partitura");
+            p.setFit (1);
+            {
+                juce::AudioBuffer<float> all (2, 48000 * 4); all.clear();
+                juce::AudioBuffer<float> b (2, 256);
+                for (int pos = 0; pos + 256 <= all.getNumSamples(); pos += 256)
+                {
+                    juce::MidiBuffer m; if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                    ph.ppq = (double) pos / 48000.0 * 2.0;
+                    p.processBlock (b, m);
+                    all.copyFrom (0, pos, b, 0, 0, 256); all.copyFrom (1, pos, b, 1, 0, 256);
+                }
+                bool finite = true; float pk = 0;
+                for (int i = 0; i < all.getNumSamples(); ++i) { finite = finite && std::isfinite (all.getSample (0, i)); pk = juce::jmax (pk, std::abs (all.getSample (0, i))); }
+                check (finite && pk > 0.05f && pk <= 1.0f, "plugin intero in FLOW con MELODY: canta (picco " + juce::String (pk, 2) + ")");
+            }
+            // ritocco a mano: una nota in meno, e ritorno
+            {
+                const int before = (int) p.melody->notes.size();
+                p.simplifyMelody();
+                const int after = (int) p.melody->notes.size();
+                const bool marked = ! p.melody->recognised.empty();
+                auto again = Melody::fromJson (p.melody->toJson());
+                const bool kept = again != nullptr && (int) again->notes.size() == after && ! again->recognised.empty();
+                p.restoreMelody();
+                check (after == before - 1 && marked && kept && (int) p.melody->notes.size() == before && p.melody->recognised.empty(),
+                       "melodia ritoccata a mano: una nota in meno, si salva così, e si torna a quella riconosciuta");
+            }
+            // il file da trascinare in Live contiene la voce che canta la melodia
+            {
+                juce::String err;
+                auto f = p.makeDragFile (err);
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+                const double bars = rd != nullptr ? (double) rd->lengthInSamples / (4.0 * 60.0 / 120.0 * 48000.0) : 0.0;
+                std::cout << "  file da trascinare (melodia): " << f.getFileName() << "  " << juce::String (bars, 3) << " battute" << std::endl;
+                check (rd != nullptr && f.getFileName().contains ("FLOW_MELODY") && std::abs (bars - std::round (bars)) < 0.001 && bars >= 2.0, "trascinamento con MELODY: il file porta la melodia cantata, a battute intere");
+                const auto first = f;
+                p.setParam (id::tune, 1.0f);
+                auto f2 = p.makeDragFile (err);
+                check (f2 != first && f2.existsAsFile(), "trascinamento: cambiando TUNE si stampa un file nuovo (non quello di prima)");
+                p.setParam (id::tune, 0.0f);
+            }
+            // METER: lo scrittore conta le sillabe sulle frasi della melodia
+            const auto targets = p.meterTargets();
+            p.script.meter = true; p.script.style = 0; p.script.language = 0; p.script.word = "freedom"; p.script.useAi = false;
+            p.writeScript(); pump (50);
+            {
+                juce::StringArray ls; ls.addLines (p.script.text); int li = 0, exact = 0, lines = 0;
+                for (auto& l : ls)
+                {
+                    if (l.trim().isEmpty()) continue;
+                    ++lines; if (countSyllables (l, 0) == targets[(size_t) (li % (int) targets.size())]) ++exact;
+                    ++li;
+                }
+                std::cout << "  METER sulla melodia (sillabe per frase: " << p.meterHint() << "): righe esatte " << exact << " su " << lines << std::endl;
+                std::cout << "    " << p.script.text.replace ("\n", "\n    ") << std::endl;
+                check (lines > 0 && exact == lines, "METER con melodia: ogni riga ha tante sillabe quante note ha la sua frase");
+            }
+            // CHANT: al TALK la richiesta di cantilena arriva al servizio delle voci
+            p.script.chant = true;
+            p.talk(); waitIdle (p);
+            const auto log = juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream();
+            check (log.contains ("chanting rhythmically"), "CHANT: al TALK il testo parte con la richiesta di lettura a cantilena");
+            p.script.chant = false;
+
+            // tutto questo torna col progetto
+            p.setFit (2); p.setMelodyRhythm (2);
+            juce::MemoryBlock mb; p.getStateInformation (mb);
+            auto q = std::make_unique<TalkProcessor>();
+            q->setStateInformation (mb.getData(), (int) mb.getSize());
+            pump (200);
+            bool same = q->melody != nullptr && p.melody != nullptr && q->melody->notes.size() == p.melody->notes.size() && q->fit == 2 && q->melody->rhythm == 2
+                        && q->script.meter && q->getParam (id::melodyOn) > 0.5f;
+            for (size_t i = 0; same && i < p.melody->notes.size(); ++i) same = q->melody->notes[i].midi == p.melody->notes[i].midi && std::abs (q->melody->notes[i].beat - p.melody->notes[i].beat) < 1.0e-6;
+            check (same, "progetto riaperto: melodia, adattamento, ritmo e METER tornano uguali");
+            check (q->scoreEventCount() > 0, "progetto riaperto: la partitura è di nuovo pronta");
+            p.clearMelody();
+            check (p.melody == nullptr && p.getParam (id::melodyOn) < 0.5f && p.scoreEventCount() == 0, "melodia tolta: MELODY si spegne");
+            p.script.meter = false; p.setParam (id::mode, (float) modeFlow);
+        }
+
         // salvataggio e riapertura del progetto
         {
             p.script.word = "sweat"; p.script.style = 3; p.selectTake (1);
@@ -1035,6 +1797,15 @@ int main (int argc, char** argv)
                 te->testOpen (4); pump (400);
                 savePng (*ed, outDir.getChildFile ("ui_japanese_zoom.png"));
                 te->testOpen (0); p.script.language = 0;
+                // SING acceso: melodia caricata, TUNE, sillabe, mentre canta
+                p.selectTake (0); pump (100);
+                p.importMelody (outDir.getChildFile ("canticchiata.wav"));
+                p.setParam (id::mode, (float) modeFlow); p.setParam (id::unit, 2.0f); p.setParam (id::tune, 1.0f); p.setParam (id::stretch, 1.0f);
+                p.script.meter = true; p.changed();
+                { juce::AudioBuffer<float> b (2, 256); for (int i = 0; i < 300; ++i) { juce::MidiBuffer m; if (i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0); ph.ppq = i * 256 / 48000.0 * 2.0; p.processBlock (b, m); } }
+                pump (400);
+                savePng (*ed, outDir.getChildFile ("ui_sing.png"));
+                p.clearMelody(); p.setParam (id::tune, 0.0f); p.setParam (id::stretch, 0.0f); p.setParam (id::unit, 0.0f); p.script.meter = false;
             }
             ed.reset();
             // prima apertura: niente chiave, niente take

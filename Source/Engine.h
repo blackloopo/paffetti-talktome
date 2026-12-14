@@ -1,6 +1,7 @@
 // TALKTOME – il motore che suona i take: a tastiera (TAKE / PHRASES / WORDS) e a tempo (FLOW)
 #pragma once
 #include "Takes.h"
+#include "Melody.h"
 #include "Rhythm.h"
 #include "Fx.h"
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -27,6 +28,7 @@ struct PlaySettings
     int   key = 9, scale = 6;       // tonalità (0 = C) e scala (0 = PLAYED KEY, vedi scale::names)
     float lock = 0.7f;              // quanto la nota resta ferma (0 = cantilena naturale spostata sulle note, 1 = nota fissa)
     float formant = 0.0f;           // timbro, in semitoni (0 = naturale)
+    bool  melody = false;           // FLOW: le sillabe seguono la melodia caricata (note e ritmo), non la metrica
 };
 
 struct Transport
@@ -44,6 +46,8 @@ public:
     /** Chiamata dal thread dei messaggi. Il take deve restare vivo per almeno 2 secondi dopo essere stato sostituito. */
     void setTake (const Take* t) noexcept                { takePtr.store (t); }
     const Take* getTake() const noexcept                 { return takePtr.load(); }
+    /** La partitura (sillabe sulle note della melodia). Stesse regole del take: deve restare viva 2 secondi dopo la sostituzione. */
+    void setScore (const SingScore* s) noexcept           { scorePtr.store (s); }
 
     /** out: 2 canali, già azzerati. */
     void process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const Transport&, const PlaySettings&);
@@ -70,7 +74,7 @@ private:
         float gain = 1, env = 0, attInc = 1, relInc = 0.01f;
         juce::uint32 age = 0;
         // SING: la voce viene ricostruita un periodo alla volta (vedi renderSing)
-        bool sing = false, liveNote = false, wasVoiced = false;
+        bool sing = false, liveNote = false, wasVoiced = false, melody = false;
         const PitchMap* pm = nullptr;
         double src = 0, untilGrain = 0;      // dove si legge nel take; campioni che mancano al prossimo periodo
         int mark = 0, syl = 0, latency = 480, ringPos = 0, tail = -1;
@@ -85,7 +89,7 @@ private:
 
     enum { kKey = 0, kFlow = 1, kAudition = 2 };
     enum { maxVoices = 16, maxUnits = 1024, ringSize = 4096, ringMask = ringSize - 1 };
-    struct SingPlan { float sv = 1, su = 1; int from = 0; bool liveNote = false; int note = 60; float noteSemis = 0; };
+    struct SingPlan { float sv = 1, su = 1; int from = 0; bool liveNote = false; int note = 60; float noteSemis = 0; bool melody = false; };
 
     Voice* startVoice (const Take*, int kind, int note, int rStart, int rEnd, double semis, float gain, const PlaySettings&, int gateSamples, int startAt = -1,
                        const SingPlan* plan = nullptr);
@@ -100,11 +104,13 @@ private:
     void buildUnits (const Take*, const PlaySettings&);
     void startFlow (int note, float vel, const Take*, const PlaySettings&, const Transport&, int samplePos);
     void flowTrigger (const Take*, const PlaySettings&, const Transport&, int samplePos);
+    void flowTriggerScore (const Take*, const PlaySettings&, const Transport&, int samplePos);
     double preBeatsFor (const Take*, const Unit&, const PlaySettings&, const Transport&, double gapBeats) const;
     double beatAt (int samplePos) const noexcept          { return blockBeat0 + (double) samplePos * beatsPerSample; }
 
     double sr = 48000.0;
     std::atomic<const Take*> takePtr { nullptr };
+    std::atomic<const SingScore*> scorePtr { nullptr };
     const Take* lastTake = nullptr;
     Voice voices[maxVoices];
     float rings[maxVoices][ringSize] = {};
@@ -122,6 +128,8 @@ private:
         juce::int64 step = 0, startStep = 0;
         double nextBeat = 0;
         double pre = 0;              // di quanti battiti la prossima parola parte prima del suo passo (la consonante prima della vocale)
+        const SingScore* score = nullptr;   // se c'è, si suona la partitura (MELODY)
+        int ev = 0; double origin = 0; float melNote = 60.0f;
     } flow;
     StepClock clock;
     Unit units[maxUnits];
@@ -134,5 +142,5 @@ private:
 /** Stampa offline: suona il take (o il flow) con o senza il carattere e restituisce l'audio stereo.
     Per il flow la lunghezza viene arrotondata a battute intere al tempo dato. */
 juce::AudioBuffer<float> renderOffline (const Take& take, PlaySettings ps, const FxParams* fxOrNull,
-                                        double bpm, double sampleRate);
+                                        double bpm, double sampleRate, const SingScore* score = nullptr);
 }

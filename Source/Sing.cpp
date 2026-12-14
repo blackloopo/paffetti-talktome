@@ -28,12 +28,19 @@ void PitchMap::voicedUnvoiced (int from, int to, double sr, double& v, double& u
     v = 0.0; u = 0.0;
     if (to <= from || f0.empty()) { u = juce::jmax (0, to - from) / sr; return; }
     const int fa = (from + hop / 2) / hop, fb = (to - 1 + hop / 2) / hop;
+    double tail = 0.0;                                   // silenzio non ancora seguito da un suono
     for (int f = fa; f <= fb; ++f)
     {
         const int a = juce::jmax (from, f * hop - hop / 2), b = juce::jmin (to, f * hop + hop / 2);
         if (b <= a) continue;
-        const bool voiced = f < (int) f0.size() && f0[(size_t) f] > 0.0f;
-        (voiced ? v : u) += (double) (b - a) / sr;
+        // l'istante a cavallo della fine appartiene per metà a quello che viene dopo: vale quello prima
+        const int fs = juce::jlimit (juce::jmin ((from + hop - 1) / hop, (to - 1) / hop), juce::jmax ((from + hop - 1) / hop, (to - 1) / hop), f);
+        const bool voiced = fs < (int) f0.size() && f0[(size_t) fs] > 0.0f;
+        const bool silent = ! voiced && fs < (int) quiet.size() && quiet[(size_t) fs] != 0;
+        const double d = (double) (b - a) / sr;
+        if (silent) { tail += d; continue; }
+        u += tail; tail = 0.0;                            // un silenzio in mezzo alla parola (una t, una k) fa parte della parola
+        (voiced ? v : u) += d;
     }
 }
 
@@ -181,6 +188,20 @@ PitchMap::Ptr analysePitch (const juce::AudioBuffer<float>& mono, double sr, dou
             back[(size_t) (f * S + st)] = (signed char) bp;
         }
     pm->f0.assign ((size_t) frames, 0.0f);
+    {
+        // dove c'è silenzio (sotto il 3% del picco del take): serve a non contare come "parola" la pausa che la segue
+        std::vector<float> pk ((size_t) frames, 0.0f);
+        float top = 0.0f;
+        for (int f = 0; f < frames; ++f)
+        {
+            const int a = juce::jmax (0, f * pm->hop - pm->hop / 2), b = juce::jmin (n, f * pm->hop + pm->hop / 2);
+            float m = 0.0f;
+            for (int i = a; i < b; ++i) m = juce::jmax (m, std::abs (x[i]));
+            pk[(size_t) f] = m; top = juce::jmax (top, m);
+        }
+        pm->quiet.assign ((size_t) frames, 0);
+        for (int f = 0; f < frames; ++f) pm->quiet[(size_t) f] = pk[(size_t) f] < 0.03f * top ? 1 : 0;
+    }
     {
         int st = 0; float bv = 1.0e9f;
         for (int q = 0; q < S; ++q) if (best[(size_t) ((frames - 1) * S + q)] < bv) { bv = best[(size_t) ((frames - 1) * S + q)]; st = q; }

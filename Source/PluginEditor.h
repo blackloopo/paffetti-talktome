@@ -179,6 +179,21 @@ private:
     int shownPattern = -1, shownStep = -2;
 };
 
+/** La melodia riconosciuta, disegnata nota per nota; ci si trascina sopra il file canticchiato. */
+class MelodyView : public juce::Component
+{
+public:
+    explicit MelodyView (TalkProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void update();
+    bool dragOver = false;
+private:
+    TalkProcessor& proc;
+    const void* shown = nullptr; int shownStep = -2, shownFit = -1;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
 /** Maniglia da trascinare dentro Live. */
 class DragHandle : public juce::Component
 {
@@ -272,6 +287,8 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
+    void fileDragMove (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
     /** solo per il banco di prova: 0 chiude, 1 voci, 2 libreria, 3 setup */
     void testOpen (int which);
     juce::String testHitB();
@@ -324,6 +341,12 @@ private:
     ui::Seg unitSeg, rateSeg, breathSeg;
     juce::TextButton loopBtn { "LOOP" }, fitBtn { "WHOLE WORDS" };
     ui::Knob swingKnob, gateKnob, accentKnob, fluidKnob;
+    // SING
+    juce::TextButton stretchBtn { "STRETCH" }, tuneBtn { "TUNE" }, meterBtn { "METER" }, chantBtn { "CHANT" }, melodyBtn { "MELODY" };
+    ui::Stepper keyStep, scaleStep, fitStep, rhythmStep;
+    ui::Knob lockKnob, formantKnob;
+    ui::MelodyView melodyView;
+    int lastSingKey = -1;
     // carattere
     ui::Stepper charStep, noiseStep, echoStep;
     ui::Knob loKnob, hiKnob, gritKnob, driveKnob, wobbleKnob, squashKnob, noiseKnob, echoKnob, fbKnob, spaceKnob, sizeKnob, outKnob;

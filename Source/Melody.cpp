@@ -39,7 +39,41 @@ juce::var Melody::toJson() const
         a.add (juce::var (r));
     }
     o->setProperty ("raw", a);
+    if (! recognised.empty())
+    {
+        juce::Array<juce::var> b;
+        for (auto& n : recognised) { juce::Array<juce::var> r; r.add (n.start); r.add (n.end); r.add (n.midi); b.add (juce::var (r)); }
+        o->setProperty ("raw0", b);
+    }
     return juce::var (o);
+}
+
+bool Melody::mergeShortest()
+{
+    if (raw.size() < 3) return false;
+    if (recognised.empty()) recognised = raw;
+    size_t i = 0;
+    for (size_t k = 1; k < raw.size(); ++k) if (raw[k].end - raw[k].start < raw[i].end - raw[i].start) i = k;
+    // con quale vicina: quella attaccata nel tempo; fra due attaccate, quella con la nota più vicina
+    const double gapPrev = i > 0 ? raw[i].start - raw[i - 1].end : 1.0e9, gapNext = i + 1 < raw.size() ? raw[i + 1].start - raw[i].end : 1.0e9;
+    bool toPrev = gapPrev <= gapNext;
+    if (gapPrev < 0.08 && gapNext < 0.08)
+        toPrev = std::abs (raw[i].midi - raw[i - 1].midi) <= std::abs (raw[i].midi - raw[i + 1].midi);
+    const size_t j = toPrev ? i - 1 : i + 1;
+    const bool keepOther = raw[j].end - raw[j].start >= raw[i].end - raw[i].start;
+    Raw m; m.start = juce::jmin (raw[i].start, raw[j].start); m.end = juce::jmax (raw[i].end, raw[j].end); m.midi = keepOther ? raw[j].midi : raw[i].midi;
+    raw[juce::jmin (i, j)] = m;
+    raw.erase (raw.begin() + (long) juce::jmax (i, j));
+    layout (projectBpm, rhythm);
+    return true;
+}
+
+bool Melody::restoreRecognised()
+{
+    if (recognised.empty()) return false;
+    raw = recognised; recognised.clear();
+    layout (projectBpm, rhythm);
+    return true;
 }
 
 Melody::Ptr Melody::fromJson (const juce::var& v)
@@ -56,6 +90,13 @@ Melody::Ptr Melody::fromJson (const juce::var& v)
             m->raw.push_back (n);
         }
     if (m->raw.empty()) return nullptr;
+    if (auto* arr0 = v["raw0"].getArray())
+        for (auto& r : *arr0)
+            if (auto* q = r.getArray(); q != nullptr && q->size() >= 3)
+            {
+                Raw n; n.start = (double) (*q)[0]; n.end = juce::jmax (n.start + 0.03, (double) (*q)[1]); n.midi = juce::jlimit (0, 127, (int) (*q)[2]);
+                m->recognised.push_back (n);
+            }
     m->layout (juce::jmax (40.0, (double) v["project"]), (int) v["rhythm"]);
     return m;
 }
@@ -68,6 +109,7 @@ juce::String Melody::describe() const
                    + juce::String ((int) (lengthBeats / 4.0)) + (lengthBeats > 4.5 ? " bars" : " bar");
     if (rhythm == 1) d << ", hummed at " << juce::String (hummedBpm, 1) << " BPM";
     if (std::abs (tuningCents) > 12.0f) d << ", " << juce::String ((int) std::lround (std::abs (tuningCents))) << " cents " << (tuningCents > 0 ? "sharp" : "flat") << " (corrected)";
+    if (! recognised.empty()) d << ", edited";
     return d;
 }
 
@@ -398,7 +440,8 @@ SingScore::Ptr buildScore (const Take& t, const Melody& mel, int fit)
     if (S <= 0) return sc;
     const auto& sy = t.pitch->sylls;
     const double loop = juce::jmax (1.0, mel.lengthBeats);
-    sc->transpose = 12 * (int) std::lround ((t.pitch->medianMidi - (float) mel.medianMidi()) / 12.0f);
+    // la melodia va nell'ottava della voce; cantando si sta un po' sopra il proprio parlato, quindi il centro è 4 semitoni più su
+    sc->transpose = 12 * (int) std::lround ((t.pitch->medianMidi + 4.0f - (float) mel.medianMidi()) / 12.0f);
     auto add = [&] (double beat, double len, int syl, int midi) { sc->events.push_back ({ beat, juce::jmax (0.05, len), syl, midi }); };
     int loops = 1;
 
@@ -464,7 +507,14 @@ SingScore::Ptr buildScore (const Take& t, const Melody& mel, int fit)
             {
                 const auto ph = mph[(size_t) mq];
                 const int nn = ph.second - ph.first;
-                const int ss = juce::jmin (s1 - s0, nn * 4);            // al massimo quattro sillabe per nota: il resto va alla frase dopo
+                // quante sillabe può portare ogni nota: una ogni sedicesimo, al massimo quattro; il resto va alla frase dopo
+                std::vector<int> cap ((size_t) nn, 1); int capSum = 0;
+                for (int q = 0; q < nn; ++q)
+                {
+                    cap[(size_t) q] = juce::jlimit (1, 4, (int) std::floor (mel.notes[(size_t) (ph.first + q)].len / 0.25 + 1.0e-6));
+                    capSum += cap[(size_t) q];
+                }
+                const int ss = juce::jmin (s1 - s0, capSum);
                 const double base = L * loop;
                 if (ss <= nn)
                 {
@@ -504,7 +554,7 @@ SingScore::Ptr buildScore (const Take& t, const Melody& mel, int fit)
                         for (int q = 0; q < nn; ++q)
                         {
                             const double v = mel.notes[(size_t) (ph.first + q)].len / (double) cnt[(size_t) q];
-                            if (cnt[(size_t) q] < 4 && v > bv) { bv = v; bi = q; }
+                            if (cnt[(size_t) q] < cap[(size_t) q] && v > bv) { bv = v; bi = q; }
                         }
                         ++cnt[(size_t) bi];
                     }

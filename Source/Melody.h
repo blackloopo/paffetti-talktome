@@ -11,6 +11,7 @@ struct Melody : public juce::ReferenceCountedObject
     using Ptr = juce::ReferenceCountedObjectPtr<Melody>;
     struct Raw { double start = 0.0, end = 0.0; int midi = 60; };      // come è stata canticchiata, in secondi
     std::vector<Raw> raw;
+    std::vector<Raw> recognised;         // le note come sono state riconosciute, se poi sono state ritoccate a mano (vuoto = non ritoccate)
     std::vector<MelNote> notes;          // messa sulla griglia (vedi layout)
     double lengthBeats = 4.0;            // lunghezza del giro, a battute intere
     int rhythm = 0;                      // 0 = sul tempo del progetto, 1 = tempo stimato dalla voce, 2 = libero (com'è stata cantata)
@@ -25,6 +26,10 @@ struct Melody : public juce::ReferenceCountedObject
     std::vector<int> notesPerPhrase() const;
     /** Mette le note canticchiate in battiti. Si può richiamare cambiando modo o tempo. */
     void layout (double projectBpm, int rhythmMode);
+    /** Correzione a mano: la nota più corta si fonde con la vicina (serve quando ne è stata riconosciuta una di troppo). */
+    bool mergeShortest();
+    /** Torna alle note come sono state riconosciute. */
+    bool restoreRecognised();
     juce::String describe() const;
     juce::var toJson() const;
     static Ptr fromJson (const juce::var&);

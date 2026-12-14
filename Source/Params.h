@@ -33,6 +33,7 @@ namespace id
     static const char* const tuneScale= "tuneScale"; // PLAYED KEY, MINOR, MAJOR...
     static const char* const tuneLock = "tuneLock";  // 0 = resta la cantilena naturale, 1 = nota ferma
     static const char* const formant  = "formant";   // timbro più scuro / più chiaro, in semitoni
+    static const char* const melodyOn = "melodyOn";  // FLOW: le sillabe seguono la melodia caricata
     // carattere
     static const char* const loCut    = "loCut";
     static const char* const hiCut    = "hiCut";

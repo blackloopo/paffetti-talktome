@@ -41,6 +41,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
     C (id::tuneScale, "Sing Scale", scale::names(), 6);
     F (id::tuneLock, "Sing Lock", { 0.0f, 1.0f }, 0.7f);
     F (id::formant, "Sing Formant", { -7.0f, 7.0f }, 0.0f);
+    B (id::melodyOn, "Sing Melody", false);
 
     F (id::loCut, "Low Cut", logRange (20.0f, 2000.0f, 250.0f), 45.0f);
     F (id::hiCut, "High Cut", logRange (800.0f, 20000.0f, 5000.0f), 11000.0f);
@@ -139,6 +140,7 @@ PlaySettings TalkProcessor::readPlaySettings() const
     s.scale    = (int) pv (id::tuneScale)->load();
     s.lock     = pv (id::tuneLock)->load();
     s.formant  = pv (id::formant)->load();
+    s.melody   = pv (id::melodyOn)->load() > 0.5f;
     return s;
 }
 
@@ -309,6 +311,7 @@ void TalkProcessor::housekeeping()
 {
     const auto now = juce::Time::currentTimeMillis();
     retired.erase (std::remove_if (retired.begin(), retired.end(), [now] (const Retired& r) { return now - r.when > 3000; }), retired.end());
+    retiredScores.erase (std::remove_if (retiredScores.begin(), retiredScores.end(), [now] (const RetiredScore& r) { return now - r.when > 3000; }), retiredScores.end());
 }
 
 void TalkProcessor::swapEngineTake (Take::Ptr t)
@@ -318,6 +321,118 @@ void TalkProcessor::swapEngineTake (Take::Ptr t)
     if (t != nullptr) ensureSing (*t);                     // altezza, periodi e sillabe: prima che il motore lo veda
     engineTake = t;
     engine.setTake (t.get());
+    rebuildScore();
+}
+
+//======================================================================================
+// MELODY
+//======================================================================================
+void TalkProcessor::rebuildScore()
+{
+    housekeeping();
+    SingScore::Ptr sc;
+    if (melody != nullptr && engineTake != nullptr && engineTake->pitch != nullptr)
+        sc = buildScore (*engineTake, *melody, fit);
+    if (sc != nullptr && sc->events.empty()) sc = nullptr;
+    if (engineScore != nullptr) retiredScores.push_back ({ engineScore, juce::Time::currentTimeMillis() });
+    engineScore = sc;
+    engine.setScore (sc.get());
+}
+
+void TalkProcessor::importMelody (const juce::File& f)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+    if (rd == nullptr || rd->lengthInSamples < 2000) { setStatus ("Could not read " + f.getFileName() + " as a melody.", true); return; }
+    const int n = (int) std::min<juce::int64> (rd->lengthInSamples, (juce::int64) (rd->sampleRate * 90.0));     // al massimo un minuto e mezzo
+    juce::AudioBuffer<float> buf ((int) juce::jmax (1u, rd->numChannels), n);
+    rd->read (&buf, 0, n, 0, true, true);
+    juce::AudioBuffer<float> mono (1, n);
+    mono.clear();
+    for (int c = 0; c < buf.getNumChannels(); ++c) mono.addFrom (0, 0, buf, c, 0, n, 1.0f / (float) buf.getNumChannels());
+    juce::String rep;
+    auto m = melodyFromAudio (mono, rd->sampleRate, hostBpm.load(), melody != nullptr ? melody->rhythm : 0, rep);
+    if (m == nullptr) { setStatus (rep, true); return; }
+    m->name = f.getFileNameWithoutExtension();
+    melody = m;
+    setParam (id::melodyOn, 1.0f);
+    rebuildScore();
+    setStatus ("Melody: " + rep + " MELODY is ON: pick FLOW and hold a key. Try the FIT options.");
+    changed();
+}
+
+void TalkProcessor::clearMelody()
+{
+    melody = nullptr;
+    setParam (id::melodyOn, 0.0f);
+    rebuildScore();
+    setStatus ("Melody removed.");
+    changed();
+}
+
+void TalkProcessor::simplifyMelody()
+{
+    if (melody == nullptr) return;
+    Melody::Ptr m = new Melody (*melody);                 // una copia nuova: quella vecchia può essere ancora in lettura
+    if (! m->mergeShortest()) { setStatus ("The melody is already down to two notes."); return; }
+    melody = m;
+    rebuildScore();
+    setStatus ("Melody: shortest note merged into its neighbour. " + m->describe() + ".");
+    changed();
+}
+
+void TalkProcessor::restoreMelody()
+{
+    if (melody == nullptr) return;
+    Melody::Ptr m = new Melody (*melody);
+    if (! m->restoreRecognised()) { setStatus ("The melody is as it was recognised."); return; }
+    melody = m;
+    rebuildScore();
+    setStatus ("Melody back as recognised. " + m->describe() + ".");
+    changed();
+}
+
+void TalkProcessor::setMelodyRhythm (int mode)
+{
+    if (melody == nullptr) return;
+    // una copia nuova: quella vecchia può essere ancora in lettura
+    Melody::Ptr m = new Melody (*melody);
+    m->layout (hostBpm.load(), mode);
+    melody = m;
+    rebuildScore();
+    setStatus ("Melody rhythm: " + rhythmNames()[m->rhythm] + ". " + m->describe() + ".");
+    changed();
+}
+
+void TalkProcessor::setFit (int f)
+{
+    fit = juce::jlimit (0, fitNames().size() - 1, f);
+    rebuildScore();
+    static const char* const hint[] = { "one syllable on each note, in a row",
+                                        "each phrase of the text on a phrase of the melody; the last vowel holds the extra notes",
+                                        "each phrase on a phrase; the longest vowels hold the extra notes",
+                                        "one word on each note" };
+    setStatus (juce::String ("Fit: ") + fitNames()[fit] + " = " + hint[fit] + ".");
+    changed();
+}
+
+std::vector<int> TalkProcessor::meterTargets() const
+{
+    if (melody != nullptr && getParam (id::melodyOn) > 0.5f) return melody->notesPerPhrase();
+    // senza melodia: i colpi di una battuta della metrica scelta (le metriche "naturali" non hanno colpi fissi: otto)
+    const auto& pat = pattern ((int) getParam (id::pattern));
+    int hits = 0, len = 0;
+    for (auto* c = pat.steps; c != nullptr && *c != 0; ++c, ++len) hits += (*c == 'X' || *c == 'x') ? 1 : 0;
+    if (pat.natural || hits == 0) return { 8 };
+    const int bars = juce::jmax (1, len / juce::jmax (1, pat.stepsPerBar));
+    return { juce::jmax (2, hits / bars) };
+}
+
+juce::String TalkProcessor::meterHint() const
+{
+    auto t = meterTargets();
+    juce::StringArray a; for (size_t i = 0; i < t.size() && i < 8; ++i) a.add (juce::String (t[i]));
+    return a.joinIntoString (" / ");
 }
 
 //======================================================================================
@@ -429,6 +544,7 @@ void TalkProcessor::writeScript()
 {
     WriterRequest rq;
     rq.word = script.word; rq.style = script.style; rq.mood = script.mood; rq.length = script.length; rq.language = script.language;
+    if (script.meter) rq.meter = meterTargets();
     rq.seed = juce::Random::getSystemRandom().nextInt64();
 
     if (script.useAi && aiKey.isNotEmpty())
@@ -459,7 +575,8 @@ void TalkProcessor::writeScript()
 
     script.text = Writer::write (rq);
     script.intensity = Writer::moodIntensity (rq.mood);
-    setStatus ("Written. Edit it if you like, then press TALK.");
+    if (script.meter) setStatus ("Written in metre: syllables per line " + Writer::syllableCounts (script.text, script.language) + " (wanted " + meterHint() + "). Edit it if you like, then press TALK.");
+    else              setStatus ("Written. Edit it if you like, then press TALK.");
 }
 
 static juce::String formatForTier (const juce::String& tier)
@@ -530,6 +647,31 @@ void TalkProcessor::saveTakeMap()
     auto t = currentTake();
     if (t == nullptr || ! t->file.existsAsFile()) return;
     t->file.withFileExtension ("json").replaceWithText (juce::JSON::toString (t->toJson()));
+    if (t->pitch != nullptr) { buildSyllables (*t->pitch, *t); rebuildScore(); }      // i tagli sono cambiati: sillabe e partitura si rifanno
+}
+
+/** CHANT: chiede alla voce una lettura a cantilena. Il tag va sulla prima riga e poi ogni tre (costa caratteri). */
+juce::String chantText (const juce::String& text)
+{
+    static const char* const tag = "chanting rhythmically, steady beat, every syllable even";
+    juce::StringArray in; in.addLines (text);
+    int n = 0;
+    for (auto& l : in)
+    {
+        if (l.trim().isEmpty()) continue;
+        if (n++ % 3 != 0) continue;
+        auto t = l.trimStart();
+        const auto low = t.toLowerCase();
+        if (t.startsWithChar ('[') && t.containsChar (']'))
+        {
+            const int close = t.indexOfChar (']');
+            if (! (low.substring (0, close).contains ("chant") || low.substring (0, close).contains ("rhythm") || low.substring (0, close).contains ("sing")))
+                t = t.substring (0, close) + ", " + tag + t.substring (close);
+        }
+        else t = juce::String ("[") + tag + "] " + t;
+        l = t;
+    }
+    return in.joinIntoString ("\n");
 }
 
 void TalkProcessor::talk()
@@ -599,6 +741,7 @@ void TalkProcessor::talk()
         rq.lines.push_back ({ voiceA, clean.joinIntoString ("\n") });
     }
     if (rq.lines.empty()) { setStatus ("Nothing to say yet.", true); return; }
+    if (script.chant) for (auto& l : rq.lines) l.text = chantText (l.text);
 
     rq.model = voiceModel;
     rq.format = formatForTier (account.tier);
@@ -723,7 +866,9 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
     auto fp = readFxParams();
     const double bpm = juce::jlimit (40.0, 300.0, hostBpm.load());
     const bool flow = ps.mode == modeFlow;
-    const bool untouched = std::abs (ps.pitch) < 0.01f && ps.start < 0.001f && ps.end > 0.999f && ! ps.reverse;
+    const bool untouched = std::abs (ps.pitch) < 0.01f && ps.start < 0.001f && ps.end > 0.999f && ! ps.reverse
+                           && ! ps.tune && std::abs (ps.formant) < 0.02f;
+    const bool sung = flow && ps.melody && engineScore != nullptr && melody != nullptr;
 
     if (! flow && ! dragWet && untouched && t->file.existsAsFile()) return t->file;
 
@@ -731,7 +876,7 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
 
     int n; auto* chars = characterTable (n);
     juce::String name = TakeStore::safeName (t->name);
-    if (flow) name << "_FLOW_" << TakeStore::safeName (pattern (ps.pattern).name) << "_" << juce::String (bpm, 1).replace (".", "-") << "bpm";
+    if (flow) name << "_FLOW_" << (sung ? juce::String ("MELODY") : TakeStore::safeName (pattern (ps.pattern).name)) << "_" << juce::String (bpm, 1).replace (".", "-") << "bpm";
     else      name << "_PRINT";
     if (dragWet) name << "_" << TakeStore::safeName (chars[juce::jlimit (0, n - 1, characterIndex)].name);
 
@@ -739,6 +884,8 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
     juce::String sig;
     sig << t->id << "|" << ps.mode << "|" << ps.pitch << "|" << ps.start << "|" << ps.end << "|" << (int) ps.reverse << "|" << ps.attackMs << "|"
         << ps.pattern << "|" << ps.rate << "|" << ps.swing << "|" << ps.gate << "|" << ps.breath << "|" << ps.accent << "|" << ps.unit << "|" << (int) ps.fit << "|" << bpm << "|" << (int) dragWet;
+    sig << "|" << ps.fluid << "|" << (int) ps.stretch << "|" << (int) ps.tune << "|" << ps.key << "|" << ps.scale << "|" << ps.lock << "|" << ps.formant;
+    if (sung) sig << "|mel|" << fit << "|" << juce::JSON::toString (melody->toJson(), true).hashCode64();
     if (dragWet)
         sig << "|" << fp.loCut << "|" << fp.hiCut << "|" << fp.grit << "|" << fp.drive << "|" << fp.wobble << "|" << fp.squash << "|" << fp.noise << "|" << fp.noiseType
             << "|" << fp.echo << "|" << fp.echoDiv << "|" << fp.echoFb << "|" << fp.space << "|" << fp.size << "|" << fp.outDb;
@@ -746,7 +893,9 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
     auto f = getTakesFolder().getChildFile ("Prints").getChildFile (name + ".wav");
     if (f.existsAsFile() && f.getSize() > 1024) return f;
 
-    auto buf = renderOffline (*t, ps, dragWet ? &fp : nullptr, bpm, 48000.0);
+    ensureSing (*t);
+    ttm::SingScore::Ptr score = sung ? engineScore : nullptr;          // tenuta viva per tutta la stampa
+    auto buf = renderOffline (*t, ps, dragWet ? &fp : nullptr, bpm, 48000.0, score.get());
     if (! TakeStore::writeWav (f, buf, 48000.0, error)) return {};
     return f;
 }
@@ -764,6 +913,10 @@ void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
     x.setProperty ("useAi", script.useAi, nullptr);
     x.setProperty ("language", script.language, nullptr);
     x.setProperty ("duo", script.duo, nullptr);
+    x.setProperty ("meter", script.meter, nullptr);
+    x.setProperty ("chant", script.chant, nullptr);
+    x.setProperty ("fit", fit, nullptr);
+    x.setProperty ("melody", melody != nullptr ? juce::JSON::toString (melody->toJson(), true) : juce::String(), nullptr);
     x.setProperty ("voiceA", juce::JSON::toString (voiceA.toVar(), true), nullptr);
     x.setProperty ("voiceB", juce::JSON::toString (voiceB.toVar(), true), nullptr);
     x.setProperty ("character", characterIndex, nullptr);
@@ -795,6 +948,10 @@ void TalkProcessor::setStateInformation (const void* data, int size)
         script.useAi = (bool) x["useAi"];
         script.language = juce::jlimit (0, Writer::languageNames().size() - 1, (int) x["language"]);
         script.duo = (bool) x["duo"];
+        script.meter = (bool) x["meter"];
+        script.chant = (bool) x["chant"];
+        fit = juce::jlimit (0, fitNames().size() - 1, x.hasProperty ("fit") ? (int) x["fit"] : 1);
+        melody = Melody::fromJson (juce::JSON::parse (x["melody"].toString()));
         auto a = VoiceInfo::fromVar (juce::JSON::parse (x["voiceA"].toString()));
         auto b = VoiceInfo::fromVar (juce::JSON::parse (x["voiceB"].toString()));
         if (a.isValid()) voiceA = a;

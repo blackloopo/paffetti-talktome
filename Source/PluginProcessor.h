@@ -5,6 +5,7 @@
 #include "Rhythm.h"
 #include "Takes.h"
 #include "Engine.h"
+#include "Melody.h"
 #include "Fx.h"
 #include "Writer.h"
 #include "Eleven.h"
@@ -19,6 +20,9 @@ struct Character
 };
 const Character* characterTable (int& count);
 }
+
+/** CHANT: aggiunge al testo la richiesta di una lettura a cantilena (sulla prima riga e poi ogni tre). */
+juce::String chantText (const juce::String& text);
 
 class TalkProcessor : public juce::AudioProcessor
 {
@@ -59,6 +63,8 @@ public:
         bool useAi = false;
         int language = 0;            // 0 = inglese; poi patois, brasiliano, giapponese, cinese, italiano, spagnolo, francese
         bool duo = false;            // voce B accesa: anche senza A:/B: le righe si alternano fra A e B
+        bool meter = false;          // SING / METER: lo scrittore conta le sillabe (sulla melodia, o sui colpi della metrica)
+        bool chant = false;          // SING / CHANT: la voce legge a cantilena, a tempo (tag aggiunti al momento di TALK)
     } script;
     ttm::VoiceInfo voiceA, voiceB;
     int characterIndex = 1;
@@ -99,6 +105,23 @@ public:
     void selectTake (int index);
     void deleteTake (int index);
     void importTake (const juce::File& wav);
+
+    // MELODY: una melodia canticchiata, riconosciuta da un file audio
+    ttm::Melody::Ptr melody;
+    int fit = 1;                          // come adattare le parole alle note (vedi ttm::fitNames)
+    void importMelody (const juce::File& audioFile);
+    void clearMelody();
+    void setMelodyRhythm (int mode);
+    void setFit (int f);
+    /** Ritocchi a mano della melodia: una nota in meno (la più corta si fonde con la vicina) / di nuovo come riconosciuta. */
+    void simplifyMelody();
+    void restoreMelody();
+    void rebuildScore();
+    /** Le sillabe che ogni riga dovrebbe avere: dalle frasi della melodia, o dai colpi della metrica scelta. */
+    std::vector<int> meterTargets() const;
+    juce::String meterHint() const;
+    /** Quanti scatti ha la partitura che il motore sta usando (0 = nessuna). */
+    int scoreEventCount() const { return engineScore != nullptr ? (int) engineScore->events.size() : 0; }
     void audition (bool start);
     /** Prepara il file da trascinare in Live (take oppure flow stampato a tempo). */
     juce::File makeDragFile (juce::String& error);
@@ -143,6 +166,9 @@ private:
     struct Retired { ttm::Take::Ptr take; juce::int64 when; };
     std::vector<Retired> retired;
     ttm::Take::Ptr engineTake, previewTake;
+    ttm::SingScore::Ptr engineScore;
+    struct RetiredScore { ttm::SingScore::Ptr score; juce::int64 when; };
+    std::vector<RetiredScore> retiredScores;
     juce::StringArray pendingTakeFiles; int pendingSelected = -1;
     juce::AudioBuffer<float> previewBuf;
 
