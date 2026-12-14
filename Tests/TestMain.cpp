@@ -4,6 +4,7 @@
 #include "../Source/PluginEditor.h"
 #include "../Source/Melody.h"
 #include "../Source/Styles.h"
+#include "../Source/VoiceTypes.h"
 
 using namespace ttm;
 
@@ -319,16 +320,82 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    if (argc > 4 && juce::String (argv[2]) == "--rapdemo")
+    {
+        // il plugin intero su una voce sintetica vera (finto server avviato con MOCK_REAL=1):
+        //   --rapdemo testo.txt out.wav [bpm] [stile, es. R1] [human 0..1]
+        // Dice riga per riga dove cadono le parole e di quanto la riga è stata stretta, e scrive il flow stampato.
+        const double bpm = argc > 5 ? juce::String (argv[5]).getDoubleValue() : 122.0;
+        auto fresh = std::make_unique<TalkProcessor>();
+        auto& p = *fresh;
+        p.takesFolder = outDir.getChildFile ("rapdemo").getFullPathName();
+        outDir.getChildFile ("rapdemo").deleteRecursively();
+        FakePlayHead ph; ph.bpm = bpm; p.setPlayHead (&ph);
+        p.setPlayConfigDetails (0, 2, 48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+        { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; p.processBlock (b, m); }
+        p.elevenKey = "good"; p.refreshAccount(); p.refreshVoices(); waitIdle (p);
+        if (p.myVoices.empty()) { std::cout << "il finto server non risponde" << std::endl; return 1; }
+        p.voiceA = p.myVoices[0];
+        p.setStyle (styles::first + juce::jmax (0, styles::indexOfCode (argc > 6 ? argv[6] : "R1")));
+        if (argc > 7) p.setParam (id::human, (float) juce::String (argv[7]).getDoubleValue());
+        p.script.chant = false;                               // (la voce sintetica di prova leggerebbe il tag ad alta voce)
+        p.script.text = juce::File (argv[3]).loadFileAsString().trim();
+        p.script.takesPerGo = 1;
+        p.talk(); waitIdle (p, 120000);
+        auto t = p.currentTake();
+        if (t == nullptr) { std::cout << "nessun take: " << p.getStatus() << std::endl; return 1; }
+        const double stepSec = 60.0 / bpm / 4.0;
+        std::cout << "tempo " << bpm << " BPM, un sedicesimo " << juce::String (stepSec * 1000.0, 1) << " ms, una battuta " << juce::String (stepSec * 16.0, 2)
+                  << " s; a questo tempo una battuta tiene circa " << Writer::rapBarSyllables (bpm, 4.0, 1) << " sillabe" << std::endl;
+        int barsUsed = 0;
+        std::vector<double> spans;
+        for (int line = 0; ; ++line)
+        {
+            std::vector<double> on;
+            for (auto& w : t->words) if (w.line == line) on.push_back ((double) juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), w.anchor) / t->sampleRate);
+            if (on.empty()) break;
+            if (on.size() >= 3) spans.push_back (on.back() - on.front());
+        }
+        std::sort (spans.begin(), spans.end());
+        const int perLine = spans.empty() ? 1 : Engine::barsPerLine (spans[spans.size() / 2], stepSec);
+        std::cout << "riga di mezzo: " << (spans.empty() ? 0.0 : spans[spans.size() / 2]) << " s dalla prima all'ultima parola -> " << perLine << (perLine == 1 ? " battuta" : " battute") << " per riga" << std::endl;
+        for (int line = 0; ; ++line)
+        {
+            std::vector<double> on; juce::StringArray txt;
+            for (auto& w : t->words) if (w.line == line) { on.push_back ((double) juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), w.anchor) / t->sampleRate); txt.add (w.text); }
+            if (on.empty()) break;
+            std::vector<juce::int64> steps (on.size()); std::vector<float> resid (on.size());
+            const auto f = Engine::fitLine (on.data(), (int) on.size(), stepSec, steps.data(), resid.data(), perLine);
+            juce::String row; for (size_t k = 0; k < on.size(); ++k) row << txt[(int) k] << "@" << juce::String (steps[k]) << " ";
+            std::cout << "  riga " << (line + 1) << ": " << on.size() << " parole, " << countSyllables (txt.joinIntoString (" "), 0) << " sillabe, nel parlato "
+                      << juce::String (on.back() - on.front(), 2) << " s dalla prima all'ultima; adattata x" << juce::String (f.scale, 2) << ", battute " << f.bars << "\n      " << row.trim() << std::endl;
+            barsUsed += f.bars;
+        }
+        juce::String err;
+        auto f = p.makeDragFile (err);
+        if (! f.existsAsFile()) { std::cout << "stampa non riuscita: " << err << std::endl; return 1; }
+        f.copyFileTo (juce::File (argv[4]));
+        std::cout << "battute in tutto: " << barsUsed << "; stampato in " << argv[4] << std::endl;
+        p.setPlayHead (nullptr);
+        return 0;
+    }
+
     if (argc > 3 && juce::String (argv[2]) == "--prompt")
     {
-        // stampa quello che arriva a Claude per uno stile: --prompt C2 [lingua 0-7] [meter 0/1]
+        // stampa quello che arriva a Claude per uno stile: --prompt C2 [lingua 0-7] [meter 0/1] [parola] [file con le note] [bpm] [lunghezza 0-2]
         const int prof = styles::indexOfCode (argv[3]);
-        WriterRequest rq; rq.word = "night"; rq.length = 1; rq.language = argc > 4 ? juce::String (argv[4]).getIntValue() : 0;
-        rq.brief = "deep house, 122 BPM, si torna a casa all'alba"; rq.bpm = 122.0; rq.myWords = "Piazza Tasso\nil 23 barrato"; rq.alternates = true;
+        WriterRequest rq; rq.word = argc > 6 ? juce::String (argv[6]) : juce::String ("night"); rq.length = argc > 9 ? juce::String (argv[9]).getIntValue() : 1;
+        rq.language = argc > 4 ? juce::String (argv[4]).getIntValue() : 0;
+        rq.brief = "deep house, 122 BPM, si torna a casa all'alba"; rq.bpm = argc > 8 ? juce::String (argv[8]).getDoubleValue() : 122.0;
+        rq.myWords = "Piazza Tasso\nil 23 barrato"; rq.alternates = true;
+        if (argc > 7) { rq.brief = juce::File (argv[7]).loadFileAsString(); rq.myWords = {}; }
+        rq.seed = 7;
         if (prof >= 0)
         {
             const auto& sp = styles::get (prof);
-            rq.styleCode = sp.code; rq.styleName = sp.name; rq.styleBrief = sp.brief; rq.rhyme = sp.rhyme;
+            rq.styleCode = sp.code; rq.styleName = sp.name; rq.styleBrief = sp.brief; rq.rhyme = sp.rhyme; rq.family = sp.family;
+            if (pattern (patternNames().indexOf (sp.pattern)).bars) { rq.meterRange = true; rq.meter = { Writer::rapBarSyllables (rq.bpm, 4.0, 1) }; rq.unit = sp.unit; }
             rq.mood = Writer::moodNames().indexOf (sp.mood); rq.style = Writer::styleNames().indexOf (sp.textType);
             rq.sung = sp.tune || sp.stretch; rq.patternName = sp.pattern;
             const auto& pat = pattern (patternNames().indexOf (sp.pattern));
@@ -342,7 +409,7 @@ int main (int argc, char** argv)
                 }
             }
         }
-        std::cout << "===== SYSTEM =====\n" << Writer::aiSystemPrompt (rq.language) << "\n\n===== USER =====\n" << Writer::aiUserPrompt (rq, true, rq.patternName)
+        std::cout << "===== SYSTEM (effort " << Writer::aiEffort (rq) << ") =====\n" << Writer::aiSystemPrompt (rq) << "\n\n===== USER =====\n" << Writer::aiUserPrompt (rq, true, rq.patternName)
                   << "\n===== AUTO =====\n" << styles::chooserPrompt (rq.word, rq.brief, rq.bpm, "A MINOR PENTA", Writer::languageNames()[rq.language], false) << std::endl;
         return 0;
     }
@@ -1439,7 +1506,8 @@ int main (int argc, char** argv)
         bool lengthsOk = true;
         for (int i = 0; i < n; ++i) lengthsOk = lengthsOk && (int) std::strlen (tab[i].steps) % tab[i].stepsPerBar == 0 && std::strlen (tab[i].steps) > 0;
         check (lengthsOk, "ogni metrica è lunga un numero intero di battute");
-        check (names.indexOf ("THE ONE") == 21 && names.indexOf ("COLD TALK") == 22 && names.indexOf ("RHYME CHAIN") == 29 && customPatternIndex() == n - 1 && names[n - 1] == "CUSTOM",
+        check (names.indexOf ("THE ONE") == 21 && names.indexOf ("COLD TALK") == 22 && names.indexOf ("RHYME CHAIN") == 29 && customPatternIndex() == 30 && names[30] == "CUSTOM"
+               && names.indexOf ("RAP BARS") == 31 && n == 32,
                "le otto metriche nuove e CUSTOM stanno in coda: i numeri salvati nei progetti vecchi valgono ancora");
         auto hits = [] (const char* name) { const auto st = juce::String (pattern (patternNames().indexOf (name)).steps); return st.length() - st.replace ("X", "").replace ("x", "").length(); };
         check (hits ("COLD TALK") == 5 && hits ("LAZY FLOW") == 8 && hits ("HOOK") == 4 && hits ("MANTRA") == 3 && hits ("FUNK PUSH") == 7 && hits ("ONE DROP") == 5
@@ -1754,6 +1822,193 @@ int main (int argc, char** argv)
         }
         std::cout << "  una riga del quaderno usata in " << used << " testi su 30" << std::endl;
         check (used >= 10 && used <= 28 && first == 0, "MY WORDS senza l'AI: ogni tanto una riga intera dell'utente entra nel testo (mai al posto della prima)");
+    }
+
+    std::cout << "\n== 0.6.0: RAP BARS (UNA RIGA PER BATTUTA), SCRITTORE PER FAMIGLIA, VOCI PER STILE ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        const auto names = patternNames();
+        const double st = 0.125;                              // un sedicesimo a 120
+
+        // tre righe: sei parole, tre parole, quindici parole (ogni parola dura 0,24 s nel parlato)
+        {
+            auto t = makeTake (24, 0.20, 0.04, 100);
+            for (int i = 0; i < 24; ++i) t->words[(size_t) i].line = i < 6 ? 0 : (i < 9 ? 1 : 2);
+            PlaySettings ps; ps.mode = modeFlow; ps.gate = 1.0f; ps.accent = 0.0f; ps.pattern = names.indexOf ("RAP BARS"); ps.unit = 0;
+            auto on = onsetsOf (runEngine (*t, ps, 120.0, 8.4, 60), sr);
+            std::vector<double> want;
+            for (int k : { 0, 2, 5, 7, 10, 12,   22, 25, 28,   32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60 }) want.push_back (k * st);
+            const double worst = on.size() == want.size() ? maxGridError (on, want) : 9.0;
+            std::cout << "  RAP BARS: " << on.size() << " attacchi, errore massimo " << juce::String (worst * 1000.0, 2) << " ms" << std::endl;
+            if (worst > 0.004) { std::cout << "    trovati:"; for (double o : on) std::cout << " " << juce::String (o / st, 2); std::cout << std::endl; }
+            check (on.size() == want.size() && worst < 0.004, "RAP BARS: ogni riga sulla sua battuta, ogni attacco su un sedicesimo");
+            check (on.size() >= 9 && std::abs (on[5] - 12 * st) < 0.004 && std::abs (on[8] - 28 * st) < 0.004 && std::abs (on.back() - 60 * st) < 0.004,
+                   "RAP BARS: l'ultima parola di ogni riga cade sul quarto battito");
+            check (on.size() >= 9 && std::abs (on[6] - 22 * st) < 0.004, "RAP BARS: una riga corta non si stira, parte più tardi e arriva comunque sul quattro");
+            check (on.size() >= 12 && std::abs (on[9] - 32 * st) < 0.004 && std::abs (on.back() - 60 * st) < 0.004, "RAP BARS: una riga molto più lunga delle altre prende due battute");
+
+            // lo stesso flow stampato due volte è identico (niente è lasciato al caso)
+            auto a = runEngine (*t, ps, 120.0, 4.0, 60), b = runEngine (*t, ps, 120.0, 4.0, 60);
+            float diff = 0.0f; for (int i = 0; i < a.getNumSamples(); ++i) diff = juce::jmax (diff, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+            check (diff < 1.0e-6f, "RAP BARS: due partenze uguali suonano uguali");
+
+            // il tasto premuto a metà battuta: le righe stanno sulle battute del progetto, si parte dalla battuta dopo
+            auto late = onsetsOf (runEngine (*t, ps, 120.0, 4.4, 60, 0.6), sr);
+            check (! late.empty() && std::abs (late[0] - 2.0) < 0.004 && late.size() >= 6 && std::abs (late[5] - (2.0 + 12 * st)) < 0.004,
+                   "RAP BARS: suonato a metà battuta, parte dalla battuta dopo (le righe restano sulle battute del progetto)");
+            // HUMAN: le parole tengono un po' del posto che avevano nel parlato (qui la seconda cadeva dopo il suo sedicesimo,
+            // la quinta prima); l'ultima della riga resta sul quattro
+            auto hu = ps; hu.human = 1.0f;
+            auto onHu = onsetsOf (runEngine (*t, hu, 120.0, 2.2, 60), sr);
+            if (onHu.size() >= 6) std::cout << "  RAP BARS con HUMAN al massimo: la seconda parola " << juce::String ((onHu[1] - 2 * st) * 1000.0, 1) << " ms dopo il sedicesimo, la quinta "
+                                            << juce::String ((10 * st - onHu[4]) * 1000.0, 1) << " ms prima, l'ultima a " << juce::String ((onHu[5] - 12 * st) * 1000.0, 1) << " ms dal quattro" << std::endl;
+            check (onHu.size() >= 6 && onHu[1] - 2 * st > 0.010 && onHu[1] - 2 * st < 0.050 && 10 * st - onHu[4] > 0.010 && 10 * st - onHu[4] < 0.050 && std::abs (onHu[5] - 12 * st) < 0.016,
+                   "RAP BARS con HUMAN: le parole tengono un po' del loro posto naturale, l'ultima resta sul quattro");
+
+            // SPEED 1/2x: ogni riga prende due battute (i passi sono ottavi)
+            auto ph = ps; ph.rate = 0;
+            auto onH = onsetsOf (runEngine (*t, ph, 120.0, 4.4, 60), sr);
+            check (onH.size() >= 6 && std::abs (onH[5] - 12 * 2 * st) < 0.004, "RAP BARS a metà velocità: la riga si stende su due battute");
+        }
+        // un take che non sa le sue righe (fatto prima della 0.5.0): vale la fine di ogni frase
+        {
+            auto t = makeTake (8, 0.20, 0.04, 4);
+            PlaySettings ps; ps.mode = modeFlow; ps.gate = 1.0f; ps.accent = 0.0f; ps.pattern = names.indexOf ("RAP BARS"); ps.unit = 0;
+            auto on = onsetsOf (runEngine (*t, ps, 120.0, 4.2, 60), sr);
+            std::vector<double> want; for (int k : { 3, 6, 9, 12, 19, 22, 25, 28 }) want.push_back (k * st);
+            check (on.size() == want.size() && maxGridError (on, want) < 0.004, "RAP BARS con un take che non sa le sue righe: una frase per battuta");
+        }
+        // con STRETCH le parole si allargano (o si stringono) insieme alla riga
+        {
+            std::vector<std::vector<double>> spec = { { 150 }, { 165 }, { 185 }, { 140 }, { 175 }, { 196 }, { 160 }, { 130 } };
+            auto t = makeVoiceTake (spec, 0.16, 0.05, 0.05, 100);
+            for (int i = 0; i < 8; ++i) t->words[(size_t) i].line = i / 4;
+            PlaySettings ps; ps.mode = modeFlow; ps.gate = 1.0f; ps.accent = 0.0f; ps.pattern = names.indexOf ("RAP BARS"); ps.unit = 0; ps.stretch = true;
+            // 150 BPM: un sedicesimo 0,1 s. Al naturale le parole sono a 0,26 s l'una dall'altra: la riga si allarga del 54%
+            auto out = runEngine (*t, ps, 150.0, 3.6, 60);
+            PitchRead pr (out, sr);
+            float worst = 0.0f, still = 1.0f;
+            for (int i = 0; i < 8; ++i)
+            {
+                const double at = (i / 4) * 1.6 + (i % 4) * 0.4;
+                worst = juce::jmax (worst, std::abs (pr.midi (at + 0.04, at + 0.18) - hzToMidi (spec[(size_t) i][0])));
+                still = juce::jmin (still, out.getMagnitude (0, (int) ((at + 0.20) * sr), (int) (0.02 * sr)));     // al naturale la vocale finirebbe a 0,16 s
+            }
+            std::cout << "  RAP BARS + STRETCH: errore di nota massimo " << juce::String (worst, 2) << " semitoni, suono a 0,20 s dall'attacco " << juce::String (still, 3) << std::endl;
+            check (worst < 0.3f, "RAP BARS + STRETCH: ogni parola al suo posto nella battuta");
+            check (still > 0.08f, "RAP BARS + STRETCH: le parole si allargano insieme alla riga, anche quella che la chiude");
+            // riga stretta: a 180 BPM (battuta 1,33 s) la stessa riga va compressa e non deve perdere parole
+            auto fast = runEngine (*t, ps, 180.0, 3.2, 60);
+            PitchRead pf (fast, sr);
+            const double s16 = 60.0 / 180.0 / 4.0;
+            float worstF = 0.0f;
+            for (int i = 0; i < 8; ++i) { const double at = (i / 4) * 16 * s16 + (i % 4) * 4 * s16; worstF = juce::jmax (worstF, std::abs (pf.midi (at + 0.04, at + 0.16) - hzToMidi (spec[(size_t) i][0]))); }
+            check (worstF < 0.3f, "RAP BARS + STRETCH a tempo più veloce: le parole restano tutte, ognuna al suo posto");
+        }
+
+        // il calcolo, da solo: nove parole a 0,3 s l'una dall'altra, a 122 BPM, stanno in una battuta strette al 61%
+        {
+            const double on[] = { 0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 2.1, 2.4 };
+            juce::int64 step[9]; float resid[9];
+            const auto f = Engine::fitLine (on, 9, 60.0 / 122.0 / 4.0, step, resid);
+            bool ok = f.bars == 1 && std::abs (f.scale - 0.615) < 0.01;
+            const juce::int64 want[] = { 0, 1, 3, 4, 6, 7, 9, 10, 12 };
+            for (int k = 0; k < 9; ++k) ok = ok && step[k] == want[k] && std::abs (resid[k]) <= 0.5001f;
+            check (ok, "RAP BARS: nove parole in una battuta a 122 BPM, strette al 61%, l'ultima sul quattro");
+            const double slow[] = { 0.0, 1.0, 2.0, 3.0, 4.0 };
+            const auto g = Engine::fitLine (slow, 5, 60.0 / 122.0 / 4.0, step, resid);
+            check (g.bars == 2 && step[4] == 28 && step[0] == 0 && g.scale > 0.8 && g.scale < 0.9, "RAP BARS: una riga che andrebbe stretta sotto il 45% prende due battute");
+            // il passo lo decide la riga di mezzo, una volta per tutte: una voce lenta fa due battute per riga, dall'inizio alla fine
+            check (Engine::barsPerLine (2.2, 60.0 / 122.0 / 4.0) == 1 && Engine::barsPerLine (3.6, 60.0 / 122.0 / 4.0) == 2 && Engine::barsPerLine (2.2, 60.0 / 90.0 / 4.0) == 1,
+                   "RAP BARS: quante battute per riga lo decide la riga di mezzo (una voce lenta: due, per tutto il testo)");
+            const auto h = Engine::fitLine (on, 9, 60.0 / 122.0 / 4.0, step, resid, 2);
+            check (h.bars == 2 && step[8] == 28 && h.scale > 1.4, "RAP BARS: con due battute per riga, anche la riga corta ne prende due e chiude sul quattro della seconda");
+        }
+
+        // quante sillabe tiene una battuta
+        check (Writer::rapBarSyllables (122.0, 4.0, 1) == 9 && Writer::rapBarSyllables (90.0, 4.0, 1) == 12 && Writer::rapBarSyllables (100.0, 4.0, 1) == 11
+               && Writer::rapBarSyllables (122.0, 4.0, 0) == 16 && Writer::rapBarSyllables (0.0, 4.0, 1) == 0,
+               "rap: le sillabe per battuta vengono dal tempo (9 a 122 BPM, 12 a 90)");
+
+        // lo scrittore per il rap
+        {
+            WriterRequest rq; rq.word = "time and space"; rq.length = 1; rq.family = "RAP"; rq.rhyme = true; rq.styleCode = "R1"; rq.styleName = "JAZZ RAP";
+            rq.styleBrief = styles::get (styles::indexOfCode ("R1")).brief; rq.bpm = 122.0; rq.meterRange = true; rq.meter = { 9 }; rq.alternates = true;
+            rq.sung = true; rq.seed = 3; rq.brief = juce::String::repeatedString ("x", 2400) + " ENDMARK";
+            const auto sys = Writer::aiSystemPrompt (rq), up = Writer::aiUserPrompt (rq, true, "RAP BARS");
+            check (sys.contains ("A Tribe Called Quest") && sys.contains ("J Dilla") && sys.contains ("OutKast") && sys.contains ("WHAT KILLS A VERSE") && sys.contains ("the rent is due")
+                   && ! sys.contains ("rhyming couplets") && ! sys.contains ("One sentence per line") && sys.contains ("OUTPUT."),
+                   "rap: le istruzioni di fondo sono quelle di un MC (niente regole da frase campionata)");
+            check (Writer::aiEffort (rq) == "high" && Writer::aiEffort (WriterRequest()) == "medium", "rap: Claude ragiona di più che per una frase parlata");
+            check (up.contains ("Given words: time and space") && up.contains ("apart from the others") && up.contains ("8 bars (8 lines)") && up.contains ("ONE LINE = ONE BAR")
+                   && up.contains ("about 9 syllables") && up.contains ("lines of 8 to 10") && up.contains ("never more than 11") && up.contains ("two spare couplets")
+                   && up.contains ("ENDMARK") && up.contains ("THE PRODUCER'S NOTES") && ! up.contains ("THE VOICE WILL SING") && ! up.contains ("Prefer short, hard words"),
+                   "rap: strofe a barre, quante sillabe tiene una battuta, le note dell'utente intere, niente istruzioni da canto");
+            rq.length = 2; check (Writer::aiUserPrompt (rq, true, "RAP BARS").contains ("16 bars"), "rap: SPEECH = sedici barre");
+            rq.length = 0; check (Writer::aiUserPrompt (rq, true, "RAP BARS").contains ("2 bars"), "rap: LINE = due barre");
+            rq.length = 1;
+            const auto ex = Writer::exemplars (rq);
+            check (ex.contains ("THE LEVEL") && ! ex.containsIgnoreCase ("space") && ! ex.containsIgnoreCase ("time") && juce::StringArray::fromLines (ex).size() > 12,
+                   "gli esempi del livello voluto: tre, e mai quelli che contengono le parole date");
+            WriterRequest it = rq; it.language = 5;
+            check (Writer::aiSystemPrompt (it).contains ("LANGUAGE. Write in") && Writer::exemplars (it).contains ("in English only") && Writer::aiUserPrompt (it, true, "RAP BARS").contains ("share a syllable"),
+                   "rap in un'altra lingua: mestiere uguale, lingua e conteggio suoi");
+
+            // fuori misura è solo chi sta molto sopra o molto sotto
+            const juce::String verse = "[warm] One two three four five six seven eight nine.\nThis line is far too long for any bar at this slow tempo here.\nShort.\nEight syllables are fine in here.";
+            const auto mm = Writer::meterMisses (verse, rq);
+            std::cout << "  barre fuori misura:"; for (auto& m : mm) std::cout << " riga " << m.line << " (" << m.got << ")"; std::cout << std::endl;
+            check (mm.size() == 2 && mm[0].line == 2 && mm[0].range && mm[1].line == 3, "rap: fuori misura è la barra troppo lunga o troppo corta, non quella con una sillaba in più");
+            const auto ed = Writer::aiEditPrompt (rq, "PROMPT", verse, mm, {});
+            check (ed.contains ("EDITOR'S PASS") && ed.contains ("two weakest bars") && ed.contains ("a bar holds about 9") && ed.contains ("quoted on its own"),
+                   "rap: la passata dell'editor chiede di cambiare le barre deboli e di averne una da citare");
+            check (Writer::tells ("Falling like a feather, late like a letter.\nQuick as a rumour, light as a debt.\nBread, milk and a paper.\nSame again for the fourth.", 0, {}, false, "RAP").empty(),
+                   "rap: similitudini, elenchi e righe pari sono mestiere, non un difetto");
+            const auto rt = Writer::tells ("Time flies when you keep it moving.\nSix in two rooms, my first course in space,\nThe rent is due on the third floor.", 0, {}, false, "RAP");
+            juce::String why; for (auto& x : rt) why << x.line << ":" << x.why << " | ";
+            check (rt.size() == 3 && why.contains ("time flies") && why.contains ("copied from the examples") && why.contains ("flat fact"),
+                   "rap: le frasi fatte del genere, un fatto piatto e una riga copiata dagli esempi tornano a Claude (" + why + ")");
+        }
+        // lo scrittore per i ritornelli e per il parlato
+        {
+            WriterRequest sq; sq.word = "water"; sq.family = "SUNG"; sq.styleCode = "C2"; sq.styleName = "SOUL"; sq.styleBrief = styles::get (styles::indexOfCode ("C2")).brief;
+            sq.sung = true; sq.alternates = true; sq.length = 1; sq.patternName = "MANTRA"; sq.patternShape = { "S w S" };
+            const auto ss = Writer::aiSystemPrompt (sq), su = Writer::aiUserPrompt (sq, true, "MANTRA");
+            check (ss.contains ("WHAT MAKES A HOOK STAY") && ss.contains ("a list of nouns is not a thought") && Writer::aiEffort (sq) == "high",
+                   "ritornelli: istruzioni da autore di ritornelli, e un elenco di cose non è un pensiero");
+            check (su.contains ("three more hooks") && su.contains ("THE VOICE WILL SING") && su.contains ("run over two bars") && su.contains ("THE LEVEL. Three hooks")
+                   && ! juce::String (sq.styleBrief).contains ("hands, breath, water"),
+                   "ritornelli: tre ritornelli di ricambio; con un disegno rado una riga può prendere due battute; niente elenchi di parole nello stile");
+            check (Writer::aiEditPrompt (sq, "PROMPT", "a\nb", {}, {}).contains ("a stranger would sing back"), "ritornelli: la passata dell'editor chiede la riga che uno sconosciuto canterebbe");
+            WriterRequest none;
+            check (Writer::aiSystemPrompt (none) == Writer::aiSystemPrompt (0) && Writer::aiSystemPrompt (0).contains ("DEPTH.") && Writer::aiSystemPrompt (5).contains ("DEPTH.")
+                   && Writer::aiSystemPrompt (0).contains ("images that carry a thought") && Writer::exemplars (none).contains ("a plain sentence with a thought under it"),
+                   "parlato: concreto non vuol dire piatto, in tutte le lingue");
+            WriterRequest one; one.styleCode = "D2"; one.family = "DUB";
+            check (! Writer::aiUserPrompt (one, true, "THE ONE").contains ("THE LEVEL"), "ONE WORD: nessun esempio, lì si chiede quasi niente");
+        }
+        // le voci per ogni stile
+        {
+            int nt; auto* types = voiceTypeTable (nt);
+            bool all = true; juce::String bad;
+            for (int i = 0; i < styles::count(); ++i)
+            {
+                juce::StringArray wanted; wanted.addTokens (styles::get (i).voices, "|", "");
+                const auto en = styles::voices (i, 0), itv = styles::voices (i, 5), ja = styles::voices (i, 1);
+                if ((int) en.size() != wanted.size() || en.size() < 6 || itv.size() != 4 || ja.size() != 4) { all = false; bad << " " << styles::get (i).code; }
+                for (auto& v : itv) if (v.lang != "it" || v.fallback != "*" || ! v.label.startsWith ("ITALIAN")) { all = false; bad << " " << styles::get (i).code << "/it"; }
+            }
+            check (all, "ogni stile ha le sue voci: i tipi nominati esistono tutti, e ci sono anche per le altre lingue" + bad);
+            const auto r1 = styles::voices (styles::indexOfCode ("R1"), 0);
+            check (r1.size() == 8 && r1[0].label == "HIP HOP  M" && r1[0].query == "hip hop" && r1[0].gender == "male" && r1[0].fallback == "rapper" && nt == 106,
+                   "stile rap: per prime le voci hip hop (sei tipi di voce nuovi, 106 in tutto)");
+            check (styles::voices (styles::indexOfCode ("C2"), 1)[0].label == "JAMAICAN  M" && styles::voices (-1, 0).empty(), "in giamaicano le voci sono giamaicane; senza stile, nessun consiglio");
+            check (styles::deliveryTag (styles::indexOfCode ("R1")).contains ("rapping") && styles::deliveryTag (styles::indexOfCode ("R2")).contains ("deadpan")
+                   && styles::deliveryTag (styles::indexOfCode ("P1")).isEmpty(), "rap: alla voce si chiede di rappare");
+            const auto rapped = chantText ("One.\nTwo.\nThree.\nFour.\n[low] Five.", "rapping, relaxed");
+            check (rapped.startsWith ("[rapping, relaxed] One.") && rapped.contains ("\nTwo.\nThree.\nFour.\n[low, rapping, relaxed] Five."), "rap: il tag va sulla prima riga e poi ogni quattro barre");
+            juce::ignoreUnused (types);
+        }
     }
 
     std::cout << "\n== CARATTERE (EFFETTI) ==" << std::endl;
@@ -2228,7 +2483,7 @@ int main (int argc, char** argv)
                    "stile P3 LAZY FLOW: metrica, SING, FEEL, tono, tipo di testo e carattere impostati come dice l'Atlante");
             check (s.getStatus().contains ("P3 LAZY FLOW") && s.getStatus().contains ("TUNE MINOR PENTA 35%") && s.getStatus().contains ("UNDO") && s.canUndoStyle(),
                    "una riga dice che cosa è cambiato, e UNDO è pronto");
-            check (s.styleLine().contains ("low and late") && s.styleLine().contains ("Voice tip"), "la fascia STYLE dice che cos'è lo stile e che voce ci vuole");
+            check (s.styleLine().contains ("low and late") && s.styleLine().contains ("Voices:"), "la fascia STYLE dice che cos'è lo stile e che voce ci vuole");
             s.setStyle (styles::first + styles::indexOfCode ("C2"));          // si prova un altro stile...
             check ((int) par (id::pattern) == names.indexOf ("MANTRA") && (int) par (id::harmony) == 3 && s.script.chant && ! s.script.meter, "stile C2 SOUL: MANTRA, terza e quinta dietro, CHANT");
             s.undoStyle();                                                    // ...e UNDO torna a com'era prima di tutti e due
@@ -2308,11 +2563,35 @@ int main (int argc, char** argv)
                 check (t != nullptr && ! said.contains ("latch") && ! said.contains ("stairs") && said.contains ("wait") && ! t->text.contains ("---"),
                        "TALK: le righe di ricambio non vengono dette (" + said.trim() + ")");
             }
-            // rap: le rime
+            // rap: il flow naturale, le barre, le rime, la passata dell'editor, la voce che rappa
             s.setStyle (styles::first + styles::indexOfCode ("R1"));
-            s.script.word = "corner"; s.writeScript(); waitIdle (s);
-            check (mockLog().contains ("RHYME: this is rap") && s.script.text.contains ("I count what I owe") && s.getLog().joinIntoString ("\n").contains ("effort medium"),
-                   "stile rap: a Claude si chiedono le rime, con un po' più di ragionamento");
+            check ((int) par (id::pattern) == names.indexOf ("RAP BARS") && (int) par (id::unit) == 0 && par (id::stretch) > 0.5f && par (id::tune) < 0.5f
+                   && s.script.chant && s.script.meter && s.meterIsRange() && s.meterHint().startsWith ("about 9"),
+                   "stile rap: RAP BARS, a parole, STRETCH acceso, e le sillabe per battuta vengono dal tempo (9 a 120 BPM)");
+            s.script.word = "corner"; s.script.length = 1; s.writeScript(); waitIdle (s);
+            std::cout << "  " << s.getStatus() << "\n    " << s.script.text.replace ("\n", "\n    ") << std::endl;
+            {
+                const auto log = mockLog(), mine = s.getLog().joinIntoString ("\n");
+                check (log.contains ("RHYME: this is rap") && log.contains ("A Tribe Called Quest") && log.contains ("ONE LINE = ONE BAR") && log.contains ("about 9 syllables")
+                       && mine.contains ("effort high") && mine.contains ("R1 JAZZ RAP"),
+                       "stile rap: a Claude arrivano le istruzioni da MC, le barre e le rime, con più ragionamento");
+                check (log.contains ("EDITOR'S PASS") && s.script.text.contains ("I count what I owe") && s.script.text.contains ("An edited bar that carries the thought")
+                       && s.getStatus().contains ("Edited: 1 line rewritten"),
+                       "stile rap: la bozza torna a Claude per la passata dell'editor, e il plugin dice quante righe sono cambiate");
+            }
+            s.script.brief = "dropline"; s.writeScript(); waitIdle (s);
+            check (! s.script.text.contains ("An edited bar") && s.script.text.contains ("I count what I owe") && s.getLog().joinIntoString ("\n").contains ("the edited version was not kept"),
+                   "stile rap: se la passata dell'editor torna con una riga in meno, resta la bozza");
+            s.script.brief = {};
+            s.talk(); waitIdle (s);
+            {
+                const auto sent = mockLog();
+                check (sent.contains ("rapping, relaxed and conversational, steady rhythm") && s.currentTake() != nullptr && s.currentTake()->words.back().line >= 3,
+                       "stile rap: TALK chiede alla voce di rappare, e il take sa le sue righe");
+            }
+            s.script.useAi = false; s.writeScript();
+            check (s.getStatus().contains ("need the AI writer"), "stile rap senza l'AI: il plugin dice che per il rap serve lo scrittore AI");
+            s.script.useAi = true;
             s.undoStyle(); s.setStyle (styles::off);
 
             std::cout << "\n== 0.5.0 DAL PLUGIN INTERO: RIGHE CANTATE, CUSTOM, CHIUSURA PIANA, AD-LIB ==" << std::endl;
@@ -2541,6 +2820,22 @@ int main (int argc, char** argv)
                 savePng (*ed, outDir.getChildFile ("ui_words.png"));
                 te->testWords().testClose(); pump (100);
                 check (p.myWords.contains ("buonanotte ai suonatori"), "interfaccia: quello che si scrive in MY WORDS resta");
+                // 0.6.0: VOICES apre la libreria sulle voci adatte allo stile, e la prima ricerca parte da sola
+                {
+                    p.setStyle (styles::first + styles::indexOfCode ("R1")); pump (100);
+                    const auto before = juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream();
+                    te->testOpen (7); waitIdle (p); pump (300);
+                    const auto after = juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream();
+                    const auto added = after.substring (juce::jmax (0, before.length() - 2));
+                    check (added.contains ("shared-voices") && added.contains ("hip"),
+                           "interfaccia: VOICES cerca subito le voci adatte allo stile (per il rap: hip hop)");
+                    savePng (*ed, outDir.getChildFile ("ui_style_voices.png"));
+                    p.script.language = 5; p.changed(); pump (300);
+                    savePng (*ed, outDir.getChildFile ("ui_style_voices_it.png"));
+                    p.script.language = 0; te->testOpen (0); pump (100);
+                    savePng (*ed, outDir.getChildFile ("ui_rap.png"));
+                    p.undoStyle(); p.setStyle (styles::first + styles::indexOfCode ("C2"));
+                }
                 { auto q2 = std::make_unique<TalkProcessor>(); check (q2->myWords.contains ("buonanotte ai suonatori"), "MY WORDS: chiudendo il foglio il quaderno è salvato sul computer"); }
                 p.undoStyle(); p.setStyle (styles::off); p.clearAdlib();
             }

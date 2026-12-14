@@ -909,37 +909,64 @@ void DragHandle::mouseDrag (const juce::MouseEvent& e)
 }
 
 //======================================================================================
-VoiceBrowser::TypeModel::TypeModel (VoiceBrowser& o) : owner (o)
+void VoiceBrowser::rebuildRows()
 {
+    // in cima le voci adatte allo stile scelto, nella lingua del testo; sotto tutti i tipi, come sempre
+    auto& rows = typeModel.rows;
+    rows.clear();
+    styleRows = 0;
+    const int prof = proc.activeProfile();
+    if (prof >= 0)
+    {
+        const auto fit = proc.styleVoices();
+        if (! fit.empty())
+        {
+            TypeModel::Row head; head.header = true; head.forStyle = true;
+            head.label = juce::String ("FOR ") + ttm::styles::get (prof).name;
+            rows.push_back (head);
+            for (auto& v : fit)
+            {
+                TypeModel::Row r; r.forStyle = true;
+                r.label = v.label; r.query = v.query; r.gender = v.gender; r.age = v.age; r.lang = v.lang; r.fallback = v.fallback;
+                rows.push_back (r);
+            }
+            styleRows = (int) rows.size();
+        }
+    }
     int n; auto* t = voiceTypeTable (n);
     for (int i = 0; i < n; ++i)
     {
-        if (t[i].group != nullptr) rows.push_back (-(i + 1));
-        rows.push_back (i);
+        if (t[i].group != nullptr) { TypeModel::Row head; head.header = true; head.label = t[i].group; rows.push_back (head); }
+        TypeModel::Row r;
+        r.label = t[i].name; r.query = t[i].query; r.gender = t[i].gender; r.age = t[i].age; r.lang = t[i].lang; r.fallback = t[i].fallback;
+        rows.push_back (r);
     }
+    rowsProfile = prof; rowsLanguage = proc.script.language;
+    activeType = -1;
+    typeList.updateContent();
+    typeList.repaint();
 }
 
 void VoiceBrowser::TypeModel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool)
 {
     if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
-    int n; auto* t = voiceTypeTable (n);
-    const int v = rows[(size_t) row];
-    if (v < 0)
+    const auto& r = rows[(size_t) row];
+    if (r.header)
     {
-        g.setColour (col::orange); g.setFont (bebas (13.0f));
-        g.drawText (t[-v - 1].group, 4, 0, w - 8, h - 2, juce::Justification::bottomLeft);
-        g.setColour (col::line); g.fillRect (4, h - 1, w - 12, 1);
+        g.setColour (r.forStyle ? col::aqua : col::orange); g.setFont (bebas (13.0f));
+        g.drawText (r.label, 4, 0, w - 8, h - 2, juce::Justification::bottomLeft);
+        g.setColour (r.forStyle ? col::aqua.withAlpha (0.6f) : col::line); g.fillRect (4, h - 1, w - 12, 1);
         return;
     }
-    const bool on = v == owner.activeType;
-    if (on) { g.setColour (col::amber); g.fillRoundedRectangle (2.0f, 1.0f, (float) w - 8.0f, (float) h - 2.0f, 4.0f); }
+    const bool on = row == owner.activeType;
+    if (on) { g.setColour (r.forStyle ? col::aqua : col::amber); g.fillRoundedRectangle (2.0f, 1.0f, (float) w - 8.0f, (float) h - 2.0f, 4.0f); }
     g.setColour (on ? col::bg0 : col::cream); g.setFont (bebas (16.0f));
-    g.drawText (t[v].name, 10, 0, w - 18, h, juce::Justification::centredLeft, true);
+    g.drawText (r.label, 10, 0, w - 18, h, juce::Justification::centredLeft, true);
 }
 
 void VoiceBrowser::TypeModel::listBoxItemClicked (int row, const juce::MouseEvent&)
 {
-    if (juce::isPositiveAndBelow (row, (int) rows.size()) && rows[(size_t) row] >= 0) owner.pickType (rows[(size_t) row]);
+    if (juce::isPositiveAndBelow (row, (int) rows.size()) && ! rows[(size_t) row].header) owner.pickRow (row);
 }
 
 VoiceBrowser::VoiceBrowser (TalkProcessor& p) : proc (p)
@@ -983,19 +1010,28 @@ VoiceBrowser::VoiceBrowser (TalkProcessor& p) : proc (p)
     addAndMakeVisible (list);
 }
 
-void VoiceBrowser::pickType (int typeIndex)
+void VoiceBrowser::pickRow (int row)
 {
-    int n; auto* t = voiceTypeTable (n);
-    if (! juce::isPositiveAndBelow (typeIndex, n)) return;
-    const auto& vt = t[typeIndex];
-    searchEd.setText (vt.query, false);
-    const juce::String gs (vt.gender), as (vt.age);
-    gender = gs == "male" ? 1 : (gs == "female" ? 2 : 0);
-    age = as == "young" ? 1 : (as == "middle_aged" ? 2 : (as == "old" ? 3 : 0));
-    englishBtn.setToggleState (juce::String (vt.lang) == "en", juce::dontSendNotification);
-    activeType = typeIndex;
+    if (! juce::isPositiveAndBelow (row, (int) typeModel.rows.size()) || typeModel.rows[(size_t) row].header) return;
+    const auto vt = typeModel.rows[(size_t) row];
+    searchEd.setText (vt.query, false);                     // (cambiare il testo a mano spegne la riga scelta: qui no)
+    gender = vt.gender == "male" ? 1 : (vt.gender == "female" ? 2 : 0);
+    age = vt.age == "young" ? 1 : (vt.age == "middle_aged" ? 2 : (vt.age == "old" ? 3 : 0));
+    englishBtn.setToggleState (vt.lang == "en", juce::dontSendNotification);
+    activeType = row; activeLang = vt.lang; activeFallback = vt.fallback;
     typeList.repaint();
     search (0);
+}
+
+void VoiceBrowser::openForStyle (bool forB)
+{
+    open (forB);
+    library = true;
+    resized();
+    // la prima voce adatta allo stile parte subito: si vedono voci vere, da ascoltare e da scegliere
+    if (styleRows > 1) { pickRow (1); typeList.scrollToEnsureRowIsOnscreen (0); }
+    else if (proc.libraryResults.empty()) search (0);
+    sync();
 }
 
 const std::vector<VoiceInfo>& VoiceBrowser::current() const { return library ? proc.libraryResults : proc.myVoices; }
@@ -1004,6 +1040,7 @@ void VoiceBrowser::open (bool forB)
 {
     targetB = forB;
     if (proc.myVoices.empty() && proc.elevenKey.isNotEmpty()) proc.refreshVoices();
+    rebuildRows();
     sync();
     setVisible (true);
     toFront (true);
@@ -1011,6 +1048,12 @@ void VoiceBrowser::open (bool forB)
 
 void VoiceBrowser::sync()
 {
+    // lo stile o la lingua sono cambiati mentre il pannello è aperto: le voci "per lo stile" si rifanno
+    if (rowsProfile != proc.activeProfile() || rowsLanguage != proc.script.language)
+    {
+        rebuildRows();
+        if (library && styleRows > 1 && isVisible()) pickRow (1);          // e la prima voce adatta riparte da sola
+    }
     list.updateContent();
     list.repaint();
     moreBtn.setVisible (library && proc.libraryHasMore);
@@ -1023,11 +1066,7 @@ void VoiceBrowser::search (int pg)
     static const char* const g[] = { "", "male", "female" };
     static const char* const a[] = { "", "young", "middle_aged", "old" };
     juce::String lang = englishBtn.getToggleState() ? "en" : "", fallback;
-    if (activeType >= 0)
-    {
-        int n; auto* t = voiceTypeTable (n);
-        lang = t[activeType].lang; fallback = t[activeType].fallback;
-    }
+    if (activeType >= 0) { lang = activeLang; fallback = activeFallback; }
     proc.searchLibrary (searchEd.getText(), g[juce::jlimit (0, 2, gender)], a[juce::jlimit (0, 3, age)], lang, pg, fallback);
     genderSeg.repaint(); ageSeg.repaint();
 }
@@ -1043,6 +1082,8 @@ void VoiceBrowser::paint (juce::Graphics& g)
     g.setFont (courier (12.0f)); g.setColour (col::dim);
     juce::String hint = library ? "Pick a type on the left, or search. PLAY = listen, USE = pick it. A voice marked x2 / x3 CREDITS costs that much more."
                                 : "PLAY = listen   USE = pick it        More voices: VOICE LIBRARY";
+    if (library && styleRows > 0 && proc.activeProfile() >= 0)
+        hint = juce::String (ttm::styles::get (proc.activeProfile()).voiceTip) + " The first group on the left is made for this style. PLAY = listen, USE = pick it.";
     if (proc.elevenKey.isEmpty()) hint = "No ElevenLabs key yet: open SETUP and paste it there.";
     else if (current().empty())   hint = proc.isWorking() ? "Loading..." : (library ? (proc.libraryError.isNotEmpty() ? proc.libraryError : juce::String ("Nothing found. Try other words.")) : juce::String ("No voices loaded yet."));
     g.drawFittedText (hint, 18, getHeight() - 38, getWidth() - 220, 30, juce::Justification::centredLeft, 2);
@@ -1188,7 +1229,8 @@ void TrackPanel::paint (juce::Graphics& g)
         return;
     }
     g.drawFittedText ("Tell Claude about the track you are working on, in your own words (Italian is fine): what it is about, the mood, who is speaking, "
-                      "images or words you want, what to avoid. It stays in your Live set and Claude uses it every time you press WRITE with AI lit.",
+                      "images or words you want, what to avoid. You can also ask for things (a subject, words to use, a point of view). It stays in your "
+                      "Live set and Claude uses it every time you press WRITE with AI lit.",
                       18, 46, getWidth() - 36, 46, juce::Justification::topLeft, 3);
 
     // quello che il plugin sa già e passa da solo
@@ -1201,7 +1243,10 @@ void TrackPanel::paint (juce::Graphics& g)
     info << "   tone " << Writer::moodNames()[proc.script.mood];
     const bool melOn = proc.melody != nullptr && proc.getParam (id::melodyOn) > 0.5f;
     const bool sung = melOn || proc.getParam (id::tune) > 0.5f || proc.getParam (id::stretch) > 0.5f || proc.script.chant;
-    if (melOn)       info << "\nwritten to be sung on your melody: one line per phrase" << (proc.script.meter ? ", syllables per line " + proc.meterHint() : juce::String (" (switch METER on to count the syllables)"));
+    const bool rapStyle = proc.activeProfile() >= 0 && juce::String (styles::get (proc.activeProfile()).family) == "RAP";
+    if (rapStyle && ! melOn)
+        info << "\nwritten as a rap verse: one line a bar" << (proc.meterIsRange() ? ", " + proc.meterHint().replace (" (a bar at this tempo)", " syllables a bar at this tempo") : juce::String());
+    else if (melOn)  info << "\nwritten to be sung on your melody: one line per phrase" << (proc.script.meter ? ", syllables per line " + proc.meterHint() : juce::String (" (switch METER on to count the syllables)"));
     else if (sung)   info << "\nwritten to be sung (SING is on)" << (proc.script.meter ? ", syllables per line " + proc.meterHint() : juce::String());
     else             info << "\nwritten to be spoken. Switch on STRETCH, TUNE or MELODY in the SING strip and Claude writes for singing.";
     g.setFont (courier (12.0f)); g.setColour (col::cream);
@@ -1466,7 +1511,15 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     wordsBtn.getProperties().set ("kind", "aqua");
     wordsBtn.setTooltip ("MY WORDS: your notebook of words, names and places. The writer puts a few of them in the texts.");
     wordsBtn.onClick = [this] { browser.setVisible (false); setup.setVisible (false); track.setVisible (false); words.open(); };
-    for (auto* b : { &undoBtn, &keepBtn, &wordsBtn }) addAndMakeVisible (*b);
+    voicesBtn.getProperties().set ("kind", "primary");
+    voicesBtn.setTooltip ("VOICES: the voices that fit this style, in the language of the text. Listen with PLAY, pick one with USE.");
+    voicesBtn.onClick = [this]
+    {
+        setup.setVisible (false); track.setVisible (false); words.setVisible (false);
+        if (proc.activeProfile() < 0) proc.setStatus ("Pick a style first (or AUTO and one WRITE): VOICES then shows the voices that fit it. For now, the whole library.");
+        browser.openForStyle (false);
+    };
+    for (auto* b : { &undoBtn, &keepBtn, &wordsBtn, &voicesBtn }) addAndMakeVisible (*b);
 
     //---- 1 · la parola
     wordEd.setFont (courier (22.0f, true));
@@ -1790,9 +1843,10 @@ void TalkEditor::resized()
     {
         const int y = rStyle.getY() + 6;
         styleStep.setBounds (70, y, 210, 24);
-        wordsBtn.setBounds (rStyle.getRight() - 10 - 88, y, 88, 24);
-        keepBtn.setBounds (wordsBtn.getX() - 6 - 88, y, 88, 24);
-        undoBtn.setBounds (keepBtn.getX() - 6 - 60, y, 60, 24);
+        wordsBtn.setBounds (rStyle.getRight() - 10 - 80, y, 80, 24);
+        keepBtn.setBounds (wordsBtn.getX() - 6 - 80, y, 80, 24);
+        undoBtn.setBounds (keepBtn.getX() - 6 - 54, y, 54, 24);
+        voicesBtn.setBounds (undoBtn.getX() - 6 - 66, y, 66, 24);
     }
 
     // 1
@@ -2017,14 +2071,15 @@ void TalkEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (rStyle.toFloat().reduced (0.5f), 8.0f, 1.0f);
         g.setFont (bebas (17.0f)); g.setColour (col::cream.withAlpha (0.9f));
         g.drawText ("STYLE", rStyle.getX() + 12, rStyle.getY(), 50, rStyle.getHeight(), juce::Justification::centredLeft);
-        const int x0 = styleStep.getRight() + 10, x1 = undoBtn.getX() - 10;
+        const int x0 = styleStep.getRight() + 10, x1 = voicesBtn.getX() - 10;
         juce::StringArray two; two.addLines (proc.styleLine());
         g.setFont (courier (11.5f, true)); g.setColour (proc.styleProfile == ttm::styles::off ? col::dim : col::cream);
         if (two.size() >= 2)
         {
-            g.drawText (two[0], x0, rStyle.getY() + 4, x1 - x0, 14, juce::Justification::centredLeft, true);
+            // (le righe lunghe si stringono un po' invece di essere tagliate: accanto c'è un pulsante in più)
+            g.drawFittedText (two[0], x0, rStyle.getY() + 4, x1 - x0, 14, juce::Justification::centredLeft, 1, 0.8f);
             g.setFont (courier (11.0f)); g.setColour (col::aqua.withAlpha (0.9f));
-            g.drawText (two[1], x0, rStyle.getY() + 18, x1 - x0, 14, juce::Justification::centredLeft, true);
+            g.drawFittedText (two[1], x0, rStyle.getY() + 18, x1 - x0, 14, juce::Justification::centredLeft, 1, 0.8f);
         }
         else g.drawFittedText (two.joinIntoString (" "), x0, rStyle.getY() + 3, x1 - x0, rStyle.getHeight() - 6, juce::Justification::centredLeft, 2);
     }
@@ -2178,6 +2233,12 @@ void TalkEditor::sync()
     meterBtn.setToggleState (proc.script.meter, juce::dontSendNotification);
     chantBtn.setToggleState (proc.script.chant, juce::dontSendNotification);
     keepBtn.setToggleState (proc.keepMine, juce::dontSendNotification);
+    {
+        // con uno stile rap la lunghezza del testo si conta in barre
+        const bool rap = proc.activeProfile() >= 0 && juce::String (ttm::styles::get (proc.activeProfile()).family) == "RAP";
+        const auto wanted = rap ? juce::StringArray { "2 BARS", "8 BARS", "16 BARS" } : Writer::lengthNames();
+        if (lengthSeg.items != wanted) { lengthSeg.items = wanted; lengthSeg.repaint(); }
+    }
     softBtn.setToggleState (proc.softEnd, juce::dontSendNotification);
     undoBtn.setEnabled (proc.canUndoStyle());
     adlibBtn.setToggleState (proc.adlibTake != nullptr, juce::dontSendNotification);
@@ -2245,6 +2306,7 @@ void TalkEditor::testOpen (int which)
     if (which == 6) words.open();
     if (which == 1) { browser.open (false); browser.showLibrary (false); }
     if (which == 2) { browser.open (true);  browser.showLibrary (true); }
+    if (which == 7) voicesBtn.onClick();                  // VOICES: le voci adatte allo stile
     if (which == 3) setup.open();
     if (which == 4) { wave.zoomFit(); wave.zoomBy (3.0f, wave.getWidth() * 0.3f); }
     if (which == 0) wave.zoomFit();

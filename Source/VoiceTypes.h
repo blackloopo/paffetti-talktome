@@ -76,6 +76,16 @@ inline const VoiceType* voiceTypeTable (int& count)
         { nullptr,                 "GRITTY",               "gritty",                 "",       "",     "en", "grit" },
         { nullptr,                 "COOL & DRY",           "deadpan",                "",       "",     "en", "monotone" },
 
+        // 0.6.0: le voci da rap. Nella libreria di ElevenLabs c'è una categoria "hip hop" (voci descritte come
+        // "hip-hop artist", cadenza da East Coast, West Coast, Atlanta): queste ricerche non sono state provate sul
+        // conto vero, il ripiego allarga se trovano poco.
+        { "HIP HOP",               "HIP HOP  M",           "hip hop",                "male",   "",     "en", "rapper" },
+        { nullptr,                 "HIP HOP  F",           "hip hop",                "female", "",     "en", "rapper" },
+        { nullptr,                 "RAPPER",               "rapper",                 "",       "",     "en", "rap" },
+        { nullptr,                 "EAST COAST",           "east coast",             "",       "",     "en", "new york" },
+        { nullptr,                 "WEST COAST",           "west coast",             "",       "",     "en", "california" },
+        { nullptr,                 "ATLANTA",              "atlanta",                "",       "",     "en", "southern" },
+
         { "POETS & WHISPERS",      "POET",                 "poet",                   "",       "",     "en", "poetic" },
         { nullptr,                 "SPOKEN WORD",          "spoken word",            "",       "",     "en", "poetic" },
         { nullptr,                 "WHISPER",              "whisper",                "",       "",     "en", "asmr" },

@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.5.0
+TALKTOME  –  versione 0.6.0
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -85,7 +85,81 @@ IN TRE MOSSE
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
 
 
-STYLE: GLI STILI DELL'ATLANTE DELLE VOCI  (novità della 0.5.0)
+LA 0.6.0: RAP VERO, TESTI CON UN PENSIERO, VOCI PER OGNI STILE
+Tre cose nuove, nate da quello che non andava nella 0.5.0.
+
+1. IL FLOW DEL RAP: UNA RIGA PER BATTUTA (metrica RAP BARS)
+Nella 0.5.0 gli stili rap mettevano le sillabe una per una su un disegno fisso: suonava
+strano, e obbligava a scrivere righe da 8 e 6 sillabe, da filastrocca.
+Adesso JAZZ RAP e RHYME CHAIN usano la metrica RAP BARS:
+  - ogni riga del copione prende una battuta del progetto;
+  - dentro la battuta la voce tiene il ritmo che ha nel parlato: la riga viene solo
+    stretta o allargata quanto serve (con STRETCH, senza cambiare intonazione);
+  - l'ultima parola della riga, quella della rima, cade sul quarto battito;
+  - ogni parola attacca sul sedicesimo più vicino. HUMAN allenta la presa: a zero le
+    parole stanno esatte sul sedicesimo, alzandolo tengono un po' del loro posto naturale;
+  - una riga corta non viene stirata: parte più tardi e arriva comunque sul quattro. Una
+    riga troppo lunga per una battuta ne prende due.
+Il tasto va messo all'inizio di una battuta: se lo suoni a metà, il flow parte dalla
+battuta dopo. SPEED su 1/2x = una riga ogni due battute (flow a metà tempo).
+STRETCH deve restare acceso (lo accende lo stile): senza, le parole strette vengono
+tagliate. FEEL e SWING lavorano come sempre.
+RAP BARS si può scegliere anche a mano nella fascia FLOW, con qualunque testo: sta in
+fondo all'elenco delle metriche. BOOM BAP e RHYME CHAIN, i disegni fissi di prima,
+restano nell'elenco.
+Con uno stile rap, CHANT acceso chiede alla voce di rappare (non di cantilenare): il tag
+va sulla prima riga e poi ogni quattro barre. Se una voce lo legge male, spegni CHANT.
+
+2. LO SCRITTORE: UN MC PER IL RAP, UN AUTORE PER I RITORNELLI
+Il difetto dei testi della 0.5.0 ("The rent is due", "Water in my hand") era nel plugin:
+le istruzioni chiedevano cose concrete e piatte, e negli stili c'erano elenchi di parole
+che Claude infilava una dopo l'altra. Adesso:
+  - in tutti gli stili vale una regola in più: concreto non vuol dire piatto. Ogni testo
+    deve avere un pensiero sotto, e le immagini servono a portarlo;
+  - con gli stili rap scrive "un MC": strada e cool in superficie, una testa che pensa
+    sotto, nella scuola di A Tribe Called Quest, J Dilla e Slum Village, MF DOOM, Common,
+    OutKast, Mos Def, Talib Kweli. Rime di due e tre sillabe, rime dentro la barra, niente
+    frasi fatte del genere, niente fatti piatti;
+  - con gli stili cantati (HOOK, SOUL, FUNK, BREATH) scrive "un autore di ritornelli":
+    poche parole con una storia dietro, non un elenco di cose;
+  - a Claude vengono mostrati tre esempi del livello voluto, scritti apposta per il plugin
+    (non presi da dischi). Se ne copia una riga, il plugin gliela rimanda indietro;
+  - per rap e ritornelli Claude ragiona di più e lavora in due passate: scrive, poi rilegge
+    da editor, cambia le righe più deboli e controlla che ce ne sia una da citare. Ci
+    mette fino a un minuto, e costa qualche centesimo in più (vedi QUANTO COSTA);
+  - LUNGHEZZA con gli stili rap: 2 BARS (un distico da mettere in loop), 8 BARS, 16 BARS.
+    Quante sillabe tiene una battuta lo decide il tempo del progetto (circa 9 a 122 BPM,
+    12 a 90): il plugin lo dice a Claude e controlla solo le righe molto più lunghe o
+    molto più corte. Sedici barre sono 700-900 crediti ElevenLabs per take;
+  - sotto la riga di trattini (---) arrivano i ricambi: due distici per il rap, tre
+    ritornelli diversi per gli stili cantati. Non vengono detti: servono a scegliere;
+  - più parole nel campo della parola ("time and space"): Claude le usa separate, ognuna
+    dove fa il suo lavoro, senza ripetere la frase intera come riempitivo;
+  - le note in TRACK adesso possono anche chiedere cose (un soggetto, parole da usare, un
+    punto di vista): Claude le esegue. Tengono fino a 2500 caratteri. Non possono cambiare
+    la lunghezza e il formato delle righe, che li decide il plugin. Per avere profondità
+    non serve più incollare un prompt lungo: bastano due righe sul pezzo.
+Con AI spento gli stili rap non scrivono rap: lo scrittore interno non ha rime né strofe.
+
+3. VOICES: LE VOCI ADATTE A OGNI STILE
+Nella fascia STYLE c'è il pulsante VOICES. Apre VOICE LIBRARY con in cima un gruppo
+fatto per lo stile scelto ("FOR JAZZ RAP", "FOR SOUL"...): sei o otto tipi di voce che gli
+stanno bene. La prima ricerca parte da sola, così vedi subito voci vere: PLAY per
+ascoltarle (gratis), USE per metterla sulla voce A. Per la voce B apri la casella B: lo
+stesso gruppo c'è anche lì.
+Per il rap ci sono sei tipi di voce nuovi (gruppo HIP HOP: HIP HOP M, HIP HOP F, RAPPER,
+EAST COAST, WEST COAST, ATLANTA), che cercano le voci della categoria hip hop di
+ElevenLabs.
+Se la lingua del testo non è l'inglese, il gruppo propone voci di quella lingua (per
+esempio ITALIAN DEEP M, ITALIAN YOUNG M); in giamaicano propone voci giamaicane.
+
+Quello che NON è stato verificato in questa versione: come suona a orecchio il flow
+nuovo; i testi veri di Claude con le istruzioni nuove; le ricerche delle voci hip hop sul
+tuo conto (se una trova poco, il plugin allarga da solo la ricerca).
+Il LOG di SETUP ora comincia con la versione del plugin e dice se la chiave AI è salvata.
+
+
+STYLE: GLI STILI DELL'ATLANTE DELLE VOCI  (dalla 0.5.0)
 La fascia STYLE, sotto la riga di stato, sceglie un modo intero di stare sul pezzo: come
 sono scritte le parole, su che metrica cadono, se sono dette o cantate, con che suono.
 I codici sono quelli dell'Atlante delle voci.
@@ -107,7 +181,7 @@ I codici sono quelli dell'Atlante delle voci.
   C4 BREATH         Soffiato a pezzi: frammenti che si sciolgono uno nell'altro
   D1 DUB VOICE      Voce da sound system: cantilena sul levare, dentro un'eco lunga
   D2 ONE WORD       La parola sola: lontana, che gira nell'eco
-  R1 JAZZ RAP       Rap jazz, da conversazione: una battuta boom bap, un filo dietro al beat
+  R1 JAZZ RAP       Rap jazz, da conversazione: una riga per battuta, un filo dietro al beat
   R2 RHYME CHAIN    Rap a incastro: fitto e piatto, le rime scavalcano la battuta
 Dove l'Atlante dice che uno stile in una lingua va preso con cautela (per esempio il
 predicatore in italiano, che fa subito comizio), la fascia STYLE lo scrive, e lo sa anche
@@ -115,7 +189,8 @@ Claude quando scrive.
 Scegliere uno stile imposta: FLOW, la metrica, WORD / PHRASE / SYLLABLE, SWING, GATE,
 ACCENT, FLUID, FEEL, HUMAN, STRETCH, TUNE (con scala e LOCK), HARMONY, CHANT, METER, il
 CHARACTER, il tono, l'intensità e il tipo di testo. La riga di stato dice che cosa è
-cambiato; nella fascia leggi che cos'è lo stile e che tipo di voce gli sta bene.
+cambiato; nella fascia leggi che cos'è lo stile e che tipo di voce gli sta bene, e il
+pulsante VOICES ti fa ascoltare e scegliere le voci adatte.
 La tonalità (KEY) resta quella che hai messo tu: mettila sulla tonalità del pezzo.
 Tutti i comandi restano tuoi: dopo lo stile li regoli a mano come sempre.
   UNDO        rimette ogni comando com'era prima dello stile. Se ne provi tre di fila,
@@ -127,8 +202,8 @@ Tutti i comandi restano tuoi: dopo lo stile li regoli a mano come sempre.
               con AI spento ogni tanto una tua riga intera (due parole o più) prende il
               posto di una riga del testo. Resta sul computer, per tutti i progetti.
 Con uno stile scelto e AI acceso, Claude scrive in quel registro: per ogni stile gli
-viene detto chi parla, di cosa, come sono fatte le righe. Negli stili rap gli vengono
-chieste anche le rime.
+viene detto chi parla, di cosa, come sono fatte le righe. Per il rap e per i ritornelli,
+dalla 0.6.0, le istruzioni sono rifatte da capo (vedi sopra).
 Con AI spento lo scrittore interno non ha testi fatti apposta per ogni stile: lo stile
 gli sceglie il tipo di testo e il tono più vicini fra quelli che ha (e niente rime).
 I comandi vengono impostati lo stesso; il registro vero dello stile c'è con AI acceso.
@@ -182,6 +257,9 @@ Scegli la metrica con le frecce (clic sul nome = elenco completo):
                               colpo forte, un altro = niente. Una o due battute.
                               Dallo stesso menu, con AI acceso: Ask Claude for a pattern,
                               e la metrica te la scrive Claude sul pezzo.
+  RAP BARS                    (0.6.0) una riga del copione per battuta, col ritmo naturale
+                              della voce, l'ultima parola sul quattro (vedi il capitolo
+                              della 0.6.0). È l'ultima dell'elenco.
 WORD / PHRASE / SYLLABLE (sopra la forma d'onda)  un pallino = una parola, una frase
           intera (THE ONE + PHRASE = una frase sull'uno di ogni battuta) oppure una
           sillaba (le parole lunghe si spezzano sul ritmo: è il modo più "cantato")
@@ -391,6 +469,10 @@ Nella 0.5.0 ci sono tre richieste in più, tutte piccole (stima: sotto il centes
 l'una): la scelta dello stile con AUTO (solo quando cambiano le note sul pezzo, il tempo
 o la lingua), il ritorno delle righe che suonano scritte (solo se ce ne sono), e le
 esclamazioni o la metrica quando le chiedi tu.
+Nella 0.6.0 un verso rap o un ritornello sono due richieste, e nella prima Claude ragiona
+molto di più. Stima (non misurata sul tuo account): da cinque a quindici centesimi per un
+verso di 8 o 16 barre, un po' meno per un ritornello. Gli altri stili ragionano un po' più
+di prima: uno o due centesimi a testo.
 Il numero vero di token di ogni richiesta è nel LOG di SETUP, e la spesa nella Console
 alla voce Usage.
 
@@ -418,6 +500,11 @@ Un set salvato con la 0.4.1 si riapre e suona com'era: FEEL e HUMAN restano a ze
 SOFT END spento, nessuno stile scelto, la metrica è quella salvata. La finestra è più
 alta di 42 punti (la fascia STYLE). Solo se avevi automatizzato da Live il parametro
 Flow Pattern, quell'automazione va ridisegnata: l'elenco delle metriche è più lungo.
+Dalla 0.5.0 alla 0.6.0: un set si riapre e suona com'era, con i comandi salvati. Se nel
+set avevi scelto JAZZ RAP o RHYME CHAIN, resta sulla metrica di prima (BOOM BAP o RHYME
+CHAIN): per avere il flow nuovo scegli di nuovo lo stile nella fascia STYLE, oppure metti
+a mano RAP BARS. L'elenco delle metriche ha una voce in più, in fondo (RAP BARS): vale
+di nuovo l'avviso sull'automazione di Flow Pattern.
 
 
 SE QUALCOSA NON VA

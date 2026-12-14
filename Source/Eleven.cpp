@@ -472,7 +472,9 @@ juce::String Eleven::aiWrite (const juce::String& apiKey, const juce::String& mo
 {
     const juce::String mdl = model.trim().isEmpty() ? juce::String ("claude-sonnet-5-5") : model.trim();
     bool withEffort = effort.isNotEmpty();
-    int maxTokens = 8000;
+    // "high" (un verso rap, un ritornello): il ragionamento prende più spazio e più tempo
+    const bool deep = effort == "high";
+    int maxTokens = deep ? 16000 : 8000;
     for (int attempt = 0; attempt < 3; ++attempt)
     {
         auto* body = new juce::DynamicObject();
@@ -495,7 +497,7 @@ juce::String Eleven::aiWrite (const juce::String& apiKey, const juce::String& mo
         juce::StringPairArray h;
         h.set ("x-api-key", apiKey.trim());
         h.set ("anthropic-version", "2023-06-01");
-        auto r = request ("POST", juce::URL (aiBase + "/v1/messages"), juce::JSON::toString (bodyVar, true), h, 120000);
+        auto r = request ("POST", juce::URL (aiBase + "/v1/messages"), juce::JSON::toString (bodyVar, true), h, deep ? 240000 : 150000);
         if (! r.ok())
         {
             const auto raw = r.text();

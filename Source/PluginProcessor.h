@@ -25,7 +25,7 @@ const Character* characterTable (int& count);
 }
 
 /** CHANT: aggiunge al testo la richiesta di una lettura a cantilena (sulla prima riga e poi ogni tre). */
-juce::String chantText (const juce::String& text);
+juce::String chantText (const juce::String& text, const juce::String& rapTag = {});
 
 class TalkProcessor : public juce::AudioProcessor
 {
@@ -182,6 +182,10 @@ public:
     void rebuildScore();
     /** Le sillabe che ogni riga dovrebbe avere: dalle frasi della melodia, o dai colpi della metrica scelta. */
     std::vector<int> meterTargets() const;
+    /** RAP BARS: il conto delle sillabe è "circa" (quante ne tiene una battuta a questo tempo), non esatto. */
+    bool meterIsRange() const;
+    /** Le voci adatte allo stile scelto, nella lingua del testo (vuoto = nessuno stile). */
+    std::vector<ttm::StyleVoice> styleVoices() const  { return ttm::styles::voices (activeProfile(), script.language); }
     juce::String meterHint() const;
     /** La metrica scelta in FLOW, battuta per battuta: S = colpo forte, w = colpo debole (vuoto per le NATURAL). */
     juce::StringArray patternShape() const;

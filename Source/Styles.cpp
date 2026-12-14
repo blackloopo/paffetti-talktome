@@ -1,4 +1,5 @@
 #include "Styles.h"
+#include "VoiceTypes.h"
 #include <vector>
 
 namespace ttm
@@ -19,8 +20,10 @@ const StyleProfile table[] = {
       "a habit, something somebody said, an instruction given twice. Short unfinished statements of 2 to 6 words; one of "
       "them comes back unchanged. No image that needs decoding, no emotion named: a flat fact said calmly is stronger than "
       "a metaphor. (Tone anchors: Rework, the spoken records of Miss Kittin.)",
-      "Voice tip: flat, close, a slight accent. In VOICE LIBRARY try the whisper and deadpan types.",
-      "Mm.|Anyway.|Right.|So.|Okay.|No." },
+      "Voices: flat, close, a slight accent.",
+      "Mm.|Anyway.|Right.|So.|Okay.|No.",
+      "COOL & DRY|HYPNOTIC|INTIMATE|WHISPER|TIRED|CALM",
+      "calm//|deep/male/|soft/female/|whisper//" },
 
     { "P2", "PREACHER", "SPOKEN", "the voice that holds the room: a line, a silence, an answer",
       "PREACHER", 0, 0.0f, 1.0f, 0.40f, 0.45f, 0.0f, 0.30f,
@@ -28,13 +31,15 @@ const StyleProfile table[] = {
       "CHURCH", "BUILDING", 0.75f,
       "SERMON", false,
       "The voice that holds the room: preacher, host, poet at a microphone. It speaks to 'you' and 'we', testifies, asks "
-      "and answers its own questions, and comes back to one plain line like a refrain. Nouns from an ordinary life "
-      "(kitchen, bus, rent, stairs, hands), not abstractions; conviction without shouting on the page. Lines of 4 to 9 "
-      "words that can each loop alone; build by repeating a line with one word changed. No hallelujah cliches, no sermon "
+      "and answers its own questions, and comes back to one plain line like a refrain. It talks about an ordinary "
+      "life in ordinary nouns, but every line is aimed at a point the room can feel coming; conviction without shouting "
+      "on the page. Lines of 4 to 9 words that can each loop alone; build by repeating a line with one word changed. No hallelujah cliches, no sermon "
       "about house music, the DJ or the floor. (Tone anchors: the spoken tradition of Chicago and New Jersey house, "
       "Ursula Rucker.)",
-      "Voice tip: preacher, deacon, poet. VOICE LIBRARY, the preachers group.",
-      "Yes.|Say it.|Listen.|Mm-hm.|That's right.|Come on." },
+      "Voices: preacher, deacon, poet.",
+      "Yes.|Say it.|Listen.|Mm-hm.|That's right.|Come on.",
+      "THE PREACHER|PASTOR|SERMON|OLD REVEREND|CHURCH MOTHER|POET",
+      "deep/male/|authoritative/male/|warm/female/|/male/old" },
 
     { "P3", "LAZY FLOW", "SPOKEN", "low and late, half talked and half rapped, never in a hurry",
       "LAZY FLOW", 0, 0.10f, 1.0f, 0.35f, 0.55f, 18.0f, 0.35f,
@@ -43,11 +48,13 @@ const StyleProfile table[] = {
       "STREET", false,
       "Somebody talking low over the beat, half rapping, never in a hurry: late at night, in a car or walking home, "
       "observant and a little vain, funny without telling jokes. First person, present tense. Runs of short everyday "
-      "words, then a gap; lines start late and trail off; one exact detail every other line (the colour of a jacket, a "
-      "street corner, the time on the dashboard). A loose echo of sounds inside the lines instead of end rhymes. No "
+      "words, then a gap; lines start late and trail off; now and then one exact detail that tells you who he is (what "
+      "he wears, where he is parked, what time it is and why he is still up). A loose echo of sounds inside the lines instead of end rhymes. No "
       "boasting cliches, no slang that dates. (Tone anchors: Galcher Lustwerk, Channel Tres, Park Hye Jin.)",
-      "Voice tip: low, young, relaxed. It should sound like it is not trying.",
-      "Yeah.|Uh.|Right.|Mm.|Okay.|Say less." },
+      "Voices: low, young, relaxed, not trying.",
+      "Yeah.|Uh.|Right.|Mm.|Okay.|Say less.",
+      "LAID BACK|COOL|DEEP|STREETWISE|YOUNG & SHARP|HIP HOP  M",
+      "deep/male/|/male/young|calm/male/|confident//" },
 
     { "P4", "MURMUR", "SPOKEN", "a voice found on a tape: overheard, warm, a little worn",
       "NATURAL 1/8", 1, 0.0f, 1.0f, 0.25f, 0.50f, 10.0f, 0.30f,
@@ -59,8 +66,10 @@ const StyleProfile table[] = {
       "unfinished, a nameless 'she said', a filler that comes back ('you know', 'I mean'), a laugh written only as a "
       "tag. It must feel overheard, warm and slightly worn. Nothing poetic on purpose. (Tone anchors: the talk on "
       "Moodymann and Omar-S records, Norma Jean Bell.)",
-      "Voice tip: older, warm, a little rough: the night radio types.",
-      "You know.|Mm.|Ha.|I mean.|Yeah.|Alright." },
+      "Voices: older, warm, a little rough.",
+      "You know.|Mm.|Ha.|I mean.|Yeah.|Alright.",
+      "NIGHT HOST|WEATHERED|NOSTALGIC|GRAVEL|SMOKY|DETROIT",
+      "/male/old|warm/male/|raspy//|calm/female/" },
 
     //------------------------------------------------------------------------------ CANTATO
     { "C1", "HOOK", "SUNG", "one short sung line you can hum, with a third above",
@@ -72,9 +81,11 @@ const StyleProfile table[] = {
       "said in plain talk from one person to another: an invitation, a small promise, something noticed about someone. "
       "Very short lines (the pattern says how many syllables), mostly words of one syllable, open vowels on the long "
       "notes; the title phrase comes back at least twice, unchanged. No slogan built on love, higher, free or tonight: take an unexpected everyday word and "
-      "make that the hook. (Tone anchors: ANOTR, Jayda G.)",
-      "Voice tip: clear, young, bright. Pick a voice that can hold a vowel.",
-      "Oh.|Yeah.|Ooh.|Hey.|Mm.|Again." },
+      "make that the hook, and let it mean something, the kind of sentence a person says at a turning point. (Tone anchors: ANOTR, Jayda G.)",
+      "Voices: clear, young, bright, able to hold a vowel.",
+      "Oh.|Yeah.|Ooh.|Hey.|Mm.|Again.",
+      "SOUL SISTER|AFRICAN AMERICAN  F|WARM|VELVET|YOUNG & SHARP|MELLOW",
+      "/female/young|warm/female/|soft/female/|/male/young" },
 
     { "C2", "SOUL", "SUNG", "a soul voice testifying over deep chords, third and fifth behind it",
       "MANTRA", 2, 0.0f, 1.0f, 0.30f, 0.70f, 8.0f, 0.35f,
@@ -82,12 +93,15 @@ const StyleProfile table[] = {
       "CHURCH", "WARM", 0.60f,
       "CONFESSION", false,
       "A soul singer testifying over deep house chords: devotion, longing, gratitude, a doubt that was overcome. First "
-      "person, sung to one 'you'. Long held vowels, short lines of 3 to 7 words, a call and its answer, and one line "
-      "that works as a mantra. Words of the church and of the body used plainly (hands, breath, water, morning, the "
-      "road). Warm, unhurried, grown-up; never sugary, never a slogan about freedom or love in general: always one "
-      "particular thing. (Tone anchors: Ron Trent, Chez Damier, Robert Owens, Larry Heard, Peven Everett, Kim English.)",
-      "Voice tip: soul or gospel, full-bodied. Press AD-LIB for the answers behind it.",
-      "Oh.|Yeah.|Mm-hm.|Lord.|Yes.|Ooh." },
+      "person, sung to one 'you'. Something particular happened to this singer and the song is what is left of it: a "
+      "listener should be able to guess the story from one line. Long held vowels, short lines of 3 to 7 words, a call "
+      "and its answer, and one line that works as a mantra because it means more each time it comes back. Church words "
+      "and body words are welcome when they do work, never as a list. Warm, unhurried, grown-up; never sugary, never a "
+      "slogan about freedom or love in general. (Tone anchors: Ron Trent, Chez Damier, Robert Owens, Larry Heard, Peven Everett, Kim English.)",
+      "Voices: soul or gospel, full-bodied. AD-LIB adds the answers.",
+      "Oh.|Yeah.|Mm-hm.|Lord.|Yes.|Ooh.",
+      "SOUL MAN|SOUL SISTER|BARITONE|CHURCH MOTHER|DEEP|VELVET",
+      "deep/male/|warm/male/|warm/female/|soft/female/" },
 
     { "C3", "FUNK", "SUNG", "pushed, playful, sung-talked: an octave under it and a falsetto over it",
       "FUNK PUSH", 2, 0.20f, 0.85f, 0.45f, 0.35f, 6.0f, 0.40f,
@@ -99,8 +113,10 @@ const StyleProfile table[] = {
       "talking back to someone. Short lines pushed ahead of the beat (the pattern says how many syllables), and every "
       "second line is the answer, to be shouted or sung in falsetto. Humour is welcome, cuteness is not. No stock phrase about getting down or "
       "getting funky. (Tone anchors: Seven Davis Jr., Romanthony, Georgia Anne Muldrow.)",
-      "Voice tip: raspy and playful. Switch voice B ON for the answer lines.",
-      "Uh.|Ow.|Hey.|Come on.|Ha.|Yeah." },
+      "Voices: raspy and playful. Voice B ON for the answers.",
+      "Uh.|Ow.|Hey.|Come on.|Ha.|Yeah.",
+      "RASPY|ROUGH|SASSY|HYPE MC|GRITTY|GROWL",
+      "raspy//|energetic/male/|confident/female/|/male/young" },
 
     { "C4", "BREATH", "SUNG", "a breathy voice in small pieces that melt into each other",
       "DOTTED", 2, 0.0f, 0.80f, 0.20f, 0.85f, 0.0f, 0.30f,
@@ -111,8 +127,10 @@ const StyleProfile table[] = {
       "started and dropped. Write short soft fragments full of vowels and soft consonants (m, n, l, s, h), 1 to 4 words a "
       "line; the same fragment may return three times. Tender and slightly strange, like someone talking in their sleep. "
       "No full sentence that explains anything. (Tone anchors: Luomo's Vocalcity, Dani Siciliano.)",
-      "Voice tip: breathy, soft, close. A whisper voice works.",
-      "Ah.|Mm.|Oh.|So.|Hah.|Shh." },
+      "Voices: breathy, soft, close.",
+      "Ah.|Mm.|Oh.|So.|Hah.|Shh.",
+      "BREATHY|WHISPER|INTIMATE|SENSUAL|HYPNOTIC|MELANCHOLIC",
+      "soft/female/|whisper//|calm/female/|/female/young" },
 
     //------------------------------------------------------------------------------ DUB
     { "D1", "DUB VOICE", "DUB", "the sound-system voice: chanted on the off-beat, in a long echo",
@@ -120,13 +138,16 @@ const StyleProfile table[] = {
       true, true, "MINOR PENTA", 0.55f, true, false, 0, 0.0f,
       "DUB PLATE", "LOW & SLOW", 0.45f,
       "SERMON", false,
-      "The sound-system voice over a dub rhythm: half chanted, half spoken, devotional or a warning. Proverbs, patience, "
-      "water, fire, the road, the morning; it speaks to the listener directly. Short lines that ride the off-beat and "
+      "The sound-system voice over a dub rhythm: half chanted, half spoken, devotional or a warning. It speaks to the "
+      "listener directly: a proverb of its own making, a blessing, patience used as a weapon. The images of roots music "
+      "(water, fire, the road, the morning) only where a line needs one, never strung together. Short lines that ride the off-beat and "
       "repeat with a small change; the first beat of the bar stays empty. Plain dignity: no caricature, no stacked Rasta "
       "cliches, no line borrowed from a record. If the language asked is Jamaican, write real Patwa the way it is "
       "written today. (Tone anchors: Paul St. Hilaire with Rhythm & Sound, Linton Kwesi Johnson.)",
-      "Voice tip: a Jamaican voice. VOICE LIBRARY, JAMAICAN / PATOIS, and language PATOIS. Try DUB in the FLOW strip.",
-      "Yes.|Seen.|Hear me.|Well.|Easy.|Mm." },
+      "Voices: Jamaican, with language PATOIS. Try DUB in the FLOW strip.",
+      "Yes.|Seen.|Hear me.|Well.|Easy.|Mm.",
+      "JAMAICAN  M|PATOIS|JAMAICAN  F|CARIBBEAN|THE ELDER|DEEP BASS",
+      "deep/male/|/male/old|calm/male/|warm/female/" },
 
     { "D2", "ONE WORD", "DUB", "almost nothing: one word, far away, turning in the echo",
       "THE ONE", 0, 0.0f, 2.0f, 0.20f, 0.30f, 0.0f, 0.20f,
@@ -137,35 +158,43 @@ const StyleProfile table[] = {
       "changes meaning. Weather, distance, water, concrete, a signal, the name of a place nobody knows. Put the main word "
       "or phrase alone on the first line, then at most two more lines that are variations of it. No full sentence, no "
       "verb if you can avoid it. (Tone anchors: the distant voices of dub techno.)",
-      "Voice tip: deep and calm, any language. LINE is the right length here.",
-      "Ah.|Mm.|Oh.|Again.|Far.|Slow." },
+      "Voices: deep and calm, any language. LINE is the right length.",
+      "Ah.|Mm.|Oh.|Again.|Far.|Slow.",
+      "DEEP BASS|CALM|ANNOUNCER|HYPNOTIC|COLD MACHINE|DOCUMENTARY",
+      "deep/male/|calm//|whisper//|/male/old" },
 
     //------------------------------------------------------------------------------ RAP
-    { "R1", "JAZZ RAP", "RAP", "conversational rap on a boom bap bar, a little behind the beat",
-      "BOOM BAP", 2, 0.15f, 1.0f, 0.45f, 0.30f, 22.0f, 0.40f,
-      false, false, "", 0.3f, false, true, 0, 0.0f,
+    { "R1", "JAZZ RAP", "RAP", "thoughtful conversational rap, one line to a bar, a little late",
+      "RAP BARS", 0, 0.18f, 1.0f, 0.30f, 0.45f, 22.0f, 0.40f,
+      true, false, "", 0.3f, true, true, 0, 0.0f,
       "SP-12", "WARM", 0.55f,
       "STREET", true,
-      "Conversational underground rap over a jazz loop: relaxed, warm, clever, like talking to a friend on the front "
-      "steps. Two voices may trade lines (A: and B:). Everyday scenes, wordplay, self-irony; no bragging about money or "
-      "violence. The rhymes matter: end rhymes in pairs of lines, plus at least one rhyme inside each pair; near-rhymes "
-      "are welcome. One line is one bar of the pattern, with the stress of normal speech falling on its strong hits. "
-      "(Tone anchors: A Tribe Called Quest and Q-Tip, Mos Def, Talib Kweli, Bahamadia.)",
-      "Voice tip: warm and conversational. Voice B ON gives you the second MC.",
-      "Yeah.|Uh.|Check it.|Word.|Right.|Come on." },
+      "Conversational underground rap over a dusty jazz loop: relaxed, warm, clever, an MC thinking out loud among "
+      "friends. He is street-level and well-read at once: he notices what others walk past and says what it means in a "
+      "way that sounds like a joke until it lands. Two voices may trade bars (A: and B:). Subjects: what the block has "
+      "taught him, time and money, family, records, the city changing, the sky over the corner. Humour and self-irony; "
+      "no bragging about money or violence, no sermon. (Tone anchors: A Tribe Called Quest and Q-Tip, Slum Village and "
+      "J Dilla, Common, Mos Def, Talib Kweli, Bahamadia.)",
+      "Voices: hip hop, warm, conversational. Voice B ON = a second MC.",
+      "Yeah.|Uh.|Check it.|Word.|Right.|Come on.",
+      "HIP HOP  M|RAPPER|LAID BACK|EAST COAST|BROOKLYN|HIP HOP  F|COOL|CORNER PHILOSOPHER",
+      "/male/young|confident/male/|deep/male/|confident/female/" },
 
     { "R2", "RHYME CHAIN", "RAP", "dense deadpan rap: the rhymes interlock and spill over the bar",
-      "RHYME CHAIN", 2, 0.10f, 1.0f, 0.40f, 0.25f, 26.0f, 0.35f,
-      false, false, "", 0.3f, false, true, 0, 0.0f,
+      "RAP BARS", 0, 0.10f, 1.0f, 0.30f, 0.40f, 26.0f, 0.35f,
+      true, false, "", 0.3f, true, true, 0, 0.0f,
       "DUSTY 12\"", "LOW & SLOW", 0.30f,
       "STREET", true,
-      "Dense, deadpan, abstract rap: the rhymes interlock across the line and spill over the bar. Low, monotone delivery. "
-      "Build each pair of lines on one vowel pattern of two or three syllables and land it at least three times: inside "
-      "the line, at its end, and at the start of the next one. Odd concrete nouns (kitchen things, cartoons, tools, "
-      "food), dry punchlines, a villain's sense of humour; no stock flexing. One line is one bar of the pattern. (Tone "
-      "anchors: MF DOOM, Jean Grae.)",
-      "Voice tip: low, gravelly, monotone.",
-      "Uh.|Yeah.|Hm.|Right.|Ha.|Next." },
+      "Dense, deadpan, abstract rap: the rhymes interlock across the bar and spill over into the next one, the delivery "
+      "is low and unbothered, the mind behind it is strange and exact. Build each couplet on one vowel pattern of two or "
+      "three syllables and land it at least three times: inside the bar, at its end, and at the start of the next one. "
+      "Odd concrete nouns (kitchen things, cartoons, tools, food, science) used to say something true about people; dry "
+      "punchlines, an outsider's humour, a sudden cosmic or southern turn of imagination. No stock flexing. Write the "
+      "lines at the long end of the range. (Tone anchors: MF DOOM, OutKast, Jean Grae.)",
+      "Voices: hip hop, low, gravelly, deadpan.",
+      "Uh.|Yeah.|Hm.|Right.|Ha.|Next.",
+      "HIP HOP  M|RAPPER|GRAVEL|DEEP|COOL & DRY|VILLAIN|WEST COAST|ATLANTA",
+      "deep/male/|raspy/male/|calm/male/|confident//" },
 };
 const int tableCount = (int) (sizeof (table) / sizeof (table[0]));
 
@@ -231,8 +260,8 @@ int guess (const juce::String& briefIn, double bpm, int language, bool melodyLoa
     static const Rule rules[] = {
         { "D2", "dub techno|dubtechno|basic channel|una parola sola|one word|lontan|far away" },
         { "D1", "dub |reggae|roots|giamaic|jamaic|patois|patwa|sound system|soundsystem|tikiman|steppers" },
-        { "R2", "doom|incastr|multisyllab|wordplay|giochi di parole|abstract rap|rap astratto" },
-        { "R1", "rap |rapp|hip hop|hip-hop|hiphop|boom bap|boombap| mc |rime |rhymes|tribe|q-tip|mos def|kweli" },
+        { "R2", "doom|madvillain|incastr|multisyllab|wordplay|giochi di parole|abstract rap|rap astratto|andre 3000" },
+        { "R1", "rap |rapp|hip hop|hip-hop|hiphop|boom bap|boombap| mc |rime |rhymes|tribe|q-tip|mos def|kweli|dilla|slum village|common |outkast|native tongues|conscious" },
         { "C2", "soul|gospel|chiesa|church|testimon|garage|ron trent|chez damier|prescription|robert owens|devozion|devotion" },
         { "C3", "funk|disco|boogie|falsett|romanthony|seven davis|p-funk" },
         { "C4", "microhouse|micro house|luomo|vocalcity|click|glitch|sussurr|whisper|breath|soffi|frammenti|fragments" },
@@ -267,7 +296,7 @@ juce::String chooserPrompt (const juce::String& word, const juce::String& brief,
     p << "CHOOSE THE STYLE for the voice on this track. You are choosing between twelve ways a voice can sit on an "
          "underground house, deep house, dub or hip hop record.\n\n";
     if (brief.trim().isNotEmpty())
-        p << "The track, in the producer's own words (it may be in another language):\n\"\"\"\n" << brief.trim().substring (0, 1500) << "\n\"\"\"\n";
+        p << "The track, in the producer's own words (it may be in another language):\n\"\"\"\n" << brief.trim().substring (0, 2500) << "\n\"\"\"\n";
     else
         p << "The producer has written no notes about the track.\n";
     if (bpm > 20.0) p << "Tempo: " << juce::String (bpm, 1) << " BPM.\n";
@@ -299,6 +328,60 @@ int parseChoice (const juce::String& reply, juce::String& why)
         }
     }
     return found;
+}
+
+//======================================================================================
+std::vector<StyleVoice> voices (int profile, int language)
+{
+    std::vector<StyleVoice> out;
+    if (profile < 0 || profile >= tableCount) return out;
+    const auto& sp = table[profile];
+    int n = 0; auto* types = voiceTypeTable (n);
+    auto addType = [&] (const juce::String& name)
+    {
+        for (int i = 0; i < n; ++i)
+            if (name == types[i].name)
+            {
+                out.push_back ({ name, types[i].query, types[i].gender, types[i].age, types[i].lang, types[i].fallback });
+                return;
+            }
+    };
+    if (language == 1)
+    {
+        // giamaicano: qualunque stile, servono voci giamaicane
+        for (auto* t : { "JAMAICAN  M", "JAMAICAN  F", "PATOIS", "CARIBBEAN" }) addType (t);
+        return out;
+    }
+    if (language <= 0)
+    {
+        juce::StringArray names; names.addTokens (sp.voices, "|", "");
+        for (auto& nm : names) if (nm.isNotEmpty()) addType (nm);
+        return out;
+    }
+    // le altre lingue: voci di quella lingua, cercate per carattere (profonda, calda, giovane...). Se la ricerca
+    // precisa trova poco, si allarga a tutte le voci di quella lingua e di quel genere ("*").
+    static const char* const code[] = { "en", "en", "pt", "ja", "zh", "it", "es", "fr" };
+    static const char* const label[] = { "", "", "BRAZILIAN", "JAPANESE", "CHINESE", "ITALIAN", "SPANISH", "FRENCH" };
+    const int l = juce::jlimit (2, 7, language);
+    juce::StringArray items; items.addTokens (sp.voicesAny, "|", "");
+    for (auto& it : items)
+    {
+        juce::StringArray f; f.addTokens (it, "/", "");
+        while (f.size() < 3) f.add ({});
+        juce::String name = label[l];
+        if (f[0].isNotEmpty()) name << "  " << f[0].toUpperCase();
+        if (f[2].isNotEmpty()) name << "  " << f[2].toUpperCase();
+        if (f[1].isNotEmpty()) name << "  " << (f[1] == "male" ? "M" : "F");
+        out.push_back ({ name, f[0], f[1], f[2], code[l], "*" });
+    }
+    return out;
+}
+
+juce::String deliveryTag (int profile)
+{
+    if (profile < 0 || profile >= tableCount || juce::String (table[profile].family) != "RAP") return {};
+    return juce::String (table[profile].code) == "R2" ? "rapping, low and deadpan, steady rhythm"
+                                                      : "rapping, relaxed and conversational, steady rhythm";
 }
 
 //======================================================================================

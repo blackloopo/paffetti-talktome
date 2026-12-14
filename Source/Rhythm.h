@@ -18,6 +18,7 @@ struct Pattern
     const char* steps;      // lunghezza = 1 o 2 battute
     bool        natural;
     const char* hint;
+    bool        bars = false;   // naturale, ma una riga del copione per battuta (vedi Engine::barOffsets)
 };
 
 inline const Pattern* patternTable (int& count)
@@ -55,6 +56,8 @@ inline const Pattern* patternTable (int& count)
         { "BOOM BAP",      16, "x.x.x.xxX.x.x...x.x.x.xxX.......", false, "a full bar of talk, then a shorter answer" },
         { "RHYME CHAIN",   16, "x.xxx.x.X.xxx.x.X.xxx.x.X.x.x...", false, "dense runs, the rhymes land on the 3 and on the next 1" },
         { "CUSTOM",        16, "X..x..x.X.x.....", false, "your own pattern: click the dots (hit, strong hit, off)" },
+        // 0.6.0: il flow del rap. Dopo CUSTOM, così i numeri salvati nei progetti restano validi.
+        { "RAP BARS",      16, "xxxxxxxxxxxxxxxx", true,  "one script line per bar, in its own rhythm, the last word on the 4", true },
     };
     count = (int) (sizeof (p) / sizeof (p[0]));
     return p;
@@ -70,8 +73,12 @@ inline juce::StringArray patternNames()
     return a;
 }
 
-/** CUSTOM è sempre l'ultima metrica della tabella: il suo disegno lo decide l'utente (o Claude). */
-inline int customPatternIndex()          { return numPatterns() - 1; }
+/** CUSTOM: il suo disegno lo decide l'utente (o Claude). Si cerca per nome: dalla 0.6.0 non è più l'ultima della tabella. */
+inline int customPatternIndex()
+{
+    static const int index = [] { int n; auto* p = patternTable (n); for (int i = 0; i < n; ++i) if (std::strcmp (p[i].name, "CUSTOM") == 0) return i; return n - 1; }();
+    return index;
+}
 
 /** Un disegno scritto a mano o arrivato da fuori, rimesso in forma: solo X x e punto, una o due battute di sedicesimi,
     almeno un colpo. Spazi, barre e ritorni a capo si ignorano; trattini e trattini bassi valgono come pause. */

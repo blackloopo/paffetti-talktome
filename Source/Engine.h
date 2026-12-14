@@ -80,6 +80,16 @@ public:
     std::atomic<float> playhead { -1.0f };               // posizione nel take (0..1) della voce più recente
     std::atomic<int>   flowStep { -1 };                  // passo corrente del disegno ritmico
 
+    /** RAP BARS: dove vanno le parole di una riga. onsetSec = dove attaccano nel parlato (secondi, in ordine);
+        stepSec = quanto dura un sedicesimo. Scrive per ogni parola il passo, contato dall'inizio della prima battuta
+        della riga, e quanto il suo posto naturale dista da quel passo (in passi). Torna quante battute prende la riga
+        e di quanto è stata stretta (< 1) o allargata (> 1). */
+    struct BarFit { int bars = 1; double scale = 1.0; };
+    static BarFit fitLine (const double* onsetSec, int count, double stepSec, juce::int64* stepOut, float* residOut, int barsPerLine = 1) noexcept;
+    /** RAP BARS: quante battute prende ogni riga, decise una volta per tutto il testo dalla riga "di mezzo" (così il
+        passo è lo stesso dall'inizio alla fine): una, se quella riga non va stretta sotto il 55%; altrimenti due, o quattro. */
+    static int barsPerLine (double medianLineSec, double stepSec) noexcept;
+
     static constexpr int baseNote = 36;                  // C1: prima frase / prima parola
     static constexpr int adlibNote = 84;                 // C5: prima frase del take AD-LIB
 
@@ -112,7 +122,15 @@ private:
         float drift = 0.0f, driftTarget = 0.0f, vibPhase = 0.0f;
         double voicedSec = 0.0, driftLeft = 0.0;
     };
-    struct Unit { int start = 0, end = 0, anchor = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; bool say = false; };
+    struct Unit
+    {
+        int start = 0, end = 0, anchor = 0; bool sentenceEnd = false; double tSec = 0; juce::int64 offStep = 0; bool say = false;
+        // 0.6.0
+        int line = 0;                // la riga del copione a cui appartiene
+        bool lineEnd = false;        // è l'ultima della sua riga
+        float fit = 0.0f;            // RAP BARS: di quanto la sua riga è stata stretta (< 1) o allargata (> 1); 0 = non si applica
+        float resid = 0.0f;          // RAP BARS: quanto il suo posto naturale dista dal sedicesimo su cui è stata messa (in passi)
+    };
 
     enum { kKey = 0, kFlow = 1, kAudition = 2, kAdlib = 3 };
     enum { maxVoices = 16, maxUnits = 1024, ringSize = 4096, ringMask = ringSize - 1 };
@@ -135,6 +153,14 @@ private:
     double preBeatsFor (const Take*, const Unit&, const PlaySettings&, const Transport&, double gapBeats) const;
     /** FEEL e HUMAN: di quanto (in battiti) la prossima parola cade spostata rispetto al suo passo. */
     double flowShift (const PlaySettings&, const Transport&, bool accent, double gapBeats);
+    /** RAP BARS: mette ogni riga del copione su una battuta (scrive offStep e fit di ogni unità). */
+    void barOffsets (const Transport&, double pitchRate);
+    /** Dove cade un'unità nel fraseggio naturale: il suo passo, più (RAP BARS, con HUMAN) un po' del posto che
+        aveva nel parlato. HUMAN a zero = esattamente sul sedicesimo. */
+    double naturalBeat (const Unit& u, const PlaySettings& ps) const noexcept
+    {
+        return clock.timeOf (flow.startStep + u.offStep) + (double) u.resid * 0.6 * (double) juce::jlimit (0.0f, 1.0f, ps.human) * clock.stepBeats;
+    }
     /** HARMONY: le voci in più, copiate da quella appena partita. */
     void addHarmonies (Voice* mainVoice, const PlaySettings&);
     double beatAt (int samplePos) const noexcept          { return blockBeat0 + (double) samplePos * beatsPerSample; }
@@ -158,6 +184,7 @@ private:
     struct Flow
     {
         bool active = false, natural = false;
+        bool bars = false;           // RAP BARS: le righe stanno sulle battute del progetto (si parte dalla prossima battuta)
         int note = -1, next = 0; float vel = 1;
         juce::int64 step = 0, startStep = 0;
         double nextBeat = 0;
@@ -170,6 +197,8 @@ private:
     StepClock clock;
     Unit units[maxUnits];
     int unitCount = 0;
+    double lineOnset[maxUnits] = {}; juce::int64 lineStep[maxUnits] = {}; float lineResid[maxUnits] = {};      // appoggio per barOffsets
+    double lineSpan[256] = {};
     double freeBeat = 0, blockBeat0 = 0, beatsPerSample = 0, expectedBeat = 0;
     int lastPattern = -1, lastRate = -1, lastUnit = -1;
     const char* lastSteps = nullptr;

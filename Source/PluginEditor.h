@@ -223,6 +223,8 @@ class VoiceBrowser : public juce::Component, private juce::ListBoxModel
 public:
     explicit VoiceBrowser (TalkProcessor&);
     void open (bool forB);
+    /** Apre la libreria sulle voci adatte allo stile scelto (la prima ricerca parte subito). */
+    void openForStyle (bool forB);
     void showLibrary (bool lib)     { library = lib; resized(); sync(); }
     void sync();
     void paint (juce::Graphics&) override;
@@ -236,17 +238,21 @@ private:
     const std::vector<ttm::VoiceInfo>& current() const;
     void choose (int row);
     void search (int page);
-    void pickType (int typeIndex);
+    void pickRow (int row);
+    /** Rifà l'elenco di sinistra: in cima le voci adatte allo stile scelto (se c'è), poi tutti i tipi. */
+    void rebuildRows();
 
     /** elenco dei tipi di voce (ricerche pronte), con le intestazioni dei gruppi */
     struct TypeModel : juce::ListBoxModel
     {
-        explicit TypeModel (VoiceBrowser& o);
+        explicit TypeModel (VoiceBrowser& o) : owner (o) {}
         int getNumRows() override                                   { return (int) rows.size(); }
         void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
         void listBoxItemClicked (int, const juce::MouseEvent&) override;
         VoiceBrowser& owner;
-        std::vector<int> rows;      // >= 0: indice del tipo;  < 0: intestazione del gruppo del tipo -(n+1)
+        /** una riga dell'elenco: un'intestazione, oppure una ricerca pronta (un tipo di voce, o una voce adatta allo stile) */
+        struct Row { bool header = false, forStyle = false; juce::String label, query, gender, age, lang, fallback; };
+        std::vector<Row> rows;
     };
 
     TalkProcessor& proc;
@@ -257,7 +263,10 @@ private:
     juce::TextButton searchBtn { "SEARCH" }, moreBtn { "MORE" }, closeBtn { "CLOSE" }, englishBtn { "ENGLISH ONLY" };
     TypeModel typeModel { *this };
     juce::ListBox list, typeList;
-    int gender = 0, age = 0, activeType = -1;
+    int gender = 0, age = 0, activeType = -1;      // activeType: la riga dell'elenco di sinistra che ha fatto la ricerca
+    juce::String activeLang, activeFallback;        // lingua e ripiego di quella ricerca
+    int rowsProfile = -2, rowsLanguage = -1;        // per quale stile e quale lingua è fatto l'elenco
+    int styleRows = 0;                              // quante righe in cima sono "per lo stile"
 };
 
 /** Pannello impostazioni: chiavi, modello, cartella, registro. */
@@ -353,7 +362,7 @@ private:
     juce::TextButton setupBtn { "SETUP" };
     // STYLE: i profili dell'Atlante
     ui::Stepper styleStep;
-    juce::TextButton undoBtn { "UNDO" }, keepBtn { "KEEP MINE" }, wordsBtn { "MY WORDS" };
+    juce::TextButton undoBtn { "UNDO" }, keepBtn { "KEEP MINE" }, wordsBtn { "MY WORDS" }, voicesBtn { "VOICES" };
     juce::String shownStyleLine;
     // 1 · parola
     juce::TextEditor wordEd;

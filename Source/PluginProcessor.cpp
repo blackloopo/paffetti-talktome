@@ -125,7 +125,9 @@ TalkProcessor::TalkProcessor()
     customSoftPtr.store (poolSteps (softEndSteps (customSteps, 16)));
     for (auto* pid : touchIds) apvts.addParameterListener (pid, &touchListener);
     eleven.log = [this] (const juce::String& s) { addLog (s); };
+    addLog (juce::String ("TALKTOME ") + TTM_VERSION);       // da un COPY LOG si vede subito quale versione sta girando
     loadSettings();
+    addLog (aiKey.isEmpty() ? juce::String ("ai writer: no key saved") : juce::String (aiOk ? "ai writer: key saved and tried" : "ai writer: key saved, not tried yet"));
     if (elevenKey.isNotEmpty()) { refreshAccount(); refreshVoices(); }
 }
 
@@ -561,9 +563,17 @@ void TalkProcessor::setFit (int f)
     changed();
 }
 
+bool TalkProcessor::meterIsRange() const
+{
+    // RAP BARS: ogni riga viene adattata alla sua battuta, quindi il conto è "circa", non esatto
+    const bool melOn = melody != nullptr && getParam (id::melodyOn) > 0.5f;
+    return ! melOn && pattern ((int) getParam (id::pattern)).bars;
+}
+
 std::vector<int> TalkProcessor::meterTargets() const
 {
     if (melody != nullptr && getParam (id::melodyOn) > 0.5f) return melody->notesPerPhrase();
+    if (meterIsRange()) return { juce::jmax (5, Writer::rapBarSyllables (hostBpm.load(), 4.0, (int) getParam (id::rate))) };
     // senza melodia: i colpi di ogni battuta della metrica scelta (le metriche "naturali" non hanno colpi fissi: otto)
     const auto shape = patternShape();
     if (shape.isEmpty()) return { 8 };
@@ -594,6 +604,7 @@ juce::StringArray TalkProcessor::patternShape() const
 juce::String TalkProcessor::meterHint() const
 {
     auto t = meterTargets();
+    if (meterIsRange() && ! t.empty()) return "about " + juce::String (t[0]) + " (a bar at this tempo)";
     juce::StringArray a; for (size_t i = 0; i < t.size() && i < 8; ++i) a.add (juce::String (t[i]));
     return a.joinIntoString (" / ");
 }
@@ -650,8 +661,9 @@ void TalkProcessor::searchLibrary (const juce::String& query, const juce::String
         if (page == 0 && list.size() < 5 && fallback.isNotEmpty() && err.isEmpty())
         {
             // poche voci con le parole precise: si aggiungono quelle della ricerca più larga
+            // ("*" = senza parole: tutte le voci di quella lingua e di quel genere)
             juce::String err2; bool more2 = false;
-            auto extra = eleven.searchLibrary (fallback, gender, {}, language, 0, more2, err2);
+            auto extra = eleven.searchLibrary (fallback == "*" ? juce::String() : fallback, gender, {}, language, 0, more2, err2);
             for (auto& v : extra)
             {
                 bool dup = false; for (auto& x : list) dup = dup || x.id == v.id;
@@ -771,7 +783,9 @@ void TalkProcessor::writeScript (bool afterAuto)
 
     WriterRequest rq;
     rq.word = script.word; rq.style = script.style; rq.mood = script.mood; rq.length = script.length; rq.language = script.language;
-    if (script.meter) rq.meter = meterTargets();
+    // RAP BARS: quanto tiene una battuta lo si dice sempre a chi scrive (è un'informazione, non un conto esatto)
+    rq.meterRange = meterIsRange();
+    if (script.meter || rq.meterRange) rq.meter = meterTargets();
     rq.seed = juce::Random::getSystemRandom().nextInt64();
 
     // il pezzo, per lo scrittore AI: quello che ha raccontato l'utente e quello che il plugin sa già
@@ -787,6 +801,7 @@ void TalkProcessor::writeScript (bool afterAuto)
     {
         const auto& sp = styles::get (prof);
         rq.styleCode = sp.code; rq.styleName = sp.name; rq.styleBrief = sp.brief; rq.rhyme = sp.rhyme;
+        rq.family = sp.family;                               // chi scrive: un MC, un autore di ritornelli, una voce da campionare
         const auto care = styles::caution (prof, script.language);
         if (care.isNotEmpty()) rq.styleBrief << " In the language asked for, take care: " << care << ".";
     }
@@ -797,7 +812,10 @@ void TalkProcessor::writeScript (bool afterAuto)
     if (aiOn)
     {
         if (isWorking() && ! afterAuto) return;
-        setStatus (styleNote + (rq.meter.empty() ? "Claude is writing..." : "Claude is writing and counting the syllables (this takes a little longer)..."));
+        const bool twoPasses = rq.family == "RAP" || rq.family == "SUNG";    // due passate, con più ragionamento
+        setStatus (styleNote + (twoPasses ? (rq.family == "RAP" ? "Claude is writing the verse and then editing it (up to a minute)..."
+                                                              : "Claude is writing the hook and then editing it (up to a minute)...")
+                                        : (rq.meter.empty() ? "Claude is writing..." : "Claude is writing and counting the syllables (this takes a little longer)...")));
         const bool forFlow = (int) getParam (id::mode) == modeFlow && ! melOn;
         const auto patName = juce::String (pattern ((int) getParam (id::pattern)).name);
         const auto key = aiKey, model = aiModel;
@@ -806,40 +824,54 @@ void TalkProcessor::writeScript (bool afterAuto)
         runJob ([this, weak, rq, forFlow, patName, key, model, hint, styleNote]
         {
             juce::String err;
-            // con la metrica (o con le rime) c'è da contare: un po' più di ragionamento
-            const juce::String effort = (rq.meter.empty() && ! rq.rhyme) ? "low" : "medium";
-            const auto sys = Writer::aiSystemPrompt (rq.language);
+            // quanto ragionare: di più per un verso rap e per un ritornello (lì la differenza la fa il pensiero)
+            const auto effort = Writer::aiEffort (rq);
+            const bool crafted = rq.family == "RAP" || rq.family == "SUNG";
+            const auto sys = Writer::aiSystemPrompt (rq);
             const auto first = Writer::aiUserPrompt (rq, forFlow, patName);
+            addLog ("ai writer: " + (rq.styleCode.isNotEmpty() ? rq.styleCode + " " + rq.styleName : juce::String ("no style"))
+                    + ", effort " + effort + (rq.meter.empty() ? juce::String() : (rq.meterRange ? ", bars of about " : ", metre ") + juce::String (rq.meter[0])));
             auto text = Writer::tidy (eleven.aiWrite (key, model, sys, first, err, effort));
-            int fixedLines = 0, fixedTells = 0;
+            int fixedLines = 0, fixedTells = 0, edited = 0;
             if (text.isNotEmpty())
             {
-                // un solo ritorno a Claude, per due cose: le righe fuori metrica (contate come le conta il plugin)
-                // e le righe che suonano scritte da una macchina. Quello che ha scritto l'utente non è mai un difetto.
+                // un solo ritorno a Claude. Per tutti: le righe fuori metrica (contate come le conta il plugin) e quelle
+                // che suonano scritte da una macchina. Per rap e ritornelli sempre, anche senza difetti segnati: la
+                // passata dell'editor (via le due righe più deboli, una riga da citare).
+                // Quello che ha scritto l'utente non è mai un difetto.
                 const auto allow = rq.brief + "\n" + rq.myWords + "\n" + rq.word;
+                const bool metered = ! rq.meter.empty() && ! rq.meterRange;
                 const auto misses = Writer::meterMisses (text, rq);
-                const auto found = Writer::tells (text, rq.language, allow, ! rq.meter.empty());
-                if (! misses.empty() || ! found.empty())
+                const auto found = Writer::tells (text, rq.language, allow, metered, rq.family);
+                if (crafted || ! misses.empty() || ! found.empty())
                 {
                     for (auto& t : found) addLog ("ai writer: line " + juce::String (t.line) + " sounds written: " + t.why);
                     juce::String err2;
-                    const auto again = Writer::tidy (eleven.aiWrite (key, model, sys, Writer::aiFixPrompt (first, text, misses, found), err2, effort));
+                    const auto ask = crafted ? Writer::aiEditPrompt (rq, first, text, misses, found) : Writer::aiFixPrompt (first, text, misses, found);
+                    const auto again = Writer::tidy (eleven.aiWrite (key, model, sys, ask, err2, crafted ? juce::String ("medium") : effort));
                     if (again.isNotEmpty())
                     {
                         const auto left = Writer::meterMisses (again, rq);
-                        const auto leftTells = Writer::tells (again, rq.language, allow, ! rq.meter.empty());
-                        if (left.size() <= misses.size() && left.size() + leftTells.size() < misses.size() + found.size())
+                        const auto leftTells = Writer::tells (again, rq.language, allow, metered, rq.family);
+                        juce::StringArray was, now; was.addLines (Writer::mainPart (text)); now.addLines (Writer::mainPart (again));
+                        was.removeEmptyStrings(); now.removeEmptyStrings();
+                        const bool fewer = left.size() <= misses.size() && left.size() + leftTells.size() < misses.size() + found.size();
+                        // la passata dell'editor vale se non peggiora niente e non cambia il numero delle righe
+                        const bool sameShape = now.size() == was.size() && left.size() + leftTells.size() <= misses.size() + found.size();
+                        if (crafted ? sameShape : fewer)
                         {
-                            fixedLines = (int) (misses.size() - left.size());
+                            fixedLines = juce::jmax (0, (int) misses.size() - (int) left.size());
                             fixedTells = juce::jmax (0, (int) found.size() - (int) leftTells.size());
+                            for (int i = 0; i < now.size(); ++i) if (now[i].trim() != was[i].trim()) ++edited;
                             text = again;
                         }
+                        else if (crafted) addLog ("ai writer: the edited version was not kept (" + juce::String (now.size()) + " lines for " + juce::String (was.size()) + ")");
                     }
                 }
             }
             const bool failed = text.isEmpty();
             if (failed) text = Writer::write (rq);
-            juce::MessageManager::callAsync ([weak, text, failed, err, rq, hint, fixedLines, fixedTells, styleNote]
+            juce::MessageManager::callAsync ([weak, text, failed, err, rq, hint, fixedLines, fixedTells, styleNote, edited, crafted]
             {
                 if (weak == nullptr) return;
                 auto& p = *weak;
@@ -852,9 +884,11 @@ void TalkProcessor::writeScript (bool afterAuto)
                     juce::String st = styleNote + "Written by Claude";
                     if (rq.brief.isNotEmpty()) st << " for your track";
                     if (! rq.meter.empty())
-                        st << ". Syllables per line " << Writer::syllableCounts (text, rq.language) << " (wanted " << hint << ")"
+                        st << ". Syllables per line " << Writer::syllableCounts (text, rq.language)
+                           << (rq.meterRange ? " (a bar holds about " + juce::String (rq.meter[0]) : " (wanted " + hint) << ")"
                            << (fixedLines > 0 ? ", " + juce::String (fixedLines) + (fixedLines == 1 ? " line" : " lines") + " corrected" : juce::String());
-                    if (fixedTells > 0) st << ". " << fixedTells << (fixedTells == 1 ? " line" : " lines") << " rewritten to sound less written";
+                    if (crafted && edited > 0) st << ". Edited: " << edited << (edited == 1 ? " line" : " lines") << " rewritten";
+                    else if (fixedTells > 0) st << ". " << fixedTells << (fixedTells == 1 ? " line" : " lines") << " rewritten to sound less written";
                     if (Writer::alternatesPart (text).isNotEmpty()) st << ". Spare lines under the ---";
                     p.setStatus (st + ". Edit it if you like, then press TALK.");
                 }
@@ -866,7 +900,8 @@ void TalkProcessor::writeScript (bool afterAuto)
 
     script.text = Writer::write (rq);
     if (activeProfile() < 0) script.intensity = Writer::moodIntensity (rq.mood);
-    const juce::String tail = rq.brief.isNotEmpty() ? " (Your TRACK notes are used only with AI on.)" : "";
+    juce::String tail = rq.brief.isNotEmpty() ? " (Your TRACK notes are used only with AI on.)" : "";
+    if (rq.family == "RAP") tail = " The rap styles need the AI writer: the built-in writer has no rhymes and no verses. Light AI next to WRITE.";
     if (script.meter) setStatus (styleNote + "Written in metre: syllables per line " + Writer::syllableCounts (script.text, script.language) + " (wanted " + meterHint() + "). Edit it if you like, then press TALK." + tail);
     else              setStatus (styleNote + "Written. Edit it if you like, then press TALK." + tail);
 }
@@ -942,22 +977,25 @@ void TalkProcessor::saveTakeMap()
     if (t->pitch != nullptr) { buildSyllables (*t->pitch, *t); rebuildScore(); }      // i tagli sono cambiati: sillabe e partitura si rifanno
 }
 
-/** CHANT: chiede alla voce una lettura a cantilena. Il tag va sulla prima riga e poi ogni tre (costa caratteri). */
-juce::String chantText (const juce::String& text)
+/** CHANT: chiede alla voce una lettura a cantilena. Il tag va sulla prima riga e poi ogni tre (costa caratteri).
+    Con uno stile rap il tag chiede di rappare (rapTag), e va sulla prima riga e poi ogni quattro barre. */
+juce::String chantText (const juce::String& text, const juce::String& rapTag)
 {
-    static const char* const tag = "chanting rhythmically, steady beat, every syllable even";
+    const juce::String tag = rapTag.isNotEmpty() ? rapTag : juce::String ("chanting rhythmically, steady beat, every syllable even");
+    const int every = rapTag.isNotEmpty() ? 4 : 3;
     juce::StringArray in; in.addLines (text);
     int n = 0;
     for (auto& l : in)
     {
         if (l.trim().isEmpty()) continue;
-        if (n++ % 3 != 0) continue;
+        if (n++ % every != 0) continue;
         auto t = l.trimStart();
         const auto low = t.toLowerCase();
         if (t.startsWithChar ('[') && t.containsChar (']'))
         {
             const int close = t.indexOfChar (']');
-            if (! (low.substring (0, close).contains ("chant") || low.substring (0, close).contains ("rhythm") || low.substring (0, close).contains ("sing")))
+            if (! (low.substring (0, close).contains ("chant") || low.substring (0, close).contains ("rhythm") || low.substring (0, close).contains ("sing")
+                   || low.substring (0, close).contains ("rap")))
                 t = t.substring (0, close) + ", " + tag + t.substring (close);
         }
         else t = juce::String ("[") + tag + "] " + t;
@@ -1043,7 +1081,7 @@ void TalkProcessor::talk()
         if (t.isEmpty()) return {};
         const bool groupStart = sung && (sungFlags.empty() || sungFlags.back() == 0);
         spokenLines.add (t); sungFlags.push_back (sung ? 1 : 0);
-        if (groupStart && ! script.chant && tagsOk) t = chantText (t);
+        if (groupStart && ! script.chant && tagsOk) t = chantText (t, {});
         return t;
     };
 
@@ -1077,7 +1115,8 @@ void TalkProcessor::talk()
         if (! clean.isEmpty()) rq.lines.push_back ({ voiceA, clean.joinIntoString ("\n") });
     }
     if (rq.lines.empty()) { setStatus ("Nothing to say yet.", true); return; }
-    if (script.chant) for (auto& l : rq.lines) l.text = chantText (l.text);
+    // CHANT acceso: a cantilena; con uno stile rap, rappato
+    if (script.chant) { const auto rapTag = styles::deliveryTag (activeProfile()); for (auto& l : rq.lines) l.text = chantText (l.text, rapTag); }
 
     rq.model = voiceModel;
     rq.format = formatForTier (account.tier);

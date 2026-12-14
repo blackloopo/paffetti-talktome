@@ -159,6 +159,10 @@ SHARED = [
         ("Lagos Night", "nigerian", "male", "young", "confident", "social_media", "Nigerian English, sharp and bright."),
         ("Velvet Hours", "american", "female", "young", "sultry", "conversational", "Close, quiet, after midnight."),
         ("Old Gravel", "american", "male", "old", "gravelly", "characters", "A bluesman who has seen every road."),
+        # 0.6.0: voci da rap (descritte come nella categoria "hip hop" della libreria vera)
+        ("The Street Philosopher", "american", "male", "middle_aged", "gritty", "entertainment_tv", "A gritty male underground hip-hop artist with a Brooklyn accent, deliberate pace, conscious rap."),
+        ("The Smooth Operator", "american", "male", "young", "smooth", "entertainment_tv", "A smooth-talking male hip-hop artist, laid-back and conversational, a rapper with a West Coast feel."),
+        ("The Southern Queen", "american", "female", "young", "husky", "entertainment_tv", "A female hip-hop artist from Atlanta, husky and commanding, a rapper with an assertive flow."),
     ])
 ]
 
@@ -235,6 +239,22 @@ class H(BaseHTTPRequestHandler):
             m = re.search(r'Word: (.*)', user); w = m.group(1).strip() if m else 'it'
             spare = "\n---\nLeave the door on the latch.\nCount the stairs again." if 'three hyphens' in user else ""
             if 'Reply with the single word' in user: text = "ready"
+            elif "EDITOR'S PASS" in user:
+                # 0.6.0, rap e ritornelli: la passata dell'editor. Torna la bozza con la seconda riga cambiata
+                # (e, se c'erano righe fuori misura, con quelle accorciate); il resto parola per parola.
+                m2 = re.search(r"Your first draft was:\n(.*?)\n\n?(?:Counted|These lines|EDITOR'S PASS)", user, re.S)
+                draft = m2.group(1).strip('\n') if m2 else ''
+                out = []; idx = 0; below = False
+                for l in draft.split('\n'):
+                    if l.strip().startswith('---'): below = True
+                    if below or not l.strip(): out.append(l); continue
+                    idx += 1
+                    if 'toolongtest' in l: out.append("Short now, and it fits the bar."); continue
+                    if 'noedit' in user: out.append(l)
+                    elif idx == 2: out.append("An edited bar that carries the thought.")
+                    else: out.append(l)
+                text = '\n'.join(out)
+                if 'dropline' in user: text = '\n'.join(out[:-1])
             elif 'CHOOSE THE STYLE' in user:
                 # AUTO: la scelta dello stile (due righe: codice e perché)
                 if 'nochoice' in user: text = "I would rather not say."
@@ -257,10 +277,10 @@ class H(BaseHTTPRequestHandler):
             elif 'METRE (strict)' in user:
                 # prima stesura: la seconda riga ha una sillaba di troppo
                 text = "[low, unhurried] I came to talk about the night.\nJust nod if you really heard me.\nI'm not asking you to believe.\nHold the night for four."
-            elif 'THE TRACK, in the producer' in user:
+            elif "THE PRODUCER'S NOTES" in user:
                 text = f"[low, unhurried] The first tram knows your name.\nKeys in the door, the street still wet.\n{w} waits on the stairs." + spare
             else:
-                text = f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave the light on.\"" + spare
+                text = f"[low, unhurried] They weighed {w} on a kitchen scale.\nIt came out heavier than the house.\n**Nobody** argued!\n\"Leave it where it fell.\"" + spare
             return self.send(200, {"type": "message", "role": "assistant", "model": body.get('model'), "content": [tb, {"type": "text", "text": text}],
                                    "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": think + 60}})
 

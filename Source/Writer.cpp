@@ -1237,6 +1237,11 @@ static const char* const genreMap =
     "energy, vibe); greeting-card wisdom; advertising tone; rhyme for its own sake.\n"
     "WHAT WORKS: a specific object, place, hour or gesture; an ordinary sentence that turns strange when it loops; a "
     "voice that knows something and does not explain it; one detail nobody else would have picked.\n\n"
+    "DEPTH. Concrete is not the same as flat. A bare fact (keys on the table, the bus is late, the rent is due) or a "
+    "string of nouns (water, the road, my hands) is nothing until it means more than it says. Under every script there "
+    "is one thing the speaker has understood, or lost, or will not say outright, and each detail is there because it "
+    "carries that. A listener who loops one single line must still feel a thought in it. A line nobody would miss if "
+    "it were cut has to be cut.\n\n"
     "IT MUST NOT READ AS GENERATED. The script has to sound like a recording of a real person that somebody sampled, "
     "never like a text written for the occasion. What gives a machine away, and is therefore forbidden: the frame 'not "
     "X, but Y' and 'it's not just X, it's Y'; lists of three; a dash, a semicolon or a colon in the middle of a line; a "
@@ -1245,7 +1250,8 @@ static const char* const genreMap =
     "velvet, ethereal, infinite, destiny, and 'dance' used as a metaphor; any image that is then explained.\n"
     "What a real voice does instead: it repeats itself; it leaves a sentence unfinished; one line is much shorter than "
     "the others; it says a thing plainly and moves on; it has one exact detail (an hour, a number, a colour, a street, "
-    "what is in a pocket); it contracts words the way people do when they talk; it is allowed to be a little wrong.";
+    "what is in a pocket); it contracts words the way people do when they talk; it is allowed to be a little wrong. "
+    "None of this is a licence to be flat: somebody sampled this voice because it was saying something.";
 
 juce::String Writer::aiSystemPrompt()
 {
@@ -1258,7 +1264,7 @@ juce::String Writer::aiSystemPrompt()
         "weighs, where it lives in a body or a city, who would say it and why. Then pick ONE unexpected angle and "
         "stay on it. Do not explain the word; show it.\n\n"
         "Craft rules:\n"
-        "- Plain, concrete, physical images. Dry, unhurried, sure of itself. A little wit is welcome.\n"
+        "- Concrete, physical images that carry a thought. Dry, unhurried, sure of itself. A little wit is welcome.\n"
         "- One sentence per line. Most sentences 3 to 9 words, so any line can be looped on its own.\n"
         "- The given word should appear, but in less than half of the lines.\n"
         "- Never: club slogans (feel the music, hands in the air, let the rhythm take control, party, tonight is "
@@ -1284,7 +1290,7 @@ juce::String Writer::aiSystemPrompt (int language)
         "meaning, its weight, where it lives in a body or a city, who would say it and why. Pick ONE unexpected angle "
         "and stay on it. Do not explain the word; show it.\n\n"
         "Craft rules:\n"
-        "- Plain, concrete, physical images. Dry, unhurried, sure of itself. A little wit is welcome.\n"
+        "- Concrete, physical images that carry a thought. Dry, unhurried, sure of itself. A little wit is welcome.\n"
         "- One sentence per line, short enough to be looped on its own.\n"
         "- The word should appear, but in less than half of the lines.\n"
         "- Never: club slogans, motivational-poster language, rhyming couplets, exclamation marks, emojis, hashtags, "
@@ -1295,6 +1301,205 @@ juce::String Writer::aiSystemPrompt (int language)
         "every line with 'A: ' or 'B: '.") + juce::String::fromUTF8 (genreMap);
 }
 
+//======================================================================================
+// 0.6.0: CHI SCRIVE DIPENDE DALLA FAMIGLIA DELLO STILE
+// Le regole qui sopra sono fatte per una voce parlata da campionare: frasi corte, dette piatte, niente rime. Per il rap
+// e per i ritornelli servono altre teste: un MC che pensa, un autore di ritornelli. Il difetto da evitare è lo stesso
+// in tutte le famiglie: righe concrete ma vuote ("the rent is due", "water in my hand").
+//======================================================================================
+namespace
+{
+const char* const outputRules =
+    "\n\nOUTPUT. Only the script: no title, no quotation marks, no commentary, no notes. Delivery directions go in square "
+    "brackets, in English, as audio tags for the speech model (for example [low, unhurried], [dry], [laughing]): two or "
+    "three in the whole script, never one per line. For two voices start the lines with 'A: ' or 'B: '.";
+
+const char* const rapSystem =
+    "You write rap verses for an MC of the school of A Tribe Called Quest, Slum Village and J Dilla, MF DOOM, Common, "
+    "OutKast, Mos Def and Talib Kweli. The verse will be performed by a voice over an underground beat (boom bap, broken "
+    "beat or deep house). Street-level and cool on the surface, a thinker underneath: rap that people quote, easy in "
+    "the mouth and sharp in the head.\n\n"
+    "WHAT THIS SCHOOL DOES\n"
+    "- It thinks. A verse is about something the MC has worked out: who time is sold to, what a neighbourhood "
+    "remembers, what was inherited and what is owed, how to stay yourself while everything gets a price, what the "
+    "music is for. It says large things in the vocabulary of the block (the corner, the crate of records, the night "
+    "bus, the barbershop, the kitchen, the sky seen from a parking lot), and the street detail and the idea arrive in "
+    "the same bar.\n"
+    "- It is cool. Relaxed, sure of itself, funny without telling jokes, warm toward its people, unimpressed by money "
+    "and by threats. It never preaches, never complains and never explains the point: the wisdom is thrown away like "
+    "a remark.\n"
+    "- It plays with language. Double meanings where both meanings hold, a word turned over until it shows its other "
+    "face, a metaphor carried across two or three bars, a reference the listener catches a second late (science, "
+    "scripture, cartoons, chess, jazz, cooking, the corner shop), a sudden turn, now and then an invented word.\n"
+    "- It rhymes like a musician. Rhymes of two and three syllables that match on the vowels (kitchen table / written "
+    "label / pigeon stable), rhymes inside the bar as well as at its end, a rhyme carried over into the start of the "
+    "next bar, one vowel sound running through a whole couplet. Near rhymes come before perfect ones, and the rhyme "
+    "word is always the word the sentence wanted anyway.\n\n"
+    "WHAT KILLS A VERSE\n"
+    "- Flat facts with nothing behind them (the rent is due, the bus is late, coffee on the stove). A detail earns its "
+    "place only when it carries the thought or sets up the next bar.\n"
+    "- Big words with nothing under them: the universe, the cosmos, infinity, destiny, the journey, dreams, the grind, "
+    "the hustle, rise, shine, legacy, 'time flies', 'lost in space', 'knowledge is power', 'stay true', 'keep it real'.\n"
+    "- Rap about rapping: the mic, the booth, the flow, bars, haters, 'check it', 'one two', 'back in the day', the "
+    "year, a roll-call of boroughs.\n"
+    "- Flexing and menace: money, cars, chains, guns, enemies.\n"
+    "- Nursery rhymes: time/rhyme/mind, space/place/face, any line bent out of normal speech to reach its rhyme, lines "
+    "that all have the same shape, a moral at the end.\n"
+    "- Machine writing: 'not X, but Y'; lists of three; a dash or a semicolon inside a bar; a last bar that sums "
+    "everything up; an image followed by its explanation; the words tapestry, symphony, echoes, whispers, shadows, "
+    "embrace, neon, velvet, ethereal.\n"
+    "- Borrowing: no line, title or signature phrase from any existing record, no names of real people, no brand names.\n\n"
+    "HOW TO WORK (in your head, before you answer)\n"
+    "1. Decide what the verse has understood: one sentence that a clever friend could say at two in the morning and "
+    "you would still remember the next day. If the given words are abstract (time, space, love, freedom), do not write "
+    "about the abstraction: find where it bites in a real life, and let the large meaning and the street meaning of "
+    "the word play against each other.\n"
+    "2. Decide where the MC is standing and who he is talking to.\n"
+    "3. Gather more rhyme families than you need around the key images, the long ones first. Throw away the first "
+    "rhyme that comes to mind: it is the one everybody uses.\n"
+    "4. Write more bars than you were asked for and keep the best. Every bar must do at least one of these things: "
+    "move the thought forward, land an image, land a rhyme chain, make the listener grin. A bar that only fills the "
+    "count goes.\n"
+    "5. Say it aloud at the tempo. Where the mouth trips, simplify the words, never the idea.\n"
+    "6. Make sure one or two bars can be quoted alone: that is where the given words belong.\n\n"
+    "FORM. One line of text is one bar. Normal spoken word order, contractions, commas where the MC breathes. End "
+    "every bar on its rhyme word. No chorus unless you are asked for one.";
+
+const char* const sungSystem =
+    "You write the words of sung hooks and short sung lines for underground house and deep house records. A synthetic "
+    "voice will sing them, so they are very short; they are heard a hundred times in a row, so every word has to be "
+    "worth it.\n\n"
+    "WHAT MAKES A HOOK STAY\n"
+    "- It is a title: it could be printed on the label of the record.\n"
+    "- It is something one person really says to another (a request, a promise, a refusal, a thing noticed), and it is "
+    "a little bigger than its words: there is a story behind it that is not told.\n"
+    "- It turns: a second line that answers the first, flips it, or repeats it with one word changed.\n"
+    "- It sings: open vowels on the long notes, the stress of speech on the strong notes, a consonant that bounces, a "
+    "sound that comes back.\n"
+    "- It is made of a plain word that nobody has used up (a kitchen word, a street word, a church word, a money "
+    "word), never of love, higher, free, feel, tonight, forever, heart, soul, fire, fly.\n\n"
+    "WHAT KILLS IT\n"
+    "- Slogans; anything about the music, the DJ, the floor, the night being young; advice; greeting-card wisdom.\n"
+    "- A line that only names a feeling (I feel so alive) or only names things (water in my hand, the road goes on): "
+    "a list of nouns is not a thought. Every line must mean something to the person singing it.\n"
+    "- A rhyme that drags a dead word in; filler (oh yeah, baby) that nobody asked for.\n"
+    "- Machine writing: 'not X, but Y', lists of three, the words echoes, whispers, shadows, embrace, neon, velvet, "
+    "infinite, destiny.\n"
+    "- Borrowing: no line or title from any existing record, no names of real people, no brand names.\n\n"
+    "DEPTH IN FEW WORDS. Short does not mean empty: the best hooks are four words with a whole life behind them. "
+    "Before you write, decide who is singing, to whom, and what happened just before; the hook is what is left when "
+    "all of that is cut away.\n\n"
+    "HOW TO WORK (in your head, before you answer). Write ten different hooks on different angles, sing each one at "
+    "the tempo, and keep the one you would still want to hear on the hundredth loop. Then build the other lines "
+    "around it: they set it up or they answer it, they never compete with it.";
+
+// Gli esempi del livello voluto: scritti per questo plugin, non presi da nessun disco. Ne vanno tre per richiesta,
+// scelti dal seme; servono a far vedere la grana, e il controllo dei segni (tells) respinge chi li copia.
+const char* const rapLevel[] = {
+    "Rent your days out, sell you back the weekend,\nmine stay in the crate, no price can reach 'em.\nGranddad wore a dead watch, hands for show,\n\"check it too much, you already let go.\"",
+    "Six in two rooms, my first course in space,\nfold a whole self the size of a suitcase.\nThey talk about stars, I stay polite,\nweightless on a bus pass every night.",
+    "Old head in the kitchen with a ledger,\nweighs rumours, sells gravy by the measure.\nTalk is cheap, he bills it by the letter,\nleft the alphabet in debt, and better.",
+    "A: Notice how a clock claps with one hand?\nB: Still keeps time better than your band.\nA: A drummer with no fills, same two and four,\nB: so I lean on the three, that's what space is for.",
+    "That corner was a chapel, then a bank,\nnow it sells juice and nobody says thanks.\nThey sanded off the names, pavement's a witness,\nevery crack a signature, none did business.",
+    "Mama read the bills like psalms on Sunday,\nevery number shows its face to you one day.\nSo I count what I can carry up the stair,\nnever much on the table, one more chair.",
+    "Gravity's a rumour the pavement repeats,\nheard it from a kid who never sleeps.\nSays the trick to falling, be a feather,\nlate, sideways, like you planned it all together.",
+    "Every crate's a graveyard, stones got rhythm,\npay respect at thirty-three, I listen.\nSomebody's summer in a groove you trip in,\nI don't take, I wait till it starts admitting.",
+};
+const char* const sungLevel[] = {
+    "Set a place\nfor who I was.",
+    "Somebody stayed up\nso I could.",
+    "We don't close,\nwe change the light.",
+    "Keep the change,\nI'm keeping the day.",
+    "The room knows my name.",
+    "Still here\nis a long way.",
+    "Late bus,\nright on time.",
+    "Ask my mother\nwho danced first.",
+};
+const char* const spokenLevel[] = {
+    "I counted the stairs.\nThere are more going down.",
+    "She said call when you land.\nI never took off.",
+    "Nobody locks this door.\nNobody uses it either.",
+    "The kitchen clock is right twice a day.\nI plan around it.",
+    "I kept the receipt.\nNot the thing.",
+    "You were on time.\nThe time was wrong.",
+    "I asked for a sign.\nThey sent a bill.\nI read it like scripture.",
+    "Somebody carried you here.\nSay their name when you leave.",
+};
+const char* const dubLevel[] = {
+    "Patience is a blade.\nKeep it in the cloth.",
+    "Count the rain.\nIt never counts you.",
+    "Rain don't ask\nwhose roof.",
+    "Still water.\nStill watching.",
+};
+
+int countWords (const juce::String& s)
+{
+    juce::StringArray t; t.addTokens (s, " \t,;/&+", ""); t.removeEmptyStrings();
+    return t.size();
+}
+
+juce::String lettersOnly (const juce::String& s)
+{
+    juce::String o;
+    for (auto p = s.toLowerCase().getCharPointer(); ! p.isEmpty(); ++p) if (juce::CharacterFunctions::isLetter (*p)) o << juce::String::charToString (*p);
+    return o;
+}
+
+/** una riga copiata pari pari da uno degli esempi */
+bool isExemplarLine (const juce::String& line)
+{
+    const auto mine = lettersOnly (line.startsWithIgnoreCase ("A:") || line.startsWithIgnoreCase ("B:") ? line.substring (2) : line);
+    if (mine.length() < 12) return false;
+    auto in = [&mine] (const char* const* pool, int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            juce::StringArray ls; ls.addLines (juce::String::fromUTF8 (pool[i]));
+            for (auto l : ls)
+            {
+                if (l.startsWith ("A:") || l.startsWith ("B:")) l = l.substring (2);
+                if (lettersOnly (l) == mine) return true;
+            }
+        }
+        return false;
+    };
+    return in (rapLevel, (int) (sizeof (rapLevel) / sizeof (rapLevel[0]))) || in (sungLevel, (int) (sizeof (sungLevel) / sizeof (sungLevel[0])))
+        || in (spokenLevel, (int) (sizeof (spokenLevel) / sizeof (spokenLevel[0]))) || in (dubLevel, (int) (sizeof (dubLevel) / sizeof (dubLevel[0])));
+}
+}
+
+juce::String Writer::aiSystemPrompt (const WriterRequest& rq)
+{
+    const int lang = juce::jlimit (0, (int) langs().size() - 1, rq.language);
+    const bool rap = rq.family == "RAP", sung = rq.family == "SUNG";
+    if (! rap && ! sung) return aiSystemPrompt (lang);
+    juce::String p = juce::String::fromUTF8 (rap ? rapSystem : sungSystem);
+    if (lang > 0)
+    {
+        const auto& L = langs()[(size_t) lang];
+        p << "\n\nLANGUAGE. Write in " << L.aiName << ". " << juce::String::fromUTF8 (L.aiNotes)
+          << " Everything above describes the craft, not the vocabulary: write the way the best writers of this school "
+             "write in that language, with its own slang, its own places and its own references. Never translate an "
+             "English idiom.";
+    }
+    return p + outputRules;
+}
+
+juce::String Writer::aiEffort (const WriterRequest& rq)
+{
+    return (rq.family == "RAP" || rq.family == "SUNG") ? "high" : "medium";
+}
+
+int Writer::rapBarSyllables (double bpm, double barBeats, int rate)
+{
+    // quante sillabe dice un MC rilassato in una battuta a questo tempo (circa 4 e mezza al secondo).
+    // SPEED 1/2x: ogni riga prende due battute; 2x: mezza.
+    if (bpm < 20.0) return 0;
+    static const double mul[] = { 2.0, 1.0, 0.5 };
+    const double barSec = juce::jmax (1.0, barBeats) * 60.0 / bpm * mul[juce::jlimit (0, 2, rate)];
+    return juce::jlimit (5, 16, (int) std::lround (4.5 * barSec));
+}
+
 juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const juce::String& patternName)
 {
     const int styleIdx = juce::jlimit (0, (int) styles().size() - 1, rq.style);
@@ -1302,9 +1507,15 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
     const auto& mood = moods[juce::jlimit (0, numMoods - 1, rq.mood)];
     static const char* const len[] = { "ONE line only (a single sentence or two very short ones).",
                                        "A verse: 4 lines.", "A speech: 8 to 10 lines." };
+    static const char* const rapLen[] = { "2 bars: a couplet that can loop on its own (2 lines).", "8 bars (8 lines).", "16 bars (16 lines)." };
     const bool oneWord = rq.styleCode == "D2";
+    const bool rap = rq.family == "RAP", sungFamily = rq.family == "SUNG";
+    const auto given = rq.word.trim();
     juce::String p;
-    p << "Word: " << (rq.word.trim().isEmpty() ? juce::String ("(choose one yourself)") : rq.word.trim()) << "\n";
+    if (given.isEmpty())             p << "Word: (choose one yourself)\n";
+    else if (countWords (given) > 1) p << "Given words: " << given << "\nIf these are several words, each of them must appear at least once, apart from "
+                                          "the others, in a line where it does real work. Never repeat the whole phrase as a slogan, never use it as filler.\n";
+    else                             p << "Word: " << given << "\n";
     if (rq.styleBrief.isNotEmpty())
     {
         // lo stile comanda sulla forma: è lui a dire chi parla e come sono fatte le righe
@@ -1318,16 +1529,35 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
         p << "Form: " << st.name << " (" << st.hint << ")\n";
         p << "Delivery: " << mood.name << ", open with the tag " << mood.start << "\n";
     }
-    p << "Length: " << (oneWord ? "1 to 3 very short lines." : len[juce::jlimit (0, 2, rq.length)]) << "\n";
-    if (rq.rhyme && rq.language != 3 && rq.language != 4)
-        p << "RHYME: this is rap, the rhymes carry it. Rhyme the lines in pairs at the end, and put at least one more rhyme or "
-             "near-rhyme inside each pair. Never bend a sentence out of its natural word order to reach a rhyme, and never "
-             "rhyme a word with itself.\n";
+    p << "Length: " << (oneWord ? "1 to 3 very short lines." : (rap ? rapLen[juce::jlimit (0, 2, rq.length)] : len[juce::jlimit (0, 2, rq.length)])) << "\n";
+    if ((rap || rq.meterRange) && rq.patternShape.isEmpty())
+    {
+        // RAP BARS: ogni riga viene adattata alla sua battuta, quindi conta quanto è lunga da dire, non un numero esatto
+        p << "ONE LINE = ONE BAR. ";
+        if (! rq.meter.empty() && rq.meterRange)
+        {
+            const int n = rq.meter[0];
+            p << "At this tempo a bar holds about " << n << " syllables at a relaxed rapping pace. Write lines of " << (n - 1) << " to " << (n + 1)
+              << " syllables; never fewer than " << juce::jmax (3, n - 3) << ", never more than " << (n + 2) << ". ";
+        }
+        else p << "Keep every line to what an MC says in one bar at this tempo: about 9 to 12 syllables. ";
+        p << "The plugin fits each line to its bar and drops its last word on the fourth beat"
+          << (rap ? ", so end every line on its rhyme word.\n" : ", so end every line on the word that matters.\n");
+    }
+    if (rq.rhyme)
+    {
+        if (rq.language == 3 || rq.language == 4)
+            p << "RHYME: this is rap. Rhyme the way MCs do in that language, on the vowels at the end of the bar and inside it.\n";
+        else
+            p << "RHYME: this is rap, the rhymes carry it. Couplets by default; let one rhyme family run for four bars when it has more to "
+                 "give. At least one more rhyme or near-rhyme inside each couplet as well as at its end. Never bend a sentence out of its "
+                 "natural word order to reach a rhyme, and never rhyme a word with itself.\n";
+    }
     if (rq.language > 0) p << "Language: " << langs()[(size_t) juce::jlimit (0, (int) langs().size() - 1, rq.language)].aiName << "\n";
-    if (forFlow && rq.patternShape.isEmpty())
+    if (! rap && ! rq.meterRange && forFlow && rq.patternShape.isEmpty())
         p << "The words will be dropped one by one on a rhythmic grid (pattern: " << patternName << "). Prefer short, "
              "hard words of one or two syllables, and lines of 4 to 8 words, so each word can sit on its own step.\n";
-    else if (forFlow && rq.unit == 1)
+    else if (! rap && ! rq.meterRange && forFlow && rq.unit == 1)
         p << "Each line will be dropped whole on a beat of the track (pattern: " << patternName << "): keep every line short "
              "enough to be said in one breath.\n";
     if (isDialogue (styleIdx) && rq.styleBrief.isEmpty())
@@ -1337,12 +1567,15 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
              "three of them where they fall naturally; never all of them, never as a list, never explained:\n\"\"\"\n"
           << rq.myWords.trim().substring (0, 800) << "\n\"\"\"\n";
     if (rq.brief.trim().isNotEmpty())
-        p << "\nTHE TRACK, in the producer's own words (it may be in another language; the script still goes in the language asked above). "
-             "This is the most important input: the script must belong to THIS track, its subject, its mood and its images. "
-             "Do not quote the brief, write from inside it:\n\"\"\"\n" << rq.brief.trim().substring (0, 1500) << "\n\"\"\"\n";
+        p << "\nTHE PRODUCER'S NOTES on this track and on what he wants from the words (they may be in another language; the script still "
+             "goes in the language asked above). This is the most important input. Where the notes describe the track, write from inside "
+             "it: its subject, its mood, its images. Where they ask for something (a subject, words to use, a point of view, a kind of "
+             "flow), do it. They cannot change the length and the line format given here. Never quote the notes:\n\"\"\"\n"
+          << rq.brief.trim().substring (0, 2500) << "\n\"\"\"\n";
     if (rq.bpm > 20.0) p << "Tempo of the track: " << juce::String (rq.bpm, 1) << " BPM.\n";
     if (rq.keyScale.isNotEmpty()) p << "Key of the track: " << rq.keyScale << " (minor = darker words, major = more open).\n";
-    if (rq.sung)
+    // un verso rap non si scrive "per essere cantato" solo perché STRETCH è acceso: lo è per farlo stare nella battuta
+    if (rq.sung && ! (rap && rq.melodyShape.isEmpty()))
     {
         p << "\nTHE VOICE WILL SING THESE LINES: a synthetic voice, every syllable pitched onto a note and held. So write for singing, not for reading:\n"
              "- words of one or two syllables wherever you can; no tongue-twisters, no clusters of consonants;\n"
@@ -1367,20 +1600,31 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
         else
             p << "the words are dropped on these hits, one syllable per hit, bar after bar "
                  "(S = strong hit, w = weak hit). A stressed syllable must sit on every S; small words and unstressed syllables go on the w:\n";
-        for (int i = 0; i < rq.patternShape.size() && i < 4; ++i) p << "  bar " << (i + 1) << ": " << rq.patternShape[i] << "\n";
-        p << "Write one line per bar, in this order, starting again from the first bar when they run out.\n";
+        int mostHits = 0;
+        for (int i = 0; i < rq.patternShape.size() && i < 4; ++i)
+        {
+            p << "  bar " << (i + 1) << ": " << rq.patternShape[i] << "\n";
+            mostHits = juce::jmax (mostHits, juce::StringArray::fromTokens (rq.patternShape[i], " ", "").size());
+        }
+        // senza METER nessuno conta: con un disegno rado una riga può prendere due battute, così c'è posto per dire qualcosa
+        if (! rq.meter.empty())  p << "Write one line per bar, in this order, starting again from the first bar when they run out.\n";
+        else if (mostHits <= 5)  p << "A line does not have to fit one bar: with a pattern as sparse as this, let most lines run over two bars, so that there is room to say something.\n";
+        else                     p << "Write about one line per bar.\n";
     }
-    if (! rq.meter.empty())
+    if (! rq.meter.empty() && ! rq.meterRange)
     {
         p << "METRE (strict): " << (rq.sung ? "this text will be sung, one syllable per note." : "this text is laid on the beat, one syllable per hit.")
           << " Count the syllables of every line. Line by line the syllable counts must be exactly: ";
-        const int nl = rq.length <= 0 ? 1 : (rq.length == 1 ? 4 : 8);
+        const int nl = rq.length <= 0 ? (rap ? 2 : 1) : (rq.length == 1 ? (rap ? 8 : 4) : (rap ? 16 : 8));
         for (int i = 0; i < nl; ++i) p << (i ? ", " : "") << rq.meter[(size_t) i % rq.meter.size()];
         p << ". Write exactly " << nl << (nl == 1 ? " line" : " lines") << ". ";
-        if (rq.sung) p << "Prefer short, singable words with open vowels; ";
+        if (rq.sung && ! rap) p << "Prefer short, singable words with open vowels; ";
         p << (shaped ? "put the stressed syllables on the S hits.\n" : "put the stressed syllables on the first and last notes.\n");
     }
-    if (rq.language > 0 && (! rq.meter.empty() || ! rq.patternShape.isEmpty() || rq.sung))
+    if (rq.language > 0 && rq.meterRange && (rq.language == 2 || rq.language == 5 || rq.language == 6))
+        p << "IN THIS LANGUAGE: count the syllables the way they are said, a vowel that ends a word and a vowel that starts the next "
+             "one share a syllable.\n";
+    else if (rq.language > 0 && ! rq.meterRange && (! rq.meter.empty() || ! rq.patternShape.isEmpty() || rq.sung))
     {
         // come si contano e dove pesano le sillabe in quella lingua (e come le conta il plugin)
         static const char* const metreNotes[] = {
@@ -1402,9 +1646,19 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
         };
         p << "IN THIS LANGUAGE: " << metreNotes[juce::jlimit (0, 7, rq.language)] << "\n";
     }
-    if (rq.alternates && rq.meter.empty() && ! oneWord && rq.length > 0)
-        p << "\nAfter the script, put a line with three hyphens (---) and under it two more lines the producer could swap in "
-             "(another hook, another way to close). They are spares and will not be spoken: nothing else goes under the hyphens.\n";
+    if (! oneWord) p << exemplars (rq);
+    if (rq.alternates && ! oneWord)
+    {
+        if (rap)
+            p << "\nAfter the verse put a line with three hyphens (---) and under it two spare couplets (two bars each) the producer could "
+                 "swap in. They are spares and will not be performed: nothing else goes under the hyphens.\n";
+        else if (sungFamily)
+            p << "\nAfter the script put a line with three hyphens (---) and under it three more hooks, one per line, each on a different "
+                 "angle and as short as the first line. They are spares and will not be sung: nothing else goes under the hyphens.\n";
+        else if (rq.meter.empty() && rq.length > 0)
+            p << "\nAfter the script, put a line with three hyphens (---) and under it two more lines the producer could swap in "
+                 "(another hook, another way to close). They are spares and will not be spoken: nothing else goes under the hyphens.\n";
+    }
     return p;
 }
 
@@ -1420,21 +1674,23 @@ std::vector<Writer::MeterMiss> Writer::meterMisses (const juce::String& text, co
         if (l.isEmpty()) continue;
         if (l.startsWithIgnoreCase ("A:") || l.startsWithIgnoreCase ("B:")) l = l.substring (2);
         const int want = rq.meter[(size_t) li % rq.meter.size()], got = countSyllables (l, rq.language);
-        if (got != want) out.push_back ({ li + 1, got, want });
+        // rap: la battuta tiene "circa" tante sillabe; fuori misura è solo chi sta sotto di più di tre o sopra di più di due
+        if (rq.meterRange ? (got > want + 2 || got < juce::jmax (3, want - 3)) : got != want) out.push_back ({ li + 1, got, want, rq.meterRange });
         ++li;
     }
     return out;
 }
 
-juce::String Writer::aiFixPrompt (const juce::String& firstPrompt, const juce::String& draft, const std::vector<MeterMiss>& misses,
-                                  const std::vector<Tell>& found)
+static void listProblems (juce::String& p, const std::vector<Writer::MeterMiss>& misses, const std::vector<Writer::Tell>& found)
 {
-    juce::String p = firstPrompt;
-    p << "\nYour first draft was:\n" << draft << "\n";
     if (! misses.empty())
     {
         p << "\nCounted syllable by syllable, these lines miss the metre:\n";
-        for (auto& m : misses) p << "  line " << m.line << " has " << m.got << " syllables, it needs exactly " << m.want << "\n";
+        for (auto& m : misses)
+        {
+            if (m.range) p << "  line " << m.line << " has " << m.got << " syllables: a bar holds about " << m.want << ", write " << (m.want - 1) << " to " << (m.want + 1) << "\n";
+            else         p << "  line " << m.line << " has " << m.got << " syllables, it needs exactly " << m.want << "\n";
+        }
     }
     if (! found.empty())
     {
@@ -1442,10 +1698,43 @@ juce::String Writer::aiFixPrompt (const juce::String& firstPrompt, const juce::S
         for (auto& t : found) p << "  line " << t.line << ": " << t.why << "\n";
         p << "Say the same thing the way a person would say it out loud: plainer, more exact, less finished.\n";
     }
+}
+
+juce::String Writer::aiFixPrompt (const juce::String& firstPrompt, const juce::String& draft, const std::vector<MeterMiss>& misses,
+                                  const std::vector<Tell>& found)
+{
+    juce::String p = firstPrompt;
+    p << "\nYour first draft was:\n" << draft << "\n";
+    listProblems (p, misses, found);
+    bool exact = false; for (auto& m : misses) exact = exact || ! m.range;
     p << "Rewrite ONLY those lines";
-    if (! misses.empty()) p << " so the counts are exact (count out loud: every vowel sound that is sung is one syllable)";
+    if (exact) p << " so the counts are exact (count out loud: every vowel sound that is sung is one syllable)";
     p << ". Keep every other line word for word, keep the tags in square brackets"
       << (alternatesPart (draft).isNotEmpty() ? ", keep the spare lines under the hyphens" : "")
+      << ". Output the full script again and nothing else.\n";
+    return p;
+}
+
+juce::String Writer::aiEditPrompt (const WriterRequest& rq, const juce::String& firstPrompt, const juce::String& draft,
+                                   const std::vector<MeterMiss>& misses, const std::vector<Tell>& found)
+{
+    juce::String p = firstPrompt;
+    p << "\nYour first draft was:\n" << draft << "\n";
+    listProblems (p, misses, found);
+    p << "\nEDITOR'S PASS. Now read the draft the way the hardest editor you know would read it.\n";
+    if (rq.family == "RAP")
+        p << "- Find the two weakest bars: a flat fact, a filler, an obvious rhyme, a big empty word, a bar that explains the one before. "
+             "Replace them with bars that carry the thought.\n"
+             "- If no bar can be quoted on its own, write one.\n"
+             "- If a given word is only decoration, move it into a bar where it does some work.\n"
+             "- Say the verse aloud at the tempo and fix any bar where the mouth trips.\n";
+    else
+        p << "- Find the weakest line: a list of nouns, a named feeling, a slogan, a line anybody could have written. Replace it with a "
+             "line that means something to the person singing.\n"
+             "- The hook must be the line a stranger would sing back after two listens: if it is not, write a better one.\n";
+    if (! misses.empty() || ! found.empty()) p << "Fix the lines listed above too. ";
+    p << "Keep every line that is already good word for word. Keep the tags in square brackets and the number of lines"
+      << (alternatesPart (draft).isNotEmpty() ? ", and keep spare lines under the hyphens" : "")
       << ". Output the full script again and nothing else.\n";
     return p;
 }
@@ -1522,6 +1811,20 @@ const TellPhrase tellsFr[] = {
     { "perds le contr\xC3\xB4le", "slogan de club (perds le contr\xC3\xB4le)" }, { "nous sommes un", "slogan de club (nous sommes un)" },
 };
 
+// rap, in inglese: le frasi fatte del genere (quelle che la scuola di Tribe, Dilla e DOOM non usa)
+const TellPhrase tellsRapEn[] = {
+    { "time flies", "a stock phrase (time flies)" }, { "lost in space", "a stock phrase (lost in space)" },
+    { "keep it real", "a stock phrase (keep it real)" }, { "keeping it real", "a stock phrase (keeping it real)" },
+    { "knowledge is power", "a stock phrase (knowledge is power)" }, { "back in the day", "a stock phrase (back in the day)" },
+    { "mic check", "rap about rapping (mic check)" }, { "on the mic", "rap about rapping (on the mic)" }, { "in the booth", "rap about rapping (in the booth)" },
+    { "the grind", "a stock word (the grind)" }, { "hustle", "a stock word (hustle)" }, { "haters", "a stock word (haters)" },
+    { "stay true", "a stock phrase (stay true)" }, { "rise and shine", "a stock phrase (rise and shine)" },
+    { "sky is the limit", "a stock phrase (the sky is the limit)" }, { "sky's the limit", "a stock phrase (the sky's the limit)" },
+    { "dreams come true", "a stock phrase (dreams come true)" }, { "the universe", "a big empty word (the universe)" },
+    { "the cosmos", "a big empty word (the cosmos)" }, { "infinity", "a big empty word (infinity)" }, { "the journey", "a big empty word (the journey)" },
+    { "rent is due", "a flat fact with nothing behind it (the rent is due)" },
+};
+
 int wordsIn (const juce::String& s)
 {
     juce::StringArray t; t.addTokens (s, " \t", ""); t.removeEmptyStrings();
@@ -1552,10 +1855,12 @@ bool hasPhrase (const juce::String& line, const juce::String& phrase)
 }
 }
 
-std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int language, const juce::String& allowIn, bool metered)
+std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int language, const juce::String& allowIn, bool metered,
+                                         const juce::String& family)
 {
     std::vector<Tell> out;
     const auto allow = allowIn.toLowerCase();
+    const bool rap = family == "RAP";                       // nel rap similitudini, elenchi e righe pari sono mestiere, non un difetto
     juce::StringArray raw; raw.addLines (mainPart (textIn));
     juce::StringArray lines;                               // senza tag, senza A:/B:, senza segni davanti
     for (auto l : raw)
@@ -1591,11 +1896,15 @@ std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int languag
     for (int i = 0; i < lines.size(); ++i)
     {
         const auto low = lines[i].toLowerCase();
+        if (isExemplarLine (lines[i])) add (i + 1, "copied from the examples: they only show the level, write your own line");
         for (int k = 0; k < n; ++k)
         {
             const auto ph = juce::String::fromUTF8 (table[k].text);
             if (hasPhrase (low, ph.trim()) && ! allow.contains (ph.trim())) { add (i + 1, juce::String::fromUTF8 (table[k].why)); break; }
         }
+        if (rap && (language == 0 || language == 1))
+            for (auto& t : tellsRapEn)
+                if (hasPhrase (low, t.text) && ! allow.contains (t.text)) { add (i + 1, t.why); break; }
         // una lineetta o un punto e virgola in mezzo alla riga
         if (low.containsChar (0x2014) || low.containsChar (0x2013) || low.contains (" - ") || low.containsChar (';'))
             add (i + 1, "a dash or a semicolon in the middle of the line: nobody talks like that");
@@ -1610,10 +1919,10 @@ std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int languag
             {
                 const int c1 = low.indexOfChar (','), c2 = c1 >= 0 ? low.indexOfChar (c1 + 1, ',') : -1;
                 const int andAt = c1 >= 0 ? low.indexOf (c1, " and ") : -1;
-                if (c1 >= 0 && andAt > c1 && (c2 > c1 || andAt - c1 < 24) && wordsIn (low.substring (0, c1)) <= 3 && wordsIn (low.substring (andAt + 5)) <= 3)
+                if (! rap && c1 >= 0 && andAt > c1 && (c2 > c1 || andAt - c1 < 24) && wordsIn (low.substring (0, c1)) <= 3 && wordsIn (low.substring (andAt + 5)) <= 3)
                     add (i + 1, "a list of three");
             }
-            if (hasPhrase (low, "like a") || hasPhrase (low, "like an") || hasPhrase (low, "as if")) { if (++similes > 1) add (i + 1, "a second simile: one in the whole script is the limit"); }
+            if (! rap && (hasPhrase (low, "like a") || hasPhrase (low, "like an") || hasPhrase (low, "as if"))) { if (++similes > 1) add (i + 1, "a second simile: one in the whole script is the limit"); }
             // l'ultima riga che tira le somme
             if (i == lines.size() - 1 && lines.size() >= 3
                 && (low.startsWith ("and that's ") || low.startsWith ("and that is ") || low.startsWith ("in the end") || low.startsWith ("after all")
@@ -1629,7 +1938,7 @@ std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int languag
         }
     }
     // righe tutte lunghe uguali (non in metrica: lì le lunghezze le decide la musica)
-    if (! metered && lines.size() >= 4 && language != 3 && language != 4)
+    if (! metered && ! rap && lines.size() >= 4 && language != 3 && language != 4)
     {
         int lo = 1000, hi = 0;
         for (auto& l : lines) { const int w = wordsIn (l); lo = juce::jmin (lo, w); hi = juce::jmax (hi, w); }
@@ -1665,5 +1974,47 @@ juce::String Writer::tidy (const juce::String& raw)
         if (l.isNotEmpty()) out.add (l);
     }
     return out.joinIntoString ("\n");
+}
+
+juce::String Writer::exemplars (const WriterRequest& rq)
+{
+    const char* const* pool = spokenLevel; int n = (int) (sizeof (spokenLevel) / sizeof (spokenLevel[0]));
+    juce::String head = "THE LEVEL. Three short examples written for other tracks. They show the grain (a plain sentence with a thought under "
+                        "it) and nothing else: never reuse their words or their images.";
+    if (rq.family == "RAP")
+    {
+        pool = rapLevel; n = (int) (sizeof (rapLevel) / sizeof (rapLevel[0]));
+        head = "THE LEVEL. Three short examples written for other tracks. They show the grain (a thought said in street words, rhymes that "
+               "are not the obvious ones) and nothing else: never reuse their subjects, their images or their words, and do not copy "
+               "their line lengths.";
+    }
+    else if (rq.family == "SUNG")
+    {
+        pool = sungLevel; n = (int) (sizeof (sungLevel) / sizeof (sungLevel[0]));
+        head = "THE LEVEL. Three hooks written for other tracks. They show the grain (few words, a whole story behind them) and nothing "
+               "else: never reuse their words or their images.";
+    }
+    else if (rq.family == "DUB") { pool = dubLevel; n = (int) (sizeof (dubLevel) / sizeof (dubLevel[0])); }
+    if (rq.language > 0) head << " They are in English only to show the level.";
+
+    // mai un esempio che contiene una delle parole date: finirebbe copiato
+    juce::StringArray given; given.addTokens (rq.word.toLowerCase(), " \t,;/&+", ""); given.removeEmptyStrings();
+    for (auto* small : { "and", "the", "for", "with", "not", "but", "you", "your", "con", "per", "una", "che", "non", "les", "des", "los", "las", "une" }) given.removeString (small);
+    juce::Random r (rq.seed ^ (juce::int64) 0x5DEECE66DLL);
+    std::vector<int> order; for (int i = 0; i < n; ++i) order.push_back (i);
+    for (int i = n - 1; i > 0; --i) std::swap (order[(size_t) i], order[(size_t) r.nextInt (i + 1)]);
+    juce::StringArray picked;
+    for (int idx : order)
+    {
+        const auto ex = juce::String::fromUTF8 (pool[idx]);
+        const auto low = ex.toLowerCase();
+        bool clash = false;
+        for (auto& g : given) clash = clash || (g.length() >= 3 && hasPhrase (low, g));
+        if (clash) continue;
+        picked.add (ex);
+        if (picked.size() >= 3) break;
+    }
+    if (picked.isEmpty()) return {};
+    return "\n" + head + "\n\n" + picked.joinIntoString ("\n\n") + "\n";
 }
 }

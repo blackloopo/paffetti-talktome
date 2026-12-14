@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include <algorithm>
 #include "Params.h"
 
 namespace ttm
@@ -430,6 +431,8 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
             u.anchor = juce::jlimit (u.start, juce::jmax (u.start, u.end - 1), sy.anchor);
             u.tSec = (double) u.anchor / t->sampleRate; u.offStep = 0;
             u.say = t->wordIsSaid (sy.word);
+            u.line = sy.word >= 0 && sy.word < (int) t->words.size() ? t->words[(size_t) sy.word].line : 0;
+            u.lineEnd = false; u.fit = 0.0f; u.resid = 0.0f;
         }
     }
     else if (ps.unit == 1 && ! t->phrases.empty())
@@ -443,6 +446,8 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
             if (p.firstWord >= 0 && p.firstWord < (int) t->words.size()) u.anchor = juce::jlimit (u.start, juce::jmax (u.start, u.end - 1), t->words[(size_t) p.firstWord].anchor);
             u.tSec = (double) u.anchor / t->sampleRate; u.offStep = 0;
             u.say = t->wordIsSaid (p.firstWord);
+            u.line = p.firstWord >= 0 && p.firstWord < (int) t->words.size() ? t->words[(size_t) p.firstWord].line : 0;
+            u.lineEnd = false; u.fit = 0.0f; u.resid = 0.0f;
         }
     }
     else
@@ -455,6 +460,7 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
             u.start = w.start; u.end = w.end; u.sentenceEnd = w.sentenceEnd;
             u.anchor = juce::jlimit (u.start, juce::jmax (u.start, u.end - 1), w.anchor);
             u.tSec = (double) u.anchor / t->sampleRate; u.offStep = 0;       // sul beat va l'appoggio (l'attacco della voce), non l'inizio del soffio
+            u.line = w.line; u.lineEnd = false; u.fit = 0.0f; u.resid = 0.0f;
             u.say = t->wordIsSaid (wi++);
         }
     }
@@ -462,6 +468,99 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
     {
         auto& u = units[unitCount++];
         u.start = 0; u.end = t->length(); u.anchor = 0; u.sentenceEnd = true; u.tSec = 0; u.offStep = 0; u.say = false;
+        u.line = 0; u.lineEnd = true; u.fit = 0.0f; u.resid = 0.0f;
+    }
+
+    // dove finisce ogni riga del copione. Un take che non sa le sue righe (fatto prima della 0.5.0, o importato):
+    // vale la fine di ogni frase.
+    bool knowsLines = false;
+    for (int k = 0; k < unitCount; ++k) knowsLines = knowsLines || units[k].line != 0;
+    for (int k = 0; k < unitCount; ++k)
+        units[k].lineEnd = k + 1 >= unitCount || (knowsLines ? units[k + 1].line != units[k].line : units[k].sentenceEnd);
+}
+
+int Engine::barsPerLine (double medianLineSec, double stepSec) noexcept
+{
+    if (medianLineSec < 0.04 || stepSec <= 0.0) return 1;
+    for (int nb : { 1, 2, 4 })
+        if ((double) ((nb - 1) * 16 + 12) * stepSec / medianLineSec >= 0.55) return nb;
+    return 4;
+}
+
+Engine::BarFit Engine::fitLine (const double* onsetSec, int count, double stepSec, juce::int64* stepOut, float* residOut, int perLine) noexcept
+{
+    // La riga tiene il ritmo che ha nel parlato, stretta o allargata quanto basta perché la sua ultima parola cada sul
+    // quarto battito (passo 12 di 16) dell'ultima delle sue battute; ogni attacco va poi sul sedicesimo più vicino.
+    // Di norma prende perLine battute, come tutte le altre righe del testo; solo se andrebbe stretta sotto il 45% ne
+    // prende il doppio. Una riga corta non si stira oltre il 160%: parte più tardi e arriva comunque sul quattro.
+    const int spb = 16, land = 12;
+    const double minFit = 0.45, maxFit = 1.6;
+    BarFit f;
+    f.bars = juce::jlimit (1, 4, perLine);
+    if (count <= 0) return f;
+    const double T = onsetSec[count - 1] - onsetSec[0];
+    if (count == 1 || T < 0.04 || stepSec <= 0.0)
+    {
+        // una parola sola: sul quattro dell'ultima battuta della riga, come una rima
+        for (int k = 0; k < count; ++k) { stepOut[k] = (juce::int64) ((f.bars - 1) * spb + (count == 1 ? land : 0)); residOut[k] = 0.0f; }
+        return f;
+    }
+    const int unit = f.bars;
+    double s = (double) ((f.bars - 1) * spb + land) * stepSec / T;
+    while (s < minFit && f.bars < 8) { f.bars += unit; s = (double) ((f.bars - 1) * spb + land) * stepSec / T; }
+    s = juce::jmin (s, maxFit);
+    f.scale = s;
+    const int endStep = (f.bars - 1) * spb + land;
+    const double span = T * s / stepSec;
+    for (int k = 0; k < count; ++k)
+    {
+        const double rel = (onsetSec[k] - onsetSec[0]) * s / stepSec;
+        const auto back = (juce::int64) std::llround (span - rel);                // passi prima del quattro
+        stepOut[k] = (juce::int64) endStep - back;
+        residOut[k] = (float) ((double) back - (span - rel));                     // > 0: nel parlato cadeva un po' dopo
+    }
+    return f;
+}
+
+void Engine::barOffsets (const Transport& tr, double pitchRate)
+{
+    // RAP BARS: una riga del copione per battuta (vedi fitLine)
+    const double stepSec = clock.stepBeats * 60.0 / juce::jmax (20.0, tr.bpm);
+    const double rate = juce::jmax (0.05, pitchRate);
+
+    // quante battute per riga: lo decide la riga "di mezzo" (la mediana delle durate), una volta per tutto il testo
+    int nLines = 0;
+    for (int a = 0; a < unitCount; )
+    {
+        int b = a;
+        while (b + 1 < unitCount && ! units[b].lineEnd) ++b;
+        if (b - a >= 2 && nLines < 256) lineSpan[nLines++] = (units[b].tSec - units[a].tSec) / rate;       // righe di almeno tre parole
+        a = b + 1;
+    }
+    int perLine = 1;
+    if (nLines > 0)
+    {
+        std::nth_element (lineSpan, lineSpan + nLines / 2, lineSpan + nLines);
+        perLine = barsPerLine (lineSpan[nLines / 2], stepSec);
+    }
+
+    juce::int64 base = 0;
+    int a = 0;
+    while (a < unitCount)
+    {
+        int b = a;
+        while (b + 1 < unitCount && ! units[b].lineEnd) ++b;
+        const int n = b - a + 1;
+        for (int k = 0; k < n; ++k) lineOnset[k] = units[a + k].tSec / rate;
+        const auto f = fitLine (lineOnset, n, stepSec, lineStep, lineResid, perLine);
+        for (int k = 0; k < n; ++k)
+        {
+            units[a + k].offStep = base + lineStep[k];
+            units[a + k].fit = (float) f.scale;
+            units[a + k].resid = lineResid[k];
+        }
+        base += (juce::int64) f.bars * 16;
+        a = b + 1;
     }
 }
 
@@ -551,15 +650,17 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
         // sullo stesso passo restano unite
         const double pitchRate = singOn (ps, t) ? 1.0 : std::pow (2.0, ((double) (note >= 0 ? note - 60 : 0) + ps.pitch) / 12.0);
         const double t0 = units[0].tSec;
+        if (pat.bars) barOffsets (tr, pitchRate);            // RAP BARS: una riga per battuta, l'ultima parola sul quattro
         int m = 0;
         for (int k = 0; k < unitCount; ++k)
         {
             const double beats = (units[k].tSec - t0) / pitchRate * tr.bpm / 60.0;
-            const auto off = (juce::int64) std::llround (beats / clock.stepBeats);
+            const auto off = pat.bars ? units[k].offStep : (juce::int64) std::llround (beats / clock.stepBeats);
             if (m > 0 && off <= units[m - 1].offStep)
             {
                 units[m - 1].end = units[k].end;
                 units[m - 1].sentenceEnd = units[m - 1].sentenceEnd || units[k].sentenceEnd;
+                units[m - 1].lineEnd = units[m - 1].lineEnd || units[k].lineEnd;
             }
             else
             {
@@ -570,7 +671,14 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
         }
         unitCount = m;
         flow.startStep = clock.stepAtOrAfterBeat (now - lateTol);
-        flow.nextBeat = clock.timeOf (flow.startStep + units[0].offStep);
+        if (pat.bars)
+        {
+            // le righe stanno sulle battute del progetto: si parte dalla prima battuta utile (subito, se il tasto è sulla battuta)
+            flow.bars = true;
+            const juce::int64 spb = 16, st = flow.startStep;
+            flow.startStep = (st >= 0 ? (st + spb - 1) / spb : -((-st) / spb)) * spb;
+        }
+        flow.nextBeat = naturalBeat (units[0], ps);
     }
     else
     {
@@ -598,8 +706,11 @@ void Engine::resyncFlow (double now)
     }
     if (flow.natural)
     {
-        flow.startStep = clock.stepAtOrAfterBeat (now) - units[juce::jlimit (0, unitCount - 1, flow.next)].offStep;
-        flow.nextBeat = clock.timeOf (flow.startStep + units[juce::jlimit (0, unitCount - 1, flow.next)].offStep);
+        const auto off = units[juce::jlimit (0, unitCount - 1, flow.next)].offStep;
+        auto st = clock.stepAtOrAfterBeat (now) - off;
+        if (flow.bars) { const juce::int64 spb = 16; st = (st >= 0 ? (st + spb - 1) / spb : -((-st) / spb)) * spb; }      // la riga resta sulla sua battuta
+        flow.startStep = st;
+        flow.nextBeat = clock.timeOf (flow.startStep + off);
     }
     else
     {
@@ -707,13 +818,13 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
         // DUB VERSION senza un disegno: restano le parole che cadono sul battito
         if (ps.dub) { const int perBeat = juce::jmax (1, clock.length / 4); muted = (clock.idx (flow.startStep + u.offStep) % perBeat) != 0; }
         if (nextIdx < unitCount)
-            nextBeat = clock.timeOf (flow.startStep + units[nextIdx].offStep);
+            nextBeat = naturalBeat (units[nextIdx], ps);
         else if (ps.loop)
         {
             const double boundary = std::ceil ((here + durBeats) / bar - 1.0e-6) * bar;
             flow.startStep = clock.stepAtOrAfterBeat (boundary);
             nextIdx = 0;
-            nextBeat = clock.timeOf (flow.startStep + units[0].offStep);
+            nextBeat = naturalBeat (units[0], ps);
         }
         else ended = true;
         flowStep.store (clock.idx (flow.startStep + u.offStep));
@@ -804,21 +915,30 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
         // SING: quanto deve durare la parola (dall'appoggio in poi) per arrivare giusta all'attacco della prossima
         SingPlan plan;
         plan.from = anchor; plan.liveNote = true; plan.note = flow.note >= 0 ? flow.note : 60;
-        if (ps.stretch && ! ended && ! u.say)
+        // (l'ultima parola del testo di norma resta com'è; in RAP BARS va al passo della sua riga, come le altre)
+        if (ps.stretch && ! u.say && (! ended || u.fit > 0.0f))
         {
             double vSec = 0, uSec = 0;
             t->pitch->voicedUnvoiced (anchor, u.end, t->sampleRate, vSec, uSec);
             const double wordSec = vSec + uSec;
-            const double gapSec = juce::jmax (0.02, (nextLand - (preNext - latBeats)) - anchorBeat) * 60.0 / juce::jmax (20.0, tr.bpm);
             double target;
-            if (flow.natural)
+            if (ended) target = wordSec * (double) u.fit;
+            else if (flow.natural)
             {
                 // il fraseggio resta quello del parlato: la parola cresce o cala quanto lo spazio fino alla successiva
+                const double gapSec = juce::jmax (0.02, (nextLand - (preNext - latBeats)) - anchorBeat) * 60.0 / juce::jmax (20.0, tr.bpm);
                 const auto& nx = units[nextIdx];
                 const double natGap = nextIdx == flow.next + 1 && nx.start > anchor ? (double) (nx.start - anchor) / t->sampleRate : wordSec;
                 target = wordSec * gapSec / juce::jmax (0.02, natGap);
+                // RAP BARS: la parola che chiude la riga va al passo della sua riga (la pausa che nel parlato la separa
+                // dalla riga dopo non conta), e comunque non oltre l'attacco della riga dopo
+                if (u.fit > 0.0f && u.lineEnd) target = juce::jmin (wordSec * (double) u.fit, gapSec);
             }
-            else target = gapSec * (double) juce::jlimit (0.25f, 1.0f, ps.gate);          // metriche fisse: la parola riempie il suo passo
+            else
+            {
+                const double gapSec = juce::jmax (0.02, (nextLand - (preNext - latBeats)) - anchorBeat) * 60.0 / juce::jmax (20.0, tr.bpm);
+                target = gapSec * (double) juce::jlimit (0.25f, 1.0f, ps.gate);          // metriche fisse: la parola riempie il suo passo
+            }
             if (wordSec > 0.02)
             {
                 if (target >= wordSec) plan.sv = vSec > 0.03 ? (float) juce::jmin (3.0, (target - uSec) / vSec) : 1.0f;

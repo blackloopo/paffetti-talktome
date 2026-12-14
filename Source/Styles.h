@@ -4,6 +4,7 @@
 // scrittore in che registro scrivere. AUTO lo sceglie dal pezzo.
 #pragma once
 #include <juce_core/juce_core.h>
+#include <vector>
 
 namespace ttm
 {
@@ -21,7 +22,13 @@ struct StyleProfile
     const char* character; const char* mood; float intensity;
     // testo
     const char* textType; bool rhyme; const char* brief; const char* voiceTip; const char* adlibs;
+    // 0.6.0: le voci adatte allo stile. voices = nomi dei tipi di voce (VoiceTypes.h), separati da |, per l'inglese;
+    // voicesAny = per le altre lingue, ricerche "parola/genere/età" separate da |
+    const char* voices; const char* voicesAny;
 };
+
+/** Una voce consigliata per uno stile: è una ricerca già pronta nella libreria di ElevenLabs. */
+struct StyleVoice { juce::String label, query, gender, age, lang, fallback; };
 
 namespace styles
 {
@@ -44,6 +51,11 @@ namespace styles
     juce::String chooserPrompt (const juce::String& word, const juce::String& brief, double bpm, const juce::String& keyScale,
                                 const juce::String& languageName, bool melodyLoaded);
     int parseChoice (const juce::String& reply, juce::String& why);
+
+    /** Le voci adatte a uno stile nella lingua del testo (come nello scrittore: 0 inglese, 1 giamaicano, 2 brasiliano...). */
+    std::vector<StyleVoice> voices (int profile, int language);
+    /** Rap: come viene chiesto alla voce di dirlo (il tag messo da TALK al posto di quello di CHANT). Vuoto = non è rap. */
+    juce::String deliveryTag (int profile);
 
     /** AD-LIB: le esclamazioni pronte per un profilo e una lingua, una per riga. profile < 0 = generiche. */
     juce::String adlibs (int profile, int language, juce::int64 seed);
