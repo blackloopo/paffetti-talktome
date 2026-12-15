@@ -64,6 +64,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout ttm::createLayout()
     C (id::harmony, "Sing Harmony", harmonyNames(), 0);
     F (id::harmLevel, "Sing Harmony Level", { 0.0f, 1.0f }, 0.45f);
     B (id::dub, "Flow Dub Version", false);
+
+    // 0.6.3: SPEED e WORD. La manopola è "a ottave": 100% sta al centro, metà corsa a sinistra = metà velocità
+    auto speedRange = [] (float a, float b)
+    {
+        return NormalisableRange<float> (a, b,
+                                         [] (float lo, float hi, float n) { return lo * std::pow (hi / lo, n); },
+                                         [] (float lo, float hi, float v) { return std::log (jlimit (lo, hi, v) / lo) / std::log (hi / lo); });
+    };
+    auto percent = AudioParameterFloatAttributes()
+                       .withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; })
+                       .withValueFromStringFunction ([] (const String& t) { return t.retainCharacters ("0123456789.").getFloatValue() / 100.0f; });
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id::speed, 1 }, "Speed", speedRange (ttm::speed::allMin, ttm::speed::allMax), 1.0f, percent));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id::wordSpeed, 1 }, "Word Speed (the picked word)", speedRange (ttm::speed::wordMin, ttm::speed::wordMax), 1.0f, percent));
     return { p.begin(), p.end() };
 }
 
@@ -185,6 +198,9 @@ PlaySettings TalkProcessor::readPlaySettings() const
     s.harmony  = (int) pv (id::harmony)->load();
     s.harmonyLevel = pv (id::harmLevel)->load();
     s.dub      = pv (id::dub)->load() > 0.5f;
+    s.speed    = ttm::speed::all (pv (id::speed)->load());
+    s.selWord  = selWord.load();
+    s.wordSpeed= ttm::speed::word (pv (id::wordSpeed)->load());
     // il disegno: quello della tabella, oppure CUSTOM, oppure la sua versione con la chiusura piana
     const bool soft = softActive.load() && s.unit == 2;
     if (s.pattern == customPatternIndex()) s.stepsOverride = soft ? customSoftPtr.load() : customPtr.load();
@@ -440,6 +456,12 @@ void TalkProcessor::retire (Take::Ptr t, bool preview)
 void TalkProcessor::swapEngineTake (Take::Ptr t)
 {
     housekeeping();
+    if (t != engineTake)
+    {
+        // la parola scelta (WORD) è del take che esce: quello che il comando dice adesso resta scritto lì
+        if (commitWordSpeed()) saveTakeRates();
+        selWord.store (-1);
+    }
     retire (engineTake);
     if (t != nullptr) ensureSing (*t);                     // altezza, periodi e sillabe: prima che il motore lo veda
     engineTake = t;
@@ -980,13 +1002,71 @@ void TalkProcessor::restoreCuts()
     if (t == nullptr || t->autoWords.empty()) return;
     if (t->autoWords.size() != t->words.size()) return;
     // stesso numero di parole: si copiano i numeri al loro posto (nessuna riallocazione mentre il suono legge)
-    for (size_t i = 0; i < t->words.size(); ++i) t->words[i] = t->autoWords[i];
+    for (size_t i = 0; i < t->words.size(); ++i) { const float r = t->words[i].rate; t->words[i] = t->autoWords[i]; t->words[i].rate = r; }   // i tagli tornano, le velocità (WORD) restano
     for (auto& p : t->phrases)
         if (juce::isPositiveAndBelow (p.firstWord, (int) t->words.size()) && juce::isPositiveAndBelow (p.lastWord, (int) t->words.size()))
         { p.start = t->words[(size_t) p.firstWord].start; p.end = t->words[(size_t) p.lastWord].end; }
     t->autoWords.clear();
     saveTakeMap();
     setStatus ("Automatic cuts restored.");
+}
+
+//======================================================================================
+// SPEED / WORD
+// La velocità di tutta la voce è un comando come gli altri (SPEED). La velocità di una parola sta scritta nel take,
+// parola per parola; il comando WORD è la mano che la gira: vale per la parola scelta (cliccata nell'onda, o suonata
+// in SLICE), il suono lo segue subito, e il valore viene scritto nel take quando si lascia il comando o si sceglie
+// un'altra parola.
+//======================================================================================
+void TalkProcessor::selectWord (int index)
+{
+    if (commitWordSpeed()) saveTakeRates();
+    auto t = engineTake;
+    selWord.store (-1);                                    // mentre il comando si sposta sul valore della parola nuova, nessuna è "la scelta"
+    if (t == nullptr || ! juce::isPositiveAndBelow (index, (int) t->words.size())) { changed(); return; }
+    setParam (id::wordSpeed, ttm::speed::word (t->words[(size_t) index].rate));
+    selWord.store (index);
+    changed();
+}
+
+bool TalkProcessor::commitWordSpeed()
+{
+    auto t = engineTake;
+    const int i = selWord.load();
+    if (t == nullptr || ! juce::isPositiveAndBelow (i, (int) t->words.size())) return false;
+    const float v = ttm::speed::word (getParam (id::wordSpeed));
+    auto& w = t->words[(size_t) i];
+    if (std::abs (w.rate - v) < 1.0e-4f) return false;
+    w.rate = v;
+    t->updateRated();
+    return true;
+}
+
+float TalkProcessor::wordSpeedOf (int index) const
+{
+    auto t = engineTake;
+    if (t == nullptr || ! juce::isPositiveAndBelow (index, (int) t->words.size())) return 1.0f;
+    if (index == selWord.load()) return ttm::speed::word (getParam (id::wordSpeed));
+    return ttm::speed::word (t->words[(size_t) index].rate);
+}
+
+void TalkProcessor::saveTakeRates()
+{
+    auto t = engineTake;
+    if (t == nullptr || ! t->file.existsAsFile()) return;
+    t->file.withFileExtension ("json").replaceWithText (juce::JSON::toString (t->toJson()));
+}
+
+void TalkProcessor::resetWordSpeeds()
+{
+    auto t = engineTake;
+    if (t == nullptr) return;
+    for (auto& w : t->words) w.rate = 1.0f;
+    t->updateRated();
+    if (selWord.load() >= 0) setParam (id::wordSpeed, 1.0f);
+    saveTakeRates();
+    setStatus ("Every word is back to its own speed.");
+    changed();
 }
 
 void TalkProcessor::saveTakeMap()
@@ -1261,12 +1341,14 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
 {
     auto t = currentTake();
     if (t == nullptr) { error = "No take yet."; return {}; }
+    if (commitWordSpeed()) saveTakeRates();              // quello che si stampa è quello che si sente: anche la parola appena girata
     auto ps = readPlaySettings();
     auto fp = readFxParams();
     const double bpm = juce::jlimit (40.0, 300.0, hostBpm.load());
     const bool flow = ps.mode == modeFlow;
+    const bool paced = ttm::speed::on (ps.speed) || t->rated;          // SPEED o WORD: la voce non è più quella del file
     const bool untouched = std::abs (ps.pitch) < 0.01f && ps.start < 0.001f && ps.end > 0.999f && ! ps.reverse
-                           && ! ps.tune && std::abs (ps.formant) < 0.02f;
+                           && ! ps.tune && std::abs (ps.formant) < 0.02f && ! paced;
     const bool sung = flow && ps.melody && engineScore != nullptr && melody != nullptr;
 
     if (! flow && ! dragWet && untouched && t->file.existsAsFile()) return t->file;
@@ -1288,6 +1370,9 @@ juce::File TalkProcessor::makeDragFile (juce::String& error)
     sig << "|" << ps.feelMs << "|" << ps.human << "|" << ps.harmony << "|" << ps.harmonyLevel << "|" << (int) ps.dub
         << "|" << (ps.stepsOverride != nullptr ? ps.stepsOverride : "");
     for (auto v : t->lineSung) sig << (v != 0 ? "s" : "d");
+    // 0.6.3: SPEED e la velocità di ogni parola
+    sig << "|sp" << ps.speed;
+    for (size_t i = 0; i < t->words.size(); ++i) if (ttm::speed::on (t->words[i].rate)) sig << "|" << (int) i << ":" << t->words[i].rate;
     if (sung) sig << "|mel|" << fit << "|" << juce::JSON::toString (melody->toJson(), true).hashCode64();
     if (dragWet)
         sig << "|" << fp.loCut << "|" << fp.hiCut << "|" << fp.grit << "|" << fp.drive << "|" << fp.wobble << "|" << fp.squash << "|" << fp.noise << "|" << fp.noiseType
@@ -1369,6 +1454,14 @@ juce::String TalkProcessor::report() const
         r << "\nswing " << juce::String (getParam (id::swing), 2) << ", gate " << juce::String (getParam (id::gate), 2)
           << ", accent " << juce::String (getParam (id::accent), 2) << ", feel " << juce::String (getParam (id::feel), 1)
           << " ms, human " << juce::String (getParam (id::human), 2) << ", fluid " << onOff (getParam (id::fluid) > 0.5f);
+    }
+    r << "\nspeed: " << juce::roundToInt (getParam (id::speed) * 100.0f) << "%";
+    if (auto t = engineTake)
+    {
+        juce::String slow;
+        for (int i = 0; i < (int) t->words.size(); ++i)
+            if (ttm::speed::on (wordSpeedOf (i))) slow << (slow.isEmpty() ? "" : ", ") << t->words[(size_t) i].text << " " << juce::roundToInt (wordSpeedOf (i) * 100.0f) << "%";
+        if (slow.isNotEmpty()) r << "; words with their own speed: " << slow;
     }
     r << "\nstretch: " << onOff (getParam (id::stretch) > 0.5f) << ", tune: " << onOff (getParam (id::tune) > 0.5f)
       << ", pitch: " << juce::String (getParam (id::pitch), 1) << ", formant: " << juce::String (getParam (id::formant), 1)
@@ -1857,6 +1950,7 @@ void TalkProcessor::markLines (int from, int to, int kind)
 //======================================================================================
 void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
+    if (commitWordSpeed()) saveTakeRates();              // la velocità della parola scelta va nel take prima che il progetto venga salvato
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName ("TTM"), nullptr);
     juce::ValueTree x ("TTM");
@@ -1902,6 +1996,9 @@ void TalkProcessor::setStateInformation (const void* data, int size)
     auto state = juce::ValueTree::fromXml (*xml);
     if (! state.isValid()) return;
     auto x = state.getChildWithName ("TTM");
+    // un progetto che si carica non deve toccare la parola che si stava regolando: WORD si stacca da lei
+    if (commitWordSpeed()) saveTakeRates();
+    selWord.store (-1);
     // un progetto salvato prima della 0.5.0 non ha FEEL e HUMAN: deve suonare com'era, quindi restano a zero
     const bool before050 = ! state.getChildWithProperty ("id", juce::String (id::human)).isValid();
     applying.store (true);                                 // i valori che tornano col progetto non sono "toccati a mano"

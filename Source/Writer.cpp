@@ -1512,7 +1512,7 @@ juce::String Writer::aiEffort (const WriterRequest& rq)
 int Writer::rapBarSyllables (double bpm, double barBeats, int rate)
 {
     // quante sillabe dice un MC rilassato in una battuta a questo tempo (circa 4 e mezza al secondo).
-    // SPEED 1/2x: ogni riga prende due battute; 2x: mezza.
+    // TIME 1/2x (fino alla 0.6.2 si chiamava SPEED): ogni riga prende due battute; 2x: mezza.
     if (bpm < 20.0) return 0;
     static const double mul[] = { 2.0, 1.0, 0.5 };
     const double barSec = juce::jmax (1.0, barBeats) * 60.0 / bpm * mul[juce::jlimit (0, 2, rate)];

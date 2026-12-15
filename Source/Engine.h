@@ -36,6 +36,10 @@ struct PlaySettings
     int   harmony = 0;              // voci in più sotto quella principale (vedi harmonyNames)
     float harmonyLevel = 0.45f;
     bool  dub = false;              // DUB VERSION: parlano solo i colpi forti, il resto lo riempie l'eco
+    // 0.6.3
+    float speed = 1.0f;             // SPEED: quanto in fretta parla la voce (1 = com'è). L'intonazione non cambia.
+    int   selWord = -1;             // WORD: la parola scelta nel take corrente (-1 = nessuna)...
+    float wordSpeed = 1.0f;         // ...e la sua velocità, letta dal comando mentre lo si gira (poi viene scritta nel take)
 };
 
 inline juce::StringArray harmonyNames()
@@ -79,6 +83,10 @@ public:
     // per l'interfaccia
     std::atomic<float> playhead { -1.0f };               // posizione nel take (0..1) della voce più recente
     std::atomic<int>   flowStep { -1 };                  // passo corrente del disegno ritmico
+    std::atomic<int>   sliceHit { -1 }, sliceSeq { 0 };  // SLICE: l'ultima parola suonata da un tasto, e quante volte è successo
+    /** Solo per le prove: lo stretch "semplice" (stessa velocità per tutto, periodi ripetuti, soffi a finestra piena),
+        per misurare di quanto quello vero è meglio. Nel plugin resta sempre spento. */
+    static inline bool plainStretch = false;
 
     /** RAP BARS: dove vanno le parole di una riga. onsetSec = dove attaccano nel parlato (secondi, in ordine);
         stepSec = quanto dura un sedicesimo. Scrive per ogni parola il passo, contato dall'inizio della prima battuta
@@ -121,6 +129,16 @@ private:
         float scoop = 0.0f;                  // HUMAN: la nota viene presa da sotto, di tanto (semitoni)
         float drift = 0.0f, driftTarget = 0.0f, vibPhase = 0.0f;
         double voicedSec = 0.0, driftLeft = 0.0;
+        // 0.6.3: SPEED e WORD
+        bool autoRate = false;               // la durata segue SPEED e la velocità di ogni parola (vedi planSegment)
+        bool segGap = false;                 // si sta leggendo la pausa fra due parole: lì vale SPEED e basta
+        int segA = 0, segB = -1, word = 0;   // il tratto (una parola, o una pausa) per cui valgono i numeri qui sotto
+        float amount = 0.0f, uniform = 0.0f; // vedi PitchMap::stretchPlan
+        float segL = 1.0f, segSpeed = -1.0f, segRate = -1.0f;
+        int lastK = -1, prevK = -1;          // gli ultimi due periodi usati: lo stesso non suona mai due volte di fila
+        juce::uint32 grainNo = 0;
+        double gapOut = 0.0;                 // campioni d'uscita fra la finestra di prima e quella che sta per partire
+        double leftHalf = 0.0;               // se > 0: la prossima finestra sale in questo tempo (dopo un "ponte")
     };
     struct Unit
     {
@@ -130,18 +148,32 @@ private:
         bool lineEnd = false;        // è l'ultima della sua riga
         float fit = 0.0f;            // RAP BARS: di quanto la sua riga è stata stretta (< 1) o allargata (> 1); 0 = non si applica
         float resid = 0.0f;          // RAP BARS: quanto il suo posto naturale dista dal sedicesimo su cui è stata messa (in passi)
+        // 0.6.3: i tempi "come li dice adesso" (con SPEED e la velocità di ogni parola). tSec è già così.
+        double sSec = 0;             // quando comincia
+        double dSec = 0;             // quanto dura dall'appoggio alla fine
+        float L = 1.0f;              // di quanto è più lunga (> 1) o più corta (< 1) del naturale
     };
 
     enum { kKey = 0, kFlow = 1, kAudition = 2, kAdlib = 3 };
     enum { maxVoices = 16, maxUnits = 1024, ringSize = 4096, ringMask = ringSize - 1 };
-    struct SingPlan { float sv = 1, su = 1; int from = 0; bool liveNote = false; int note = 60; float noteSemis = 0; bool melody = false; };
+    /** Come va suonata una voce ricostruita. autoRate: la durata segue SPEED e la velocità delle parole; altrimenti
+        valgono sv / su (la parola deve riempire uno spazio preciso: STRETCH in FLOW, MELODY). */
+    struct SingPlan { float sv = 1, su = 1; int from = 0; bool liveNote = false; int note = 60; float noteSemis = 0; bool melody = false; bool autoRate = true; };
 
     Voice* startVoice (const Take*, int kind, int note, int rStart, int rEnd, double semis, float gain, const PlaySettings&, int gateSamples, int startAt = -1,
                        const SingPlan* plan = nullptr);
     bool singOn (const PlaySettings&, const Take*) const noexcept;
+    /** C'è una velocità da applicare (SPEED diverso da 100%, o una parola con la sua)? */
+    bool rateOn (const PlaySettings&, const Take*) const noexcept;
+    /** La velocità di una parola: quella scritta nel take, o quella del comando WORD se è la parola scelta. */
+    float wordRate (const Take*, int word, const PlaySettings&) const noexcept;
+    /** Prepara i numeri per il tratto (parola o pausa) in cui la voce sta leggendo. */
+    void planSegment (Voice&);
     int singLatency (const Take*) const noexcept;
     void renderSing (Voice&, float* L, float* R, int from, int to);
     void emitGrain (Voice&, float* ring);
+    /** Somma nel buffer della voce una finestra presa dal take attorno a centre: sale in hl campioni d'uscita, scende in hr. */
+    void addWindow (Voice&, float* ring, double centre, double step, double hl, double hr, float gain, bool loose, bool backwards) const;
     void render (juce::AudioBuffer<float>& out, int from, int to);
     void releaseVoices (int kind, int note, float releaseMs);
     void noteOn (int note, float vel, const Take*, const PlaySettings&, const Transport&, int samplePos);
@@ -199,6 +231,7 @@ private:
     StepClock clock;
     Unit units[maxUnits];
     int unitCount = 0;
+    bool unitsWarped = false;                // i tempi delle unità tengono conto di SPEED / WORD
     double lineOnset[maxUnits] = {}; juce::int64 lineStep[maxUnits] = {}; float lineResid[maxUnits] = {};      // appoggio per barOffsets
     double lineSpan[256] = {};
     double freeBeat = 0, blockBeat0 = 0, beatsPerSample = 0, expectedBeat = 0;

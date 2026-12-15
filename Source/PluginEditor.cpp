@@ -430,6 +430,27 @@ void WaveView::paint (juce::Graphics& g)
         }
     }
 
+    // WORD: la parola scelta ha una cornice; le parole con una velocità loro hanno una riga sotto (arancio = più lenta,
+    // acqua = più svelta) e la percentuale accanto al nome
+    const int picked = proc.selWord.load();
+    for (int i = 0; i < (int) take->words.size(); ++i)
+    {
+        const auto& wd = take->words[(size_t) i];
+        const float xa = xOf (wd.start), xb = xOf (wd.end);
+        if (xb < 0.0f || xa > (float) w) continue;
+        const float sp = proc.wordSpeedOf (i);
+        if (ttm::speed::on (sp))
+        {
+            g.setColour ((sp < 1.0f ? col::orange : col::aqua).withAlpha (0.9f));
+            g.fillRect (xa + 1.0f, (float) h - 3.0f, juce::jmax (2.0f, xb - xa - 2.0f), 2.0f);
+        }
+        if (i == picked)
+        {
+            g.setColour (col::cream.withAlpha (0.10f)); g.fillRect (xa, 2.0f, xb - xa, (float) h - 4.0f);
+            g.setColour (col::cream); g.drawRect (juce::Rectangle<float> (xa, 2.0f, xb - xa, (float) h - 4.0f), 1.5f);
+        }
+    }
+
     // parole scritte sotto
     g.setFont (courier (11.0f));
     float lastRight = -100.0f;
@@ -438,11 +459,14 @@ void WaveView::paint (juce::Graphics& g)
         const auto& wd = take->words[i];
         const float x0 = xOf (wd.start);
         if (xOf (wd.end) < 0.0f || x0 > (float) w) continue;
-        const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), wd.text) + 4.0f;
-        if (x0 < lastRight + 2.0f && x0 > 0.0f) continue;
+        const float sp = proc.wordSpeedOf ((int) i);
+        const juce::String label = ttm::speed::on (sp) ? wd.text + " " + juce::String (juce::roundToInt (sp * 100.0f)) + "%" : wd.text;
+        const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 4.0f;
+        if (x0 < lastRight + 2.0f && x0 > 0.0f && (int) i != picked) continue;
         const float xl = juce::jmax (x0, 0.0f);
-        g.setColour ((int) i == cur ? col::cream : col::dim);
-        g.drawText (wd.text, juce::Rectangle<float> (xl + 2.0f, (float) h - 15.0f, tw, 13.0f), juce::Justification::centredLeft, false);
+        g.setColour (((int) i == cur || (int) i == picked) ? col::cream : (ttm::speed::on (sp) ? col::amber : col::dim));
+        if ((int) i == picked) { g.setColour (col::bg0.withAlpha (0.85f)); g.fillRect (xl + 1.0f, (float) h - 15.0f, tw, 12.0f); g.setColour (col::cream); }
+        g.drawText (label, juce::Rectangle<float> (xl + 2.0f, (float) h - 15.0f, tw, 13.0f), juce::Justification::centredLeft, false);
         lastRight = xl + tw;
     }
 
@@ -583,15 +607,17 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
     {
         juce::PopupMenu m;
         m.addItem (1, "Restore the automatic cuts", ! take->autoWords.empty());
+        m.addItem (4, "Every word back to its own speed (WORD 100%)", take->rated || proc.selWord.load() >= 0);
         m.addItem (2, "Show the whole take", (v1 - v0) < 0.999);
         m.addSeparator();
-        m.addItem (3, "Zoom: mouse wheel or pinch. Drag a cut (line at the bottom) to move it.", false);
+        m.addItem (3, "Zoom: mouse wheel or pinch. Drag a cut (line at the bottom) to move it. Click a word to pick it for WORD.", false);
         juce::Component::SafePointer<WaveView> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe] (int r)
         {
             if (safe == nullptr) return;
             if (r == 1) { safe->proc.restoreCuts(); safe->repaint(); }
             if (r == 2) safe->zoomFit();
+            if (r == 4) { safe->proc.resetWordSpeeds(); safe->repaint(); }
         });
         return;
     }
@@ -618,15 +644,27 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
     // trascinare con Alt (o con la barra in basso) scorre la vista
     if ((v1 - v0) < 0.999 && (e.mods.isAltDown() || e.y > getHeight() - 6)) { dragging = 4; dragViewStart = v0; return; }
 
-    // clic su una parola (o frase): la fa sentire
+    // clic su una parola (o frase): la fa sentire. La parola cliccata diventa anche quella scelta: è lei che gira WORD.
     const int s = (int) (posOfX ((float) e.x) * (double) take->length());
+    int hitWord = -1;
+    for (int i = 0; i < (int) take->words.size(); ++i)
+        if (s >= take->words[(size_t) i].start && s < take->words[(size_t) i].end) { hitWord = i; break; }
+    if (hitWord != proc.selWord.load())
+    {
+        proc.selectWord (hitWord);
+        if (hitWord >= 0)
+            proc.setStatus ("\"" + take->words[(size_t) hitWord].text + "\" picked (" + juce::String (juce::roundToInt (proc.wordSpeedOf (hitWord) * 100.0f))
+                            + "%). Turn WORD to say it slower or faster; double-click WORD = as it was said.");
+    }
     if ((mode == modeSlice || mode == modeFlow) && (int) proc.getParam (id::unit) == 1)
     {
         for (auto& p : take->phrases) if (s >= p.start && s < p.end) { proc.engine.auditionRegion (p.start, p.end); return; }
     }
-    else
+    else if (hitWord >= 0)
     {
-        for (auto& wd : take->words) if (s >= wd.start && s < wd.end) { proc.engine.auditionRegion (wd.start, wd.end); return; }
+        const auto& wd = take->words[(size_t) hitWord];
+        proc.engine.auditionRegion (wd.start, wd.end);
+        return;
     }
     proc.engine.auditionRegion (s, take->length());
 }
@@ -1442,8 +1480,8 @@ namespace
     const juce::Rectangle<int> rScript { 296, 122, 464, 262 };
     const juce::Rectangle<int> rVoice  { 766, 122, 284, 262 };
     const juce::Rectangle<int> rTakes  { 10, 390, 236, 166 };
-    const juce::Rectangle<int> rWave   { 252, 390, 608, 166 };
-    const juce::Rectangle<int> rPlay   { 866, 390, 184, 166 };
+    const juce::Rectangle<int> rWave   { 252, 390, 562, 166 };
+    const juce::Rectangle<int> rPlay   { 820, 390, 230, 166 };     // più largo dalla 0.6.3: ci stanno quattro manopole vere (PITCH, SPEED, WORD, RELEASE)
     const juce::Rectangle<int> rFlow   { 10, 562, 1040, 84 };
     const juce::Rectangle<int> rSing   { 10, 652, 1040, 96 };
     const juce::Rectangle<int> rChar   { 10, 754, 1040, 86 };
@@ -1456,6 +1494,8 @@ TalkEditor::TalkEditor (TalkProcessor& p)
       wave (p), dragHandle (p),
       pitchKnob (p, id::pitch, "PITCH", col::aqua, [] (double v) { return (v > 0 ? "+" : "") + juce::String ((int) std::lround (v)) + " st"; }),
       releaseKnob (p, id::release, "RELEASE", col::aqua, [] (double v) { return juce::String ((int) std::lround (v)) + " ms"; }),
+      speedKnob (p, id::speed, "SPEED", col::orange, [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; }),
+      wordKnob (p, id::wordSpeed, "WORD", col::amber, [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; }),
       patView (p),
       swingKnob (p, id::swing, "SWING", col::amber),
       gateKnob (p, id::gate, "GATE", col::amber, [] (double v) { return v >= 1.95 ? juce::String ("FULL") : pct (v); }),
@@ -1682,6 +1722,42 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     addAndMakeVisible (dragHandle);
     addAndMakeVisible (pitchKnob); addAndMakeVisible (releaseKnob);
 
+    //---- SPEED e WORD: la velocità della voce, tutta o una parola alla volta
+    addAndMakeVisible (speedKnob); addAndMakeVisible (wordKnob);
+    for (auto* k : { &speedKnob, &wordKnob }) k->slider.setMouseDragSensitivity (420);      // corsa lunga: si regola di fino
+    speedKnob.slider.setTooltip ("SPEED: how fast the voice speaks, from half speed to double. The pitch does not change, and the words keep their sound: vowels give, consonants stay. Double-click = 100%.");
+    wordKnob.slider.setTooltip ("WORD: the speed of one word only. Click a word in the wave (or play its key in SLICE), then turn: left = slower and longer, right = faster. Double-click = 100%.");
+    speedKnob.slider.onValueChange = [this]
+    {
+        speedKnob.repaint();
+        if (! speedKnob.slider.isMouseButtonDown()) return;
+        const int pc = juce::roundToInt (speedKnob.slider.getValue() * 100.0);
+        juce::String msg = "SPEED " + juce::String (pc) + "%: " + (pc == 100 ? juce::String ("the voice as it was recorded.") : juce::String (pc < 100 ? "slower" : "faster") + ", same pitch.");
+        if ((int) proc.getParam (id::mode) == modeFlow && proc.getParam (id::stretch) > 0.5f)
+            msg << " In FLOW with STRETCH on, the grid decides when each word starts and how long it lasts: SPEED only moves how many steps a word takes. For the speed itself, switch STRETCH off.";
+        proc.setStatus (msg);
+    };
+    wordKnob.slider.onValueChange = [this]
+    {
+        wordKnob.repaint();
+        if (! wordKnob.slider.isMouseButtonDown()) return;
+        auto t = proc.currentTake();
+        const int i = proc.selWord.load();
+        if (t == nullptr || ! juce::isPositiveAndBelow (i, (int) t->words.size()))
+        {
+            proc.setStatus ("WORD: first pick a word. Click it in the wave, or play its key in SLICE. Then turn.");
+            return;
+        }
+        const int pc = juce::roundToInt (wordKnob.slider.getValue() * 100.0);
+        proc.setStatus ("WORD \"" + t->words[(size_t) i].text + "\": " + juce::String (pc) + "%" + (pc == 100 ? juce::String (", as it was said.") : juce::String (pc < 100 ? ", slower and longer." : ", faster and shorter.")) + " Let go to hear it.");
+    };
+    wordKnob.slider.onDragEnd = [this]
+    {
+        if (proc.commitWordSpeed()) proc.saveTakeRates();
+        auditionPickedWord();
+        wave.repaint();
+    };
+
     //---- flow
     patStep.items = ttm::patternNames();
     patStep.getIndex = choiceGet (id::pattern);
@@ -1906,19 +1982,21 @@ void TalkEditor::resized()
         takeList.setBounds (r);
         auto wv = rWave.reduced (8);
         auto top = wv.removeFromTop (24);
-        modeSeg.setBounds (top.removeFromLeft (252)); top.removeFromLeft (6);
-        revBtn.setBounds (top.removeFromRight (72)); top.removeFromRight (6);
-        unitSeg.setBounds (top.removeFromLeft (168)); top.removeFromLeft (6);
+        modeSeg.setBounds (top.removeFromLeft (222)); top.removeFromLeft (6);
+        revBtn.setBounds (top.removeFromRight (64)); top.removeFromRight (6);
+        unitSeg.setBounds (top.removeFromLeft (150)); top.removeFromLeft (6);
         slicePlaySeg.setBounds (top);
         wv.removeFromTop (6);
         wave.setBounds (wv);
         auto pl = rPlay.reduced (10);
-        playBtn.setBounds (pl.removeFromTop (28)); pl.removeFromTop (5);
-        dragHandle.setBounds (pl.removeFromTop (34)); pl.removeFromTop (4);
-        wetBtn.setBounds (pl.removeFromTop (20)); pl.removeFromTop (2);
-        auto kn = pl;
-        pitchKnob.setBounds (kn.removeFromLeft (kn.getWidth() / 2).withSizeKeepingCentre (56, juce::jmin (kn.getHeight(), 56)));
-        releaseKnob.setBounds (kn.withSizeKeepingCentre (56, juce::jmin (kn.getHeight(), 56)));
+        playBtn.setBounds (pl.removeFromTop (26)); pl.removeFromTop (4);
+        dragHandle.setBounds (pl.removeFromTop (30)); pl.removeFromTop (4);
+        wetBtn.setBounds (pl.removeFromTop (18)); pl.removeFromTop (2);
+        // quattro manopole: PITCH, SPEED, WORD, RELEASE
+        auto kn = pl.expanded (6, 0);
+        const int kw = kn.getWidth() / 4, kh = juce::jmin (kn.getHeight(), 64);
+        for (auto* k : { &pitchKnob, &speedKnob, &wordKnob, &releaseKnob })
+            k->setBounds (kn.removeFromLeft (kw).withSizeKeepingCentre (juce::jmin (kw, 52), kh));
     }
     // flow
     {
@@ -2136,7 +2214,7 @@ void TalkEditor::paint (juce::Graphics& g)
                           20, rFlow.getY() + 52, 192, 28, juce::Justification::topLeft, 2);
         g.setFont (bebas (13.0f)); g.setColour (col::dim);
         g.drawText ("BREATH", 420, rFlow.getY() + 12, 44, 24, juce::Justification::centredRight);
-        g.drawText ("SPEED", 580, rFlow.getY() + 12, 36, 24, juce::Justification::centredRight);
+        g.drawText ("TIME", 580, rFlow.getY() + 12, 36, 24, juce::Justification::centredRight);     // metà tempo / doppio tempo (SPEED adesso è la velocità della voce)
     }
     {
         panel (g, rSing, "", col::aqua);
@@ -2282,6 +2360,25 @@ void TalkEditor::timerCallback()
 
     if ((int) proc.getParam (id::mode) != shownMode) updateModeControls();
     wave.setPlayhead (proc.engine.playhead.load());
+    {
+        // SLICE: la parola appena suonata da un tasto diventa quella che gira WORD
+        const int seq = proc.engine.sliceSeq.load();
+        if (seq != lastSliceSeq)
+        {
+            lastSliceSeq = seq;
+            const int hit = proc.engine.sliceHit.load();
+            if ((int) proc.getParam (id::mode) == modeSlice && (int) proc.getParam (id::unit) == 0 && hit != proc.selWord.load()
+                && ! wordKnob.slider.isMouseButtonDown())
+                proc.selectWord (hit);
+        }
+        const int sw = proc.selWord.load();
+        const float ws = proc.getParam (id::wordSpeed), sp = proc.getParam (id::speed);
+        if (sw != shownSelWord || std::abs (ws - shownWordSpeed) > 1.0e-4f || std::abs (sp - shownSpeed) > 1.0e-4f)
+        {
+            shownSelWord = sw; shownWordSpeed = ws; shownSpeed = sp;
+            wave.repaint();
+        }
+    }
     patView.update();
     melodyView.update();
     {
@@ -2298,6 +2395,15 @@ void TalkEditor::timerCallback()
     const float nl = target > lamp ? target : lamp * 0.88f;
     if (std::abs (nl - lamp) > 0.01f) { lamp = nl; repaint (W - 280, 6, 140, 40); }
     if (proc.isWorking() && spin % 8 == 0) repaint (10, 52, W - 20, 22);
+}
+
+void TalkEditor::auditionPickedWord()
+{
+    auto t = proc.currentTake();
+    const int i = proc.selWord.load();
+    if (t == nullptr || ! juce::isPositiveAndBelow (i, (int) t->words.size())) return;
+    const auto& w = t->words[(size_t) i];
+    proc.engine.auditionRegion (w.start, w.end);
 }
 
 void TalkEditor::testOpen (int which)

@@ -389,6 +389,11 @@ private:
     void updateModeControls();
     ui::DragHandle dragHandle;
     ui::Knob pitchKnob, releaseKnob;
+    ui::Knob speedKnob, wordKnob;             // SPEED: tutta la voce; WORD: la parola scelta
+    int lastSliceSeq = 0, shownSelWord = -2;
+    float shownWordSpeed = -1.0f, shownSpeed = -1.0f;
+    /** Fa sentire la parola scelta (dopo che WORD è stato girato). */
+    void auditionPickedWord();
     // flow
     ui::Stepper patStep;
     ui::PatternView patView;

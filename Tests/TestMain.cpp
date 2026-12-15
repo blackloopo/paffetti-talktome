@@ -340,6 +340,50 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    if (argc > 6 && juce::String (argv[2]) == "--stretch")
+    {
+        // lo stretch su una voce vera, da ascoltare e da misurare:
+        //   --stretch voce.wav "testo detto" out.wav <speed> <plain 0|1> [indice parola] [velocità di quella parola]
+        // Scrive il take suonato in 1-SHOT a quella velocità, e stampa le parole trovate con i loro tempi.
+        juce::MemoryBlock mb; juce::File (argv[3]).loadFileAsData (mb);
+        juce::String err;
+        auto t = buildTake (mb, "wav", nullptr, juce::String (argv[4]), err);
+        if (t == nullptr) { std::cout << "errore: " << err << std::endl; return 1; }
+        ensureSing (*t);
+        const float sp = (float) juce::String (argv[6]).getDoubleValue();
+        Engine::plainStretch = argc > 7 && juce::String (argv[7]).getIntValue() != 0;
+        if (argc > 9)
+        {
+            const int wi = juce::String (argv[8]).getIntValue();
+            if (juce::isPositiveAndBelow (wi, (int) t->words.size())) t->words[(size_t) wi].rate = (float) juce::String (argv[9]).getDoubleValue();
+            t->updateRated();
+        }
+        PlaySettings ps; ps.mode = modeOneShot; ps.speed = sp; ps.human = 0.0f; ps.attackMs = 1.5f;
+        if (std::getenv ("TTM_FORCE_SING") != nullptr) ps.stretch = true;       // la voce ricostruita anche a velocità naturale
+        auto out = renderOffline (*t, ps, nullptr, 120.0, 48000.0);
+        juce::String e2;
+        TakeStore::writeWav (juce::File (argv[5]), out, 48000.0, e2);
+        int nv = 0, nh = 0, nn = 0, nq = 0; double steadySec = 0, voicedSec = 0;
+        const auto& M = t->pitch->marks;
+        for (size_t k = 0; k < M.size(); ++k)
+        {
+            const auto& m = M[k];
+            nv += m.cls == clsVoiced; nh += m.cls == clsHit; nn += m.cls == clsNoise; nq += m.cls == clsQuiet;
+            if (m.voiced && k + 1 < M.size()) { const double d = (M[k + 1].pos - m.pos) / t->sampleRate; voicedSec += d; if (m.e >= 200) steadySec += d; }
+        }
+        std::cout << "take: " << juce::String (t->seconds(), 3) << " s, " << t->words.size() << " parole; uscita " << juce::String (out.getNumSamples() / 48000.0, 3) << " s" << std::endl;
+        std::cout << "segni: voce " << nv << ", colpi " << nh << ", soffio " << nn << ", silenzio " << nq << "; voce ferma " << juce::String (steadySec, 2) << " s su " << juce::String (voicedSec, 2) << " s" << std::endl;
+        for (auto& w : t->words) std::cout << "  " << w.text << " " << juce::String (w.start / t->sampleRate, 3) << " " << juce::String (w.anchor / t->sampleRate, 3) << " " << juce::String (w.end / t->sampleRate, 3) << " x" << w.rate << std::endl;
+        if (argc > 10)
+        {
+            // i segni, uno per riga: posizione (s), classe, elasticità (per guardarli)
+            juce::String dump;
+            for (auto& m : M) dump << juce::String (m.pos / t->sampleRate, 4) << " " << (int) m.cls << " " << (int) m.e << " " << juce::String (m.period, 1) << "\n";
+            juce::File (argv[10]).replaceWithText (dump);
+        }
+        return 0;
+    }
+
     if (argc > 4 && juce::String (argv[2]) == "--rapdemo")
     {
         // il plugin intero su una voce sintetica vera (finto server avviato con MOCK_REAL=1):
@@ -2185,6 +2229,477 @@ int main (int argc, char** argv)
         }
     }
 
+    std::cout << "\n== 0.6.3: SPEED E WORD (LA VELOCITÀ DELLA VOCE E DI OGNI PAROLA, SENZA CAMBIARE NOTA) ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        const auto names = patternNames();
+        // quattro parole uguali: 50 ms di consonante, 300 ms di vocale a 150 Hz, 50 ms di pausa = 400 ms l'una
+        std::vector<std::vector<double>> four = { { 150 }, { 150 }, { 150 }, { 150 } };
+        auto vt = makeVoiceTake (four, 0.30, 0.05, 0.05, 100);
+        const double wordSec = 0.40;
+        PlaySettings ps; ps.mode = modeOneShot; ps.human = 0.0f;
+        auto spacing = [&] (const juce::AudioBuffer<float>& out, std::vector<double>* onOut = nullptr)
+        {
+            auto on = onsetsOf (out, sr, 0.15f);
+            if (onOut != nullptr) *onOut = on;
+            std::vector<double> gaps;
+            for (size_t i = 1; i < on.size(); ++i) gaps.push_back (on[i] - on[i - 1]);
+            return gaps;
+        };
+
+        // 1) SPEED: la frase dura naturale / velocità, parola per parola, e la nota resta quella
+        double worstDur = 0.0, worstNote = 0.0; int wrongCount = 0;
+        for (double sp : { 0.5, 0.7, 0.85, 1.25, 1.6, 2.0 })
+        {
+            auto pv = ps; pv.speed = (float) sp;
+            auto out = runEngine (*vt, pv, 120.0, 4.0 * wordSec / sp + 0.6, 60);
+            std::vector<double> on;
+            auto gaps = spacing (out, &on);
+            if (gaps.size() != 3) { ++wrongCount; continue; }
+            for (auto g : gaps) worstDur = juce::jmax (worstDur, std::abs (g / (wordSec / sp) - 1.0));
+            PitchRead pr (out, sr);
+            for (auto o : on) worstNote = juce::jmax (worstNote, (double) std::abs (pr.midi (o + 0.04 / sp, o + 0.22 / sp) - hzToMidi (150.0)));
+        }
+        std::cout << "  SPEED dal 50% al 200%: la distanza fra le parole sbaglia al massimo del " << juce::String (worstDur * 100.0, 2)
+                  << "%, la nota al massimo di " << juce::String (worstNote * 100.0, 1) << " cent" << std::endl;
+        check (wrongCount == 0 && worstDur < 0.02, "SPEED: ogni parola dura naturale / velocità (entro il 2%), dal 50% al 200%");
+        check (worstNote < 0.15, "SPEED: la nota della voce non cambia (entro 15 cent)");
+
+        // 2) a velocità naturale non cambia niente: la voce non viene nemmeno ricostruita
+        {
+            auto a = runEngine (*vt, ps, 120.0, 2.2, 60);
+            auto pv = ps; pv.speed = 1.0f; pv.selWord = 2; pv.wordSpeed = 1.0f;
+            auto b = runEngine (*vt, pv, 120.0, 2.2, 60);
+            float diff = 0.0f;
+            for (int i = 0; i < a.getNumSamples(); ++i) diff = juce::jmax (diff, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+            check (diff < 1.0e-7f, "SPEED e WORD al 100%: l'audio è identico a prima, campione per campione");
+        }
+
+        // 3) WORD: una parola sola più lenta. Le altre restano com'erano, e quelle dopo arrivano più tardi di quanto serve
+        {
+            auto t2 = makeVoiceTake (four, 0.30, 0.05, 0.05, 100);
+            t2->words[1].rate = 0.5f; t2->updateRated();
+            auto gaps = spacing (runEngine (*t2, ps, 120.0, 2.8, 60));
+            std::cout << "  WORD, seconda parola al 50%: distanze fra gli attacchi";
+            for (auto g : gaps) std::cout << " " << juce::String (g * 1000.0, 1);
+            std::cout << " ms (naturale 400)" << std::endl;
+            check (gaps.size() == 3 && std::abs (gaps[0] - 0.40) < 0.012 && std::abs (gaps[1] - 0.80) < 0.02 && std::abs (gaps[2] - 0.40) < 0.012,
+                   "WORD: la parola scelta dura il doppio, le altre come prima");
+            // lo stesso risultato quando la velocità arriva dal comando (parola scelta) e nel take non è ancora scritta
+            auto pv = ps; pv.selWord = 1; pv.wordSpeed = 0.5f;
+            auto live = spacing (runEngine (*vt, pv, 120.0, 2.8, 60));
+            check (live.size() == 3 && std::abs (live[1] - gaps[1]) < 0.004, "WORD: il comando vale subito per la parola scelta, anche prima di essere scritto nel take");
+            // più svelta
+            t2->words[1].rate = 2.0f; t2->words[2].rate = 1.0f; t2->updateRated();
+            auto fast = spacing (runEngine (*t2, ps, 120.0, 2.2, 60));
+            check (fast.size() == 3 && std::abs (fast[1] - 0.20) < 0.015 && std::abs (fast[0] - 0.40) < 0.012, "WORD al 200%: la parola dura la metà");
+            // SPEED e WORD insieme si moltiplicano
+            t2->words[1].rate = 0.5f; t2->updateRated();
+            auto pb = ps; pb.speed = 0.8f;
+            auto both = spacing (runEngine (*t2, pb, 120.0, 3.4, 60));
+            check (both.size() == 3 && std::abs (both[0] - 0.50) < 0.015 && std::abs (both[1] - 1.00) < 0.03, "SPEED 80% e WORD 50% insieme: la parola dura 2.5 volte, le altre 1.25");
+        }
+
+        // 4) SLICE: il tasto di una parola la suona alla sua velocità, e dice al plugin quale parola è stata suonata
+        {
+            auto t2 = makeVoiceTake (four, 0.30, 0.05, 0.05, 100);
+            auto pv = ps; pv.mode = modeSlice; pv.unit = 0;
+            const double nat = lastLoud (runEngine (*t2, pv, 120.0, 1.2, Engine::baseNote + 2), sr, 0.05f);
+            t2->words[2].rate = 0.5f; t2->updateRated();
+            const double slow = lastLoud (runEngine (*t2, pv, 120.0, 1.6, Engine::baseNote + 2), sr, 0.05f);
+            const double other = lastLoud (runEngine (*t2, pv, 120.0, 1.2, Engine::baseNote + 1), sr, 0.05f);
+            std::cout << "  SLICE: la parola dura " << juce::String (nat * 1000.0, 0) << " ms al naturale, " << juce::String (slow * 1000.0, 0) << " ms al 50%; un'altra parola "
+                      << juce::String (other * 1000.0, 0) << " ms" << std::endl;
+            check (std::abs (slow / nat - 2.0) < 0.12 && std::abs (other / nat - 1.0) < 0.06, "SLICE: la parola rallentata dura il doppio, le altre come prima");
+            Engine e; e.prepare (sr); e.setTake (t2.get());
+            juce::AudioBuffer<float> buf (2, 256); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, Engine::baseNote + 3, 1.0f), 0);
+            Transport tr; buf.clear(); e.process (buf, m, tr, pv);
+            check (e.sliceHit.load() == 3 && e.sliceSeq.load() == 1, "SLICE: il motore dice quale parola è stata suonata (è quella che poi gira WORD)");
+        }
+
+        // 5) girare SPEED mentre la frase suona: la voce lo segue subito
+        {
+            Engine e; e.prepare (sr); e.setTake (vt.get());
+            Transport tr; tr.bpm = 120.0; tr.playing = true;
+            const int block = 256, total = (int) (4.0 * sr);
+            juce::AudioBuffer<float> out (2, total), buf (2, block); out.clear();
+            auto pv = ps; pv.speed = 1.0f; pv.stretch = true;       // (STRETCH acceso solo per avere già la voce ricostruita: in 1-SHOT non stira niente)
+            for (int pos = 0; pos + block <= total; pos += block)
+            {
+                buf.clear(); juce::MidiBuffer m;
+                if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                if (pos >= (int) (0.45 * sr)) pv.speed = 0.5f;       // a metà della seconda parola
+                tr.ppq = (double) pos / sr * 2.0;
+                e.process (buf, m, tr, pv);
+                out.copyFrom (0, pos, buf, 0, 0, block);
+            }
+            auto gaps = spacing (out);
+            if (gaps.size() == 3) std::cout << "  SPEED girato al 50% mentre suona: distanze " << juce::String (gaps[0] * 1000.0, 0) << ", " << juce::String (gaps[1] * 1000.0, 0) << ", " << juce::String (gaps[2] * 1000.0, 0) << " ms" << std::endl;
+            check (gaps.size() == 3 && std::abs (gaps[0] - 0.40) < 0.012 && gaps[1] > 0.6 && gaps[1] < 0.82 && std::abs (gaps[2] - 0.80) < 0.03,
+                   "SPEED girato mentre la frase suona: la parola in corso rallenta da lì, quelle dopo vanno alla velocità nuova");
+        }
+
+        // 6) FLOW senza STRETCH: le parole durano quanto dice SPEED, e chi le mette sul beat ne tiene conto
+        {
+            auto pf = ps; pf.mode = modeFlow; pf.gate = 2.0f; pf.accent = 0.0f; pf.unit = 0; pf.fit = true;
+            pf.pattern = names.indexOf ("NATURAL 1/16");
+            auto n1 = onsetsOf (runEngine (*vt, pf, 120.0, 2.6, 60), sr, 0.15f);
+            auto ph = pf; ph.speed = 0.5f;
+            auto n2 = onsetsOf (runEngine (*vt, ph, 120.0, 4.4, 60), sr, 0.15f);
+            // (la prima parola parte sul tasto, con la sua consonante davanti; le altre devono stare sui sedicesimi del progetto)
+            double off = 0.0; bool grid = n2.size() == 4;
+            for (size_t i = 1; i < n2.size(); ++i) off = juce::jmax (off, std::abs (n2[i] / 0.125 - std::round (n2[i] / 0.125)));
+            std::cout << "  FLOW NATURAL 1/16: attacchi a SPEED 100%"; for (auto o : n1) std::cout << " " << juce::String (o, 3);
+            std::cout << "; al 50%"; for (auto o : n2) std::cout << " " << juce::String (o, 3); std::cout << std::endl;
+            check (n1.size() == 4 && grid && off < 0.05 && std::abs ((n2[3] - n2[0]) - 2.0 * (n1[3] - n1[0])) < 0.13,
+                   "FLOW NATURAL con SPEED al 50%: la frase prende il doppio del tempo e ogni parola resta su un sedicesimo");
+            // metrica fissa + WHOLE WORDS: una parola più lunga occupa più passi
+            pf.pattern = names.indexOf ("STRAIGHT 8"); ph = pf; ph.speed = 0.5f;
+            auto f1 = onsetsOf (runEngine (*vt, pf, 120.0, 3.0, 60), sr, 0.15f);
+            auto f2 = onsetsOf (runEngine (*vt, ph, 120.0, 5.0, 60), sr, 0.15f);
+            if (f1.size() >= 2 && f2.size() >= 2) std::cout << "  FLOW STRAIGHT 8 + WHOLE WORDS: fra le parole " << juce::String ((f1[1] - f1[0]) * 1000.0, 0) << " ms a SPEED 100%, "
+                                                         << juce::String ((f2[1] - f2[0]) * 1000.0, 0) << " ms al 50%" << std::endl;
+            check (f1.size() == 4 && f2.size() == 4 && (f2[1] - f2[0]) > (f1[1] - f1[0]) + 0.2 && std::abs (std::fmod (f2[1] + 0.002, 0.25) - 0.002) < 0.006,
+                   "FLOW con una metrica fissa: una parola rallentata occupa più passi, e la successiva resta sulla griglia");
+            // e la voce di ogni parola dura davvero di più (non viene solo spostata)
+            auto pg = pf; pg.fit = false; pg.gate = 2.0f; pg.pattern = names.indexOf ("THE ONE");
+            auto one1 = runEngine (*vt, pg, 120.0, 1.8, 60); pg.speed = 0.5f;
+            auto one2 = runEngine (*vt, pg, 120.0, 1.8, 60);
+            const double l1 = lastLoud (one1, sr, 0.05f), l2 = lastLoud (one2, sr, 0.05f);
+            check (l2 > l1 + 0.2, "FLOW senza STRETCH: la parola suonata dura di più quando SPEED scende");
+        }
+
+        // 7) RAP BARS + STRETCH: una parola rallentata si prende più spazio nella riga, e la riga chiude lo stesso sul quattro
+        {
+            std::vector<std::vector<double>> eight = { { 150 }, { 165 }, { 185 }, { 140 }, { 175 }, { 196 }, { 160 }, { 130 } };
+            auto rt = makeVoiceTake (eight, 0.16, 0.05, 0.05, 100);
+            for (int i = 0; i < 8; ++i) rt->words[(size_t) i].line = i / 4;
+            PlaySettings pr; pr.mode = modeFlow; pr.gate = 1.0f; pr.accent = 0.0f; pr.unit = 0; pr.stretch = true; pr.human = 0.0f;
+            pr.pattern = names.indexOf ("RAP BARS");
+            auto a = onsetsOf (runEngine (*rt, pr, 120.0, 4.4, 60), sr, 0.15f);
+            rt->words[5].rate = 0.5f; rt->updateRated();
+            auto b = onsetsOf (runEngine (*rt, pr, 120.0, 4.4, 60), sr, 0.15f);
+            if (a.size() == 8 && b.size() == 8)
+            {
+                std::cout << "  RAP BARS, seconda riga (sedicesimi dalla nota): com'è"; for (int i = 4; i < 8; ++i) std::cout << " " << juce::String (a[(size_t) i] / 0.125, 2);
+                std::cout << "; con la seconda parola al 50%"; for (int i = 4; i < 8; ++i) std::cout << " " << juce::String (b[(size_t) i] / 0.125, 2); std::cout << std::endl;
+            }
+            check (a.size() == 8 && b.size() == 8 && std::abs (b[7] - a[7]) < 0.006 && std::abs (b[7] - 28 * 0.125) < 0.02,
+                   "RAP BARS: con una parola rallentata l'ultima della riga resta sul quattro");
+            check (a.size() == 8 && b.size() == 8 && (b[6] - b[5]) > (a[6] - a[5]) + 0.1 && b[5] < a[5] + 0.006,
+                   "RAP BARS: la parola rallentata si prende più sedicesimi, quelle prima le fanno posto");
+        }
+
+        // 7b) un progetto a 44.1 kHz (il take è a 48): durata e nota restano giuste
+        {
+            const double hsr = 44100.0;
+            Engine e; e.prepare (hsr); e.setTake (vt.get());
+            Transport tr; tr.bpm = 120.0; tr.playing = true;
+            const int block = 256, total = (int) (3.9 * hsr);
+            juce::AudioBuffer<float> out (2, total), buf (2, block); out.clear();
+            auto pv = ps; pv.speed = 0.5f;
+            for (int pos = 0; pos + block <= total; pos += block)
+            {
+                buf.clear(); juce::MidiBuffer m;
+                if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+                tr.ppq = (double) pos / hsr * 2.0;
+                e.process (buf, m, tr, pv);
+                out.copyFrom (0, pos, buf, 0, 0, block);
+            }
+            auto on = onsetsOf (out, hsr, 0.15f);
+            PitchRead pr (out, hsr);
+            double worst = 0.0;
+            for (size_t i = 1; i < on.size(); ++i) worst = juce::jmax (worst, std::abs ((on[i] - on[i - 1]) / 0.8 - 1.0));
+            const float note = on.size() > 1 ? pr.midi (on[1] + 0.1, on[1] + 0.5) : 0.0f;
+            std::cout << "  a 44.1 kHz, SPEED 50%: " << on.size() << " attacchi, distanza sbagliata al massimo del " << juce::String (worst * 100.0, 2) << "%, nota a "
+                      << juce::String ((note - hzToMidi (150.0)) * 100.0f, 1) << " cent" << std::endl;
+            check (on.size() == 4 && worst < 0.02 && std::abs (note - hzToMidi (150.0)) < 0.15f, "SPEED in un progetto a 44.1 kHz: durata e nota giuste");
+        }
+
+        // 7c) agli estremi (SPEED 50% con una parola al 25%; SPEED 200% con una parola al 400%) il motore resta in piedi:
+        //     suono finito, niente numeri impossibili, e la parola più lenta dura davvero molto di più
+        {
+            auto t2 = makeVoiceTake (four, 0.30, 0.05, 0.05, 100);
+            t2->words[1].rate = 0.25f; t2->updateRated();
+            auto pv = ps; pv.speed = 0.5f;
+            auto slow = runEngine (*t2, pv, 120.0, 8.0, 60);
+            t2->words[1].rate = 4.0f; t2->updateRated(); pv.speed = 2.0f;
+            auto fast = runEngine (*t2, pv, 120.0, 2.0, 60);
+            bool finite = true; float top = 0.0f;
+            for (auto* b : { &slow, &fast })
+                for (int i = 0; i < b->getNumSamples(); ++i) { const float v = b->getSample (0, i); finite = finite && std::isfinite (v); top = juce::jmax (top, std::abs (v)); }
+            auto gs = spacing (slow), gf = spacing (fast);
+            if (gs.size() == 3 && gf.size() == 3) std::cout << "  estremi: parola al 25% con SPEED 50% dura " << juce::String (gs[1], 2) << " s (naturale 0.40, chiesta 3.20); al 400% con SPEED 200% "
+                                                           << juce::String (gf[1] * 1000.0, 0) << " ms (chiesta 50)" << std::endl;
+            check (finite && top < 1.5f && gs.size() == 3 && gs[1] > 2.4 && gs[1] < 3.4 && gf.size() == 3 && gf[1] < 0.13, "agli estremi il motore regge: suono pulito, la parola dura molto di più o molto di meno");
+        }
+
+        // 8) senza l'analisi della voce (non dovrebbe capitare) SPEED non fa danni: la voce esce com'è
+        {
+            auto raw = makeTake (3);
+            auto pv = ps; pv.speed = 0.6f;
+            auto out = runEngine (*raw, pv, 120.0, 1.5, 60);
+            check (onsetsOf (out, sr).size() == 3, "un take senza l'analisi della voce suona com'è anche con SPEED girato");
+        }
+    }
+
+    std::cout << "\n== 0.6.3: LO STRETCH DEVE SUONARE NATURALE (NIENTE ROBOT, NIENTE METALLO) ==" << std::endl;
+    {
+        const double sr = 48000.0;
+        // Una voce finta con dentro quello che fa suonare male uno stretch fatto in fretta: il soffio dentro la vocale,
+        // una "s" lunga, lo scoppio di una "t".
+        auto makeHard = [&] (int& sA, int& sB, int& burstAt, int& vowelA, int& vowelB)
+        {
+            Take::Ptr t = new Take();
+            const int n = (int) (1.9 * sr);
+            t->audio.setSize (1, n); t->audio.clear();
+            auto* d = t->audio.getWritePointer (0);
+            juce::Random rng (7);
+            // "sss": 400 ms di soffio chiaro
+            sA = (int) (0.10 * sr); sB = (int) (0.50 * sr);
+            float hp = 0.0f, prev = 0.0f;
+            for (int i = sA; i < sB; ++i)
+            {
+                const float w = rng.nextFloat() * 2.0f - 1.0f;
+                hp = 0.85f * (hp + w - prev); prev = w;                      // passa-alto: una "s"
+                const double x = (double) (i - sA) / sr, env = juce::jmin (1.0, x / 0.03) * juce::jmin (1.0, ((double) (sB - i) / sr) / 0.03);
+                d[i] = (float) (0.16 * env) * hp;
+            }
+            // silenzio, poi lo scoppio di una "t" (6 ms) e subito la vocale
+            burstAt = (int) (0.70 * sr);
+            for (int i = 0; i < (int) (0.006 * sr); ++i) d[burstAt + i] = 0.5f * (rng.nextFloat() * 2.0f - 1.0f) * (float) std::exp (-(double) i / (0.002 * sr));
+            vowelA = burstAt + (int) (0.025 * sr); vowelB = vowelA + (int) (0.60 * sr);
+            const double hz = 150.0; double phase = 0.0;
+            const int K = (int) (3500.0 / hz);
+            float bh = 0.0f, bp = 0.0f;
+            for (int i = vowelA; i < vowelB; ++i)
+            {
+                const double x = (double) (i - vowelA) / sr, env = juce::jmin (1.0, x / 0.015) * juce::jmin (1.0, ((double) (vowelB - i) / sr) / 0.05);
+                double v = 0.0, sum = 0.0;
+                for (int k = 1; k <= K; ++k)
+                {
+                    const double f = k * hz, w = (0.3 + std::exp (-std::pow ((f - 700.0) / 250.0, 2.0)) + 0.7 * std::exp (-std::pow ((f - 1200.0) / 300.0, 2.0))) / (double) k;
+                    v += w * std::cos ((double) k * phase); sum += w;
+                }
+                const float w = rng.nextFloat() * 2.0f - 1.0f;
+                bh = 0.6f * (bh + w - bp); bp = w;                           // il soffio dentro la voce: mai uguale da un periodo all'altro
+                d[i] = (float) (env * (0.55 * v / sum + 0.035 * (double) bh));
+                phase += juce::MathConstants<double>::twoPi * hz / sr;
+            }
+            Word w1; w1.start = 0; w1.anchor = sA; w1.end = (int) (0.60 * sr); w1.text = "sss"; t->words.push_back (w1);
+            Word w2; w2.start = (int) (0.60 * sr); w2.anchor = vowelA; w2.end = n; w2.text = "taa"; w2.sentenceEnd = true; t->words.push_back (w2);
+            t->name = "voce difficile"; t->id = "hard0001";
+            t->buildPhrases();
+            ensureSing (*t);
+            return t;
+        };
+        int sA = 0, sB = 0, burstAt = 0, vowelA = 0, vowelB = 0;
+        auto hard = makeHard (sA, sB, burstAt, vowelA, vowelB);
+
+        // le misure
+        // a) il soffio dentro la vocale: in una voce vera non è mai uguale da un periodo all'altro. Si guarda solo la
+        //    parte alta del suono (dove sta il soffio) e si misura quanto un periodo somiglia a quello dopo:
+        //    vicino a zero = soffio vero; vicino a uno = lo stesso soffio ripetuto, cioè una nota in più (metallo, robot)
+        auto samePeriods = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+        {
+            const float* x = b.getReadPointer (0);
+            const int P = 320;                                               // 150 Hz a 48 kHz
+            const int a = juce::jmax (4, (int) (from * sr)), e = juce::jmin (b.getNumSamples(), (int) (to * sr));
+            if (e - a < 4 * P) return 1.0;
+            std::vector<double> hi ((size_t) (e - a));
+            for (int i = a; i < e; ++i) hi[(size_t) (i - a)] = (double) x[i] - 3.0 * x[i - 1] + 3.0 * x[i - 2] - (double) x[i - 3];      // tre differenze: restano gli acuti
+            double sum = 0.0; int all = 0;
+            for (int i = 0; i + 2 * P < (int) hi.size(); i += 97)
+            {
+                double ab = 0, aa = 0, bb = 0;
+                for (int k = 0; k < P; ++k) { const double u = hi[(size_t) (i + k)], w = hi[(size_t) (i + P + k)]; ab += u * w; aa += u * u; bb += w * w; }
+                if (aa < 1.0e-12 || bb < 1.0e-12) continue;
+                sum += ab / std::sqrt (aa * bb); ++all;
+            }
+            return all > 0 ? sum / all : 1.0;
+        };
+        // b) il ronzio dentro un soffio: quanto balla il volume alla cadenza dei pezzetti (188 volte al secondo)
+        auto buzz = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+        {
+            const float* d = b.getReadPointer (0);
+            const int a = (int) (from * sr), e = juce::jmin (b.getNumSamples(), (int) (to * sr));
+            // inviluppo: valore assoluto lisciato a 2 ms
+            std::vector<double> env ((size_t) juce::jmax (0, e - a));
+            double y = 0.0; const double c = 1.0 - std::exp (-1.0 / (0.002 * sr));
+            for (int i = a; i < e; ++i) { y += c * ((double) std::abs (d[i]) - y); env[(size_t) (i - a)] = y; }
+            double mean = 0.0; for (auto v : env) mean += v; mean /= juce::jmax ((size_t) 1, env.size());
+            double worst = 0.0;
+            for (double hz = 170.0; hz <= 205.0; hz += 2.5)
+            {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < env.size(); ++i)
+                {
+                    const double win = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * (double) i / (double) juce::jmax ((size_t) 1, env.size() - 1));
+                    const double ph = juce::MathConstants<double>::twoPi * hz * (double) i / sr;
+                    re += win * (env[i] - mean) * std::cos (ph); im += win * (env[i] - mean) * std::sin (ph);
+                }
+                worst = juce::jmax (worst, 2.0 * std::sqrt (re * re + im * im) / (0.5 * (double) env.size()));
+            }
+            return mean > 1.0e-9 ? worst / mean : 0.0;                       // profondità della modulazione (0 = nessuna)
+        };
+        // c) lo scoppio: per quanti millisecondi il suono resta forte attorno alla "t"
+        auto burstMs = [&] (const juce::AudioBuffer<float>& b, double around, double span)
+        {
+            const float* d = b.getReadPointer (0);
+            const int a = juce::jmax (0, (int) ((around - span) * sr)), e = juce::jmin (b.getNumSamples(), (int) ((around + span) * sr));
+            int first = -1, last = -1;
+            for (int i = a; i < e; ++i) if (std::abs (d[i]) > 0.12f) { if (first < 0) first = i; last = i; }
+            return first < 0 ? 0.0 : (double) (last - first) / sr * 1000.0;
+        };
+
+        PlaySettings ps; ps.mode = modeOneShot; ps.human = 0.0f;
+        auto nat = runEngine (*hard, ps, 120.0, 2.2, 60);
+        auto pv = ps; pv.speed = 0.5f;
+        Engine::plainStretch = true;
+        auto plain = runEngine (*hard, pv, 120.0, 4.2, 60);
+        Engine::plainStretch = false;
+        auto good = runEngine (*hard, pv, 120.0, 4.2, 60);
+
+        // dove sono finite le cose nell'uscita: la vocale comincia al suo attacco
+        auto vowelOn = [&] (const juce::AudioBuffer<float>& b) { auto on = onsetsOf (b, sr, 0.2f); return on.empty() ? 0.0 : on.back(); };
+        const double vNat = vowelOn (nat), vPlain = vowelOn (plain), vGood = vowelOn (good);
+        const double sameNat = samePeriods (nat, vNat + 0.08, vNat + 0.50), samePlain = samePeriods (plain, vPlain + 0.12, vPlain + 1.0), sameGood = samePeriods (good, vGood + 0.12, vGood + 1.0);
+        std::cout << "  il soffio dentro la vocale, quanto si ripete da un periodo all'altro (0 = mai, 1 = identico): al naturale " << juce::String (sameNat, 2)
+                  << ", stretch semplice " << juce::String (samePlain, 2) << ", stretch vero " << juce::String (sameGood, 2) << std::endl;
+        check (samePlain > sameNat + 0.25, "(lo stretch semplice ripete davvero il soffio da un periodo all'altro: è il difetto che si vuole togliere)");
+        check (sameGood < sameNat + 0.10 && sameGood < samePlain - 0.2, "stretch al 50%: il soffio dentro la vocale non si ripete (niente suono da robot, niente metallo)");
+
+        const double bzNat = buzz (nat, 0.16, 0.44), bzPlain = buzz (plain, 0.30, 0.95), bzGood = buzz (good, 0.30, 0.80);
+        std::cout << "  dentro la \"s\", il volume balla alla cadenza dei pezzetti: al naturale " << juce::String (bzNat * 100.0, 1) << "%, stretch semplice "
+                  << juce::String (bzPlain * 100.0, 1) << "%, stretch vero " << juce::String (bzGood * 100.0, 1) << "%" << std::endl;
+        check (bzPlain > 2.0 * bzNat, "(lo stretch semplice mette davvero un ronzio dentro la \"s\")");
+        check (bzGood < 1.6 * bzNat + 0.01 && bzGood < 0.5 * bzPlain, "stretch al 50%: dentro una \"s\" allungata non c'è ronzio (il suono metallico)");
+
+        // il livello del soffio resta quello (la finestra a potenza costante non lo abbassa né lo alza)
+        {
+            const double lvNat = std::sqrt ((double) nat.getRMSLevel (0, (int) (0.18 * sr), (int) (0.24 * sr)));
+            const double lvGood = std::sqrt ((double) good.getRMSLevel (0, (int) (0.32 * sr), (int) (0.40 * sr)));
+            juce::ignoreUnused (lvNat, lvGood);
+            const double a = nat.getRMSLevel (0, (int) (0.18 * sr), (int) (0.24 * sr)), b = good.getRMSLevel (0, (int) (0.32 * sr), (int) (0.40 * sr));
+            std::cout << "  livello della \"s\": al naturale " << juce::String (juce::Decibels::gainToDecibels (a), 1) << " dB, allungata " << juce::String (juce::Decibels::gainToDecibels (b), 1) << " dB" << std::endl;
+            check (std::abs (juce::Decibels::gainToDecibels (b) - juce::Decibels::gainToDecibels (a)) < 1.5, "stretch: una \"s\" allungata resta forte uguale (entro 1.5 dB)");
+        }
+
+        const double bNat = burstMs (nat, vNat - 0.025, 0.03), bPlain = burstMs (plain, vPlain - 0.05, 0.06), bGood = burstMs (good, vGood - 0.025, 0.03);
+        std::cout << "  lo scoppio della \"t\" dura " << juce::String (bNat, 1) << " ms al naturale, " << juce::String (bPlain, 1) << " ms con lo stretch semplice, "
+                  << juce::String (bGood, 1) << " ms con quello vero; la vocale attacca " << juce::String ((vGood - (double) burstAt / sr * 2.0) * 1000.0, 0) << " ms dopo dove starebbe se tutto fosse stirato uguale" << std::endl;
+        check (bGood < bNat + 2.5 && bGood > 0.5 * bNat, "stretch al 50%: lo scoppio di una \"t\" resta uno scoppio, lungo com'era");
+
+        // d) le classi: il colpo è stato riconosciuto, la vocale è quasi tutta "ferma", la "s" è soffio
+        {
+            const auto& M = hard->pitch->marks;
+            int hitsNearBurst = 0, steadyV = 0, allV = 0, noiseS = 0, allS = 0;
+            for (auto& m : M)
+            {
+                if (m.pos >= burstAt - 300 && m.pos < burstAt + 600 && m.cls == clsHit) ++hitsNearBurst;
+                if (m.pos > vowelA + 2400 && m.pos < vowelB - 3600) { ++allV; if (m.voiced && m.e >= 200) ++steadyV; }
+                if (m.pos > sA + 2400 && m.pos < sB - 2400) { ++allS; if (m.cls == clsNoise) ++noiseS; }
+            }
+            check (hitsNearBurst >= 1, "analisi: lo scoppio della \"t\" è riconosciuto come un colpo (non si allunga)");
+            check (allV > 0 && steadyV > allV * 9 / 10, "analisi: il corpo della vocale è riconosciuto come voce ferma (è lì che va il tempo in più)");
+            check (allS > 0 && noiseS > allS * 9 / 10, "analisi: la \"s\" è riconosciuta come soffio");
+            // il piano: i punti elastici bastano, e la durata torna giusta
+            float amount = 0, uni = 0;
+            hard->pitch->stretchPlan (hard->words[1].start, hard->words[1].end, 2.0, amount, uni);
+            check (amount > 1.0f && amount < 7.0f && uni == 0.0f, "piano dello stretch: a metà velocità il tempo in più se lo prendono i punti elastici (le consonanti restano com'erano)");
+            hard->pitch->stretchPlan (hard->words[1].start, hard->words[1].end, 1.0, amount, uni);
+            check (amount == 0.0f && uni == 0.0f, "piano dello stretch: al 100% non si tocca niente");
+        }
+
+        // e) una voce vera (LJ Speech, dominio pubblico): durata, nota, periodi ripetuti
+        {
+            juce::MemoryBlock mb; juce::File (__FILE__).getSiblingFile ("voce_vera.wav").loadFileAsData (mb);
+            juce::String err;
+            auto real = buildTake (mb, "wav", nullptr, "in being comparatively modern.", err);
+            check (real != nullptr && real->words.size() >= 3, "voce vera: il file di prova si carica (" + err + ")");
+            if (real != nullptr)
+            {
+                ensureSing (*real);
+                // periodi uguali misurati con i segni veri dell'uscita
+                double lowMidi = 0.0, highMidi = 0.0;                         // la nota più bassa e la più alta (5% e 95%) dell'ultima misura
+                auto sameReal = [&] (const juce::AudioBuffer<float>& b, double& medianMidi, double& voicedSec)
+                {
+                    juce::AudioBuffer<float> mono (1, b.getNumSamples()); mono.copyFrom (0, 0, b, 0, 0, b.getNumSamples());
+                    auto pm = analysePitch (mono, sr, 60.0, 500.0);
+                    const float* d = mono.getReadPointer (0);
+                    int same = 0, all = 0; std::vector<float> notes; voicedSec = 0.0;
+                    for (size_t k = 0; k + 2 < pm->marks.size(); ++k)
+                    {
+                        const auto& m0 = pm->marks[k]; const auto& m1 = pm->marks[k + 1];
+                        if (! (m0.voiced && m1.voiced && pm->marks[k + 2].voiced)) continue;
+                        const int P = m1.pos - m0.pos;
+                        if (P < 60 || P > 800 || m1.pos + P >= b.getNumSamples()) continue;
+                        double best = -1.0;
+                        for (int sh = -3; sh <= 3; ++sh)
+                        {
+                            double ab = 0, aa = 0, bb = 0;
+                            for (int i = 0; i < P; ++i) { const double u = d[m0.pos + i], w = d[m1.pos + sh + i]; ab += u * w; aa += u * u; bb += w * w; }
+                            if (aa > 1.0e-7 && bb > 1.0e-7) best = juce::jmax (best, ab / std::sqrt (aa * bb));
+                        }
+                        if (best < 0.0) continue;
+                        ++all; if (best > 0.999) ++same;
+                        notes.push_back (scale::midiOf ((float) (sr / P))); voicedSec += (double) P / sr;
+                    }
+                    std::sort (notes.begin(), notes.end());
+                    medianMidi = notes.empty() ? 0.0 : (double) notes[notes.size() / 2];
+                    lowMidi = notes.empty() ? 0.0 : (double) notes[notes.size() / 20];
+                    highMidi = notes.empty() ? 0.0 : (double) notes[notes.size() - 1 - notes.size() / 20];
+                    return all > 0 ? (double) same / all : 1.0;
+                };
+                PlaySettings pr; pr.mode = modeOneShot; pr.human = 0.0f;
+                auto n0 = runEngine (*real, pr, 120.0, real->seconds() + 0.5, 60);
+                auto ps6 = pr; ps6.speed = 0.6f;
+                Engine::plainStretch = true;
+                auto p6 = runEngine (*real, ps6, 120.0, real->seconds() / 0.6 + 0.6, 60);
+                Engine::plainStretch = false;
+                auto g6 = runEngine (*real, ps6, 120.0, real->seconds() / 0.6 + 0.6, 60);
+                auto ps15 = pr; ps15.speed = 1.5f;
+                auto g15 = runEngine (*real, ps15, 120.0, real->seconds() / 1.5 + 0.6, 60);
+                double mN = 0, mP = 0, mG = 0, mF = 0, vN = 0, vP = 0, vG = 0, vF = 0;
+                const double sN = sameReal (n0, mN, vN);   const double loN = lowMidi, hiN = highMidi;
+                const double sP = sameReal (p6, mP, vP);
+                const double sG = sameReal (g6, mG, vG);   const double loG = lowMidi, hiG = highMidi;
+                const double sF = sameReal (g15, mF, vF);  const double loF = lowMidi, hiF = highMidi;
+                juce::ignoreUnused (sF);
+                const double endN = lastLoud (n0, sr, 0.01f), endG = lastLoud (g6, sr, 0.01f), endF = lastLoud (g15, sr, 0.01f);
+                std::cout << "  voce vera al 60%: dura " << juce::String (endG, 3) << " s (naturale " << juce::String (endN, 3) << " s, attesa " << juce::String (endN / 0.6, 3)
+                          << " s); periodi identici: naturale " << juce::String (sN * 100.0, 1)
+                          << "%, stretch semplice " << juce::String (sP * 100.0, 1) << "%, stretch vero " << juce::String (sG * 100.0, 1) << "%" << std::endl;
+                std::cout << "  voce vera al 150%: dura " << juce::String (endF, 3) << " s (attesa " << juce::String (endN / 1.5, 3) << " s)" << std::endl;
+                std::cout << "  voce vera, le note fra cui si muove (la più bassa e la più alta, in semitoni): naturale " << juce::String (loN, 2) << " - " << juce::String (hiN, 2)
+                          << ", al 60% " << juce::String (loG, 2) << " - " << juce::String (hiG, 2) << ", al 150% " << juce::String (loF, 2) << " - " << juce::String (hiF, 2) << std::endl;
+                check (std::abs (endG / (endN / 0.6) - 1.0) < 0.03 && std::abs (endF / (endN / 1.5) - 1.0) < 0.04, "voce vera: al 60% e al 150% dura quanto deve (entro il 3-4%)");
+                // (lo stretch dà più o meno tempo alle vocali che al resto, quindi la nota "di mezzo" si sposta per forza:
+                //  conta che la voce non esca dalle note fra cui si muoveva, e che quella di mezzo resti lì dentro)
+                check (loG > loN - 0.6 && hiG < hiN + 0.6 && loF > loN - 0.6 && hiF < hiN + 0.6 && mG > loN && mG < hiN && mF > loN && mF < hiN,
+                       "voce vera: la voce resta fra le note di prima (non sale e non scende)");
+                // con lo stretch semplice (tutto stirato uguale) i punti si corrispondono uno a uno: lì la nota si può confrontare istante per istante
+                {
+                    PitchRead a (n0, sr), b (p6, sr);
+                    std::vector<float> dv;
+                    for (double tt = 0.05; tt < endN - 0.05; tt += 0.02)
+                    {
+                        const float x = a.midi (tt - 0.01, tt + 0.01), y = b.midi (tt / 0.6 - 0.015, tt / 0.6 + 0.015);
+                        if (x > 0.0f && y > 0.0f) dv.push_back (std::abs (x - y));
+                    }
+                    std::sort (dv.begin(), dv.end());
+                    const float med = dv.empty() ? 9.0f : dv[dv.size() / 2];
+                    std::cout << "  voce vera, la nota istante per istante (stesso motore, tutto stirato uguale): differenza di mezzo " << juce::String (med * 100.0f, 0) << " cent su " << (int) dv.size() << " punti" << std::endl;
+                    check (dv.size() > 20 && med < 0.25f, "voce vera: istante per istante la nota è quella dell'originale (entro 25 cent)");
+                }
+                juce::ignoreUnused (mP);
+                check (sG < 0.5 * sP && sG < sN + 0.03, "voce vera al 60%: i periodi ripetuti uguali sono meno della metà dello stretch semplice, e non più che al naturale");
+                // la voce si allunga dove c'è voce: le consonanti non si prendono il tempo in più
+                check (vG / juce::jmax (0.01, vN) > 1.0 / 0.6, "voce vera al 60%: il tempo in più va alle vocali (la voce cresce più del resto)");
+            }
+        }
+    }
+
     std::cout << "\n== CARATTERE (EFFETTI) ==" << std::endl;
     {
         const double sr = 48000.0; const int block = 256;
@@ -2798,6 +3313,100 @@ int main (int argc, char** argv)
                 check (rep.contains ("== TAKE ==") && rep.contains (" words on ") && rep.contains ("voice " + s.currentTake()->voiceName) && rep.contains ("text spoken: "),
                        "COPY LOG: nel rapporto c'è il take (voce, durata, parole, righe)");
             }
+
+            // 0.6.3, dal plugin intero: SPEED è un comando come gli altri; WORD gira la parola scelta e resta scritta nel take
+            {
+                auto t = s.currentTake();
+                check (t != nullptr && t->words.size() >= 4 && ! t->rated, "SPEED / WORD: c'è un take con le sue parole, tutte alla loro velocità");
+                if (t != nullptr && t->words.size() >= 4)
+                {
+                    // i comandi: 100% al centro della corsa, il valore scritto in percento
+                    auto* sp = s.apvts.getParameter (id::speed); auto* wsp = s.apvts.getParameter (id::wordSpeed);
+                    check (sp != nullptr && wsp != nullptr && std::abs (sp->convertTo0to1 (1.0f) - 0.5f) < 1.0e-4f && std::abs (wsp->convertTo0to1 (1.0f) - 0.5f) < 1.0e-4f
+                           && std::abs (sp->convertFrom0to1 (0.0f) - 0.5f) < 1.0e-4f && std::abs (sp->convertFrom0to1 (1.0f) - 2.0f) < 1.0e-4f
+                           && std::abs (wsp->convertFrom0to1 (0.0f) - 0.25f) < 1.0e-4f && std::abs (wsp->convertFrom0to1 (1.0f) - 4.0f) < 1.0e-4f,
+                           "SPEED va dal 50% al 200%, WORD dal 25% al 400%, e il 100% sta al centro della manopola");
+                    check (sp != nullptr && sp->getText (sp->convertTo0to1 (0.85f), 16) == "85%" && std::abs (sp->convertFrom0to1 (sp->getValueForText ("70%")) - 0.7f) < 1.0e-3f,
+                           "SPEED: Live mostra il valore in percento, e lo si può scrivere");
+
+                    // scegliere una parola: WORD si mette sul suo valore, e girarlo cambia solo lei
+                    t->words[2].rate = 0.75f; t->updateRated();
+                    s.selectWord (2);
+                    check (s.selWord.load() == 2 && std::abs (s.getParam (id::wordSpeed) - 0.75f) < 1.0e-3f, "WORD: scegliendo una parola il comando si mette sulla sua velocità");
+                    s.setParam (id::wordSpeed, 0.5f);
+                    check (std::abs (s.wordSpeedOf (2) - 0.5f) < 1.0e-3f && std::abs (s.wordSpeedOf (1) - 1.0f) < 1.0e-4f, "WORD: girando il comando cambia la parola scelta, non le altre");
+                    s.selectWord (1);                                // si passa a un'altra: quella di prima resta scritta
+                    check (std::abs (t->words[2].rate - 0.5f) < 1.0e-3f && std::abs (s.getParam (id::wordSpeed) - 1.0f) < 1.0e-4f && s.selWord.load() == 1,
+                           "WORD: passando a un'altra parola, la velocità della prima resta scritta nel take e il comando torna al valore della nuova");
+                    s.setParam (id::wordSpeed, 1.5f); s.setParam (id::speed, 0.8f);
+
+                    // il rapporto lo dice
+                    const auto rep = s.report();
+                    check (rep.contains ("speed: 80%") && rep.contains ("words with their own speed:") && rep.contains (t->words[2].text + " 50%") && rep.contains (t->words[1].text + " 150%"),
+                           "COPY LOG: nel rapporto ci sono SPEED e le parole con una velocità loro");
+
+                    // il motore riceve tutto
+                    {
+                        juce::AudioBuffer<float> buf (2, 256); juce::MidiBuffer none;
+                        s.processBlock (buf, none);
+                        check (s.engine.getTake() == t.get(), "SPEED / WORD: il take che suona è quello regolato");
+                    }
+
+                    // salvare il progetto: la velocità della parola scelta finisce nel take (file .json accanto al wav) e SPEED nel progetto
+                    juce::MemoryBlock mb; s.getStateInformation (mb);
+                    check (std::abs (t->words[1].rate - 1.5f) < 1.0e-3f && t->rated, "salvando il progetto, la velocità della parola scelta viene scritta nel take");
+                    const auto json = t->file.withFileExtension ("json").loadFileAsString();
+                    auto again = juce::JSON::parse (json);
+                    Take::Ptr back = new Take(); back->fromJson (again);
+                    check (back->words.size() == t->words.size() && std::abs (back->words[2].rate - 0.5f) < 1.0e-3f && std::abs (back->words[1].rate - 1.5f) < 1.0e-3f
+                           && std::abs (back->words[0].rate - 1.0f) < 1.0e-6f && back->rated,
+                           "le velocità delle parole restano nel file del take, e si rileggono");
+                    check (stateText (mb).contains ("speed"), "SPEED resta nel progetto di Live");
+                    {
+                        auto q = std::make_unique<TalkProcessor>();
+                        q->setStateInformation (mb.getData(), (int) mb.getSize()); pump (150);
+                        check (std::abs (q->getParam (id::speed) - 0.8f) < 1.0e-3f && q->selWord.load() == -1, "riaprendo il progetto SPEED torna com'era, e nessuna parola è scelta");
+                        auto qt = q->currentTake();
+                        check (qt != nullptr && qt->words.size() == t->words.size() && std::abs (qt->words[2].rate - 0.5f) < 1.0e-3f && qt->rated,
+                               "riaprendo il progetto le parole hanno la velocità che avevano");
+                    }
+
+                    // DRAG TO LIVE: quello che si trascina è quello che si sente (più lungo, e un file diverso da quello senza SPEED)
+                    {
+                        const float modeWas = s.getParam (id::mode); const bool wetWas = s.dragWet;
+                        s.setParam (id::mode, (float) modeOneShot); s.dragWet = false;
+                        juce::String e1, e2;
+                        auto slowFile = s.makeDragFile (e1);
+                        s.resetWordSpeeds(); s.selectWord (-1); s.setParam (id::speed, 1.0f);
+                        auto plainFile = s.makeDragFile (e2);
+                        juce::AudioFormatManager fm; fm.registerBasicFormats();
+                        std::unique_ptr<juce::AudioFormatReader> ra (fm.createReaderFor (slowFile)), rb (fm.createReaderFor (plainFile));
+                        const double la = ra != nullptr ? (double) ra->lengthInSamples / ra->sampleRate : 0.0, lb = rb != nullptr ? (double) rb->lengthInSamples / rb->sampleRate : 0.0;
+                        std::cout << "  DRAG TO LIVE: il take dura " << juce::String (lb, 2) << " s; con SPEED 80% e due parole regolate " << juce::String (la, 2) << " s" << std::endl;
+                        check (slowFile != plainFile && plainFile == t->file && la > lb * 1.15, "DRAG TO LIVE: con SPEED e WORD si trascina la voce com'è adesso, non il file di partenza");
+                        // di nuovo come prima, per le prove che seguono
+                        t->words[2].rate = 0.5f; t->words[1].rate = 1.5f; t->updateRated(); s.setParam (id::speed, 0.8f);
+                        s.setParam (id::mode, modeWas); s.dragWet = wetWas;
+                    }
+
+                    // i tagli rimessi automatici non cancellano le velocità
+                    s.moveCut (0, true, t->words[0].end - 480);
+                    s.restoreCuts();
+                    check (std::abs (t->words[2].rate - 0.5f) < 1.0e-3f, "rimettere i tagli automatici non tocca le velocità delle parole");
+
+                    // cambiare take: WORD si stacca
+                    const int cur = s.selectedTake;
+                    if (s.takes.size() > 1)
+                    {
+                        s.selectTake (cur == 0 ? 1 : 0);
+                        check (s.selWord.load() == -1, "cambiando take nessuna parola resta scelta");
+                        s.selectTake (cur);
+                    }
+                    // tutto com'era, per le prove dopo
+                    s.resetWordSpeeds(); s.selectWord (-1); s.setParam (id::speed, 1.0f);
+                    check (! t->rated && ! s.report().contains ("words with their own speed"), "\"ogni parola alla sua velocità\": tutto torna al 100%");
+                }
+            }
             s.script.useAi = false; s.writeScript();
             check (s.getStatus().contains ("need the AI writer"), "stile rap senza l'AI: il plugin dice che per il rap serve lo scrittore AI");
             check (s.report().contains ("built-in writer (AI was off)") && ! s.report().contains ("FIRST DRAFT"),
@@ -3003,6 +3612,18 @@ int main (int argc, char** argv)
             p.setParam (id::mode, (float) modeSlice); p.setParam (id::unit, 0.0f); p.setParam (id::slicePlay, 2.0f);
             pump (300);
             savePng (*ed, outDir.getChildFile ("ui_slice.png"));
+            // 0.6.3: SPEED e WORD. Una parola scelta e rallentata, tutta la voce un po' più lenta
+            if (auto t = p.currentTake(); t != nullptr && t->words.size() > 4)
+            {
+                p.selectWord (3);
+                p.setParam (id::wordSpeed, 0.6f); p.setParam (id::speed, 0.85f);
+                pump (300);
+                savePng (*ed, outDir.getChildFile ("ui_speed.png"));
+                check (p.commitWordSpeed() && t->rated && std::abs (t->words[3].rate - 0.6f) < 1.0e-3f, "WORD: la velocità girata sul comando viene scritta nella parola scelta");
+                p.resetWordSpeeds(); p.selectWord (-1); p.setParam (id::speed, 1.0f);
+                check (! t->rated && std::abs (p.getParam (id::wordSpeed) - 1.0f) < 1.0e-4f, "WORD: \"ogni parola alla sua velocità\" rimette tutto al 100%");
+                pump (100);
+            }
             p.setParam (id::mode, (float) modeClassic); p.setParam (id::start, 0.12f); p.setParam (id::end, 0.8f);
             p.script.text = "A: [low] What do you call this?\nB: Freedom.\nA: Where did you get it?\nB: It was in the room when I came in.";
             p.voiceB = p.myVoices[1]; p.changed();

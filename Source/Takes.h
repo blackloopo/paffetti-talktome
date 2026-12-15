@@ -25,7 +25,17 @@ struct Word
     bool clauseEnd   = false;        // dopo la parola c'è , ; : —
     juce::String text;
     int line = 0;                    // a quale riga del copione appartiene (0 = la prima riga detta)
+    float rate = 1.0f;               // WORD: a che velocità viene detta (1 = com'è, 0.5 = lunga il doppio, 2 = lunga la metà)
 };
+
+/** I limiti delle velocità: SPEED (tutta la voce) e WORD (una parola). */
+namespace speed
+{
+    constexpr float allMin = 0.5f, allMax = 2.0f, wordMin = 0.25f, wordMax = 4.0f;
+    inline float all (float v) noexcept   { return v > 0.0f ? juce::jlimit (allMin, allMax, v) : 1.0f; }
+    inline float word (float v) noexcept  { return v > 0.0f ? juce::jlimit (wordMin, wordMax, v) : 1.0f; }
+    inline bool on (float v) noexcept     { return std::abs (v - 1.0f) > 0.004f; }
+}
 
 struct Phrase { int firstWord = 0, lastWord = 0; int start = 0, end = 0; };
 
@@ -48,6 +58,8 @@ struct Take : public juce::ReferenceCountedObject
         il take è "misto": le righe segnate seguono STRETCH e TUNE, le altre restano parlate, al naturale. */
     std::vector<unsigned char> lineSung;
     bool adlib = false;                   // take di esclamazioni (AD-LIB), da suonare da C5 in su
+    bool rated = false;                   // almeno una parola ha una velocità sua (WORD): da aggiornare con updateRated()
+    void updateRated() noexcept           { bool r = false; for (auto& w : words) r = r || speed::on (w.rate); rated = r; }
 
     bool mixed() const noexcept           { for (auto s : lineSung) if (s != 0) return true; return false; }
     /** In un take misto: questa parola sta su una riga detta (non cantata)? */

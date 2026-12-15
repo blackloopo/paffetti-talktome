@@ -165,6 +165,17 @@ public:
     /** Rimette i tagli automatici del take corrente. */
     void restoreCuts();
     void saveTakeMap();
+    //---- SPEED / WORD: la velocità di ogni parola (vedi PluginProcessor.cpp)
+    std::atomic<int> selWord { -1 };      // la parola scelta nel take corrente (-1 = nessuna): è quella che gira WORD
+    /** Sceglie una parola del take corrente (-1 = nessuna): WORD si mette sul suo valore. */
+    void selectWord (int index);
+    /** Scrive nel take quello che dice WORD per la parola scelta. true = è cambiato qualcosa. */
+    bool commitWordSpeed();
+    /** La velocità di una parola com'è adesso (quella scelta: il comando; le altre: quella scritta). */
+    float wordSpeedOf (int index) const;
+    void saveTakeRates();
+    /** Tutte le parole del take corrente tornano alla loro velocità. */
+    void resetWordSpeeds();
     void selectTake (int index);
     void deleteTake (int index);
     void importTake (const juce::File& wav);

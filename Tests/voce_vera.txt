@@ -1,0 +1,4 @@
+voce_vera.wav
+Una voce vera per misurare lo stretch (SPEED / WORD): "in being comparatively modern."
+Dal LJ Speech Dataset (Keith Ito, Linda Johnson), frase LJ001-0002. Il dataset è di dominio pubblico.
+https://keithito.com/LJ-Speech-Dataset/

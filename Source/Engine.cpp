@@ -23,10 +23,64 @@ void Engine::reset()
 }
 
 //======================================================================================
+bool Engine::rateOn (const PlaySettings& ps, const Take* t) const noexcept
+{
+    if (t == nullptr) return false;
+    return speed::on (ps.speed) || t->rated || (t == takePtr.load() && ps.selWord >= 0 && speed::on (ps.wordSpeed));
+}
+
+float Engine::wordRate (const Take* t, int w, const PlaySettings& ps) const noexcept
+{
+    if (w < 0 || w >= (int) t->words.size()) return 1.0f;
+    if (w == ps.selWord && t == takePtr.load()) return speed::word (ps.wordSpeed);        // la parola scelta: vale il comando, subito
+    return speed::word (t->words[(size_t) w].rate);
+}
+
 bool Engine::singOn (const PlaySettings& ps, const Take* t) const noexcept
 {
-    return (ps.stretch || ps.tune || std::abs (ps.formant) > 0.02f || (ps.melody && ps.mode == modeFlow && scorePtr.load() != nullptr)) && ! ps.reverse
-           && t != nullptr && t->pitch != nullptr && t->pitch->marks.size() > 4;
+    return (ps.stretch || ps.tune || std::abs (ps.formant) > 0.02f || (ps.melody && ps.mode == modeFlow && scorePtr.load() != nullptr) || rateOn (ps, t))
+           && ! ps.reverse && t != nullptr && t->pitch != nullptr && t->pitch->marks.size() > 4;
+}
+
+//======================================================================================
+// SPEED e WORD: la voce parla più piano o più in fretta senza cambiare nota. Ogni parola ha la sua durata
+// (naturale / (SPEED x la sua velocità)), e dentro la parola il tempo in più o in meno se lo prendono i punti
+// "elastici": le vocali ferme tutto, i passaggi e i soffi poco, i colpi niente (vedi PitchMap::stretchPlan).
+// Le pause fra una parola e l'altra seguono SPEED.
+//======================================================================================
+void Engine::planSegment (Voice& v)
+{
+    const Take* t = v.take;
+    const auto& W = t->words;
+    const int nW = (int) W.size(), s = (int) v.src;
+    const double sp = (double) speed::all (rps.speed);
+    v.segSpeed = rps.speed;
+    v.amount = 0.0f; v.uniform = 0.0f;
+    if (nW == 0)
+    {
+        // un take senza parole (un file trascinato dentro): tutto come una parola sola
+        v.segA = 0; v.segB = t->length() + 1; v.segGap = false; v.segRate = 1.0f; v.segL = (float) (1.0 / sp);
+        v.pm->stretchPlan (0, t->length(), 1.0 / sp, v.amount, v.uniform);
+        return;
+    }
+    while (v.word < nW && W[(size_t) v.word].end <= s) ++v.word;
+    if (v.word < nW && s >= W[(size_t) v.word].start)
+    {
+        const auto& w = W[(size_t) v.word];
+        const float r = wordRate (t, v.word, rps);
+        const double L = 1.0 / (sp * (double) r);
+        v.segA = w.start; v.segB = w.end; v.segGap = false; v.segRate = r; v.segL = (float) L;
+        // (se la voce è entrata a metà parola, o in FLOW dove l'attacco prima dell'appoggio resta com'è, il conto si fa
+        //  da lì: così la parte che si allunga dura esattamente quanto deve)
+        const int from = juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), v.stretchFrom);
+        v.pm->stretchPlan (from, w.end, L, v.amount, v.uniform);
+    }
+    else
+    {
+        v.segA = v.word > 0 ? W[(size_t) (v.word - 1)].end : 0;
+        v.segB = v.word < nW ? W[(size_t) v.word].start : t->length() + 1;
+        v.segGap = true; v.segRate = 1.0f; v.segL = (float) (1.0 / sp);
+    }
 }
 
 int Engine::singLatency (const Take* t) const noexcept
@@ -83,6 +137,7 @@ Engine::Voice* Engine::startVoice (const Take* t, int kind, int note, int rStart
             v->stretchV = plan->sv; v->stretchU = plan->su; v->stretchFrom = plan->from;
             v->liveNote = plan->liveNote; v->singNote = plan->note; v->noteSemis = plan->noteSemis; v->melody = plan->melody;
         }
+        v->autoRate = plan == nullptr || plan->autoRate;      // senza uno spazio preciso da riempire, la durata la danno SPEED e WORD
         v->rng = 22695477u * (juce::uint32) v->age + 1u;
         if (ps.human > 0.001f)
         {
@@ -146,15 +201,57 @@ void Engine::addHarmonies (Voice* mainVoice, const PlaySettings& ps)
 // delle corde vocali; rimettendole più vicine o più lontane cambia la nota ma non il timbro; ripetendole o
 // saltandole cambia la durata ma non la nota.
 //======================================================================================
+static inline float hermite (const float* d, int n, double pos) noexcept
+{
+    const int i = (int) pos;
+    const float f = (float) (pos - (double) i);
+    const float xm1 = d[i > 0 ? i - 1 : 0];
+    const float x0  = d[i];
+    const float x1  = d[i + 1 < n ? i + 1 : n - 1];
+    const float x2  = d[i + 2 < n ? i + 2 : n - 1];
+    const float c = (x1 - xm1) * 0.5f;
+    const float v = x0 - x1;
+    const float w = c + v;
+    const float a = w + v + (x2 - x0) * 0.5f;
+    const float b = w + a;
+    return (((a * f) - b) * f + c) * f + x0;
+}
+
+void Engine::addWindow (Voice& v, float* ring, double centre, double step, double hl, double hr, float gain, bool loose, bool backwards) const
+{
+    // una finestra a campana attorno a centre: sale in hl campioni d'uscita e scende in hr (di norma uguali).
+    // loose = finestra a potenza costante (per pezzetti che non sono uno il seguito dell'altro).
+    const Take* t = v.take;
+    const int n = t->length();
+    const float* d = t->audio.getReadPointer (0);
+    hl = juce::jmin (hl, (double) v.latency); hr = juce::jmin (hr, (double) (ringSize - v.latency - 2));
+    const int a = (int) hl, b = (int) hr;
+    if (a < 2 || b < 2) return;
+    const double invL = juce::MathConstants<double>::pi / hl, invR = juce::MathConstants<double>::pi / hr;
+    const double dir = backwards ? -1.0 : 1.0;
+    // quando il passo è di un campione esatto (il caso normale: take e progetto a 48 kHz, TIMBRE a zero) si legge sui
+    // campioni veri, senza ricalcolarli: ricalcolare ogni volta in un punto diverso smorzerebbe gli acuti a caso
+    const bool whole = std::abs (step - 1.0) < 1.0e-9;
+    if (whole) centre = std::round (centre);
+    for (int i = -a; i < b; ++i)
+    {
+        const double sp = centre + dir * (double) i * step;
+        if (sp < 0.0 || sp >= (double) (n - 1)) continue;
+        const float smp = whole ? d[(int) sp] : hermite (d, n, sp);
+        const double ph = (double) i * (i < 0 ? invL : invR);
+        const float w = loose ? (float) std::cos (0.5 * ph) : 0.5f + 0.5f * (float) std::cos (ph);
+        ring[(v.ringPos + v.latency + i) & ringMask] += w * gain * smp;
+    }
+}
+
 void Engine::emitGrain (Voice& v, float* ring)
 {
     const auto& pm = *v.pm;
     const Take* t = v.take;
-    const int n = t->length();
-    const float* d = t->audio.getReadPointer (0);
     const double ratio = t->sampleRate / sr;                 // campioni del take per campione d'uscita
     const auto& M = pm.marks;
     const int last = (int) M.size() - 1;
+    const bool prevVoiced = v.wasVoiced;                     // la finestra di prima era di voce?
 
     while (v.mark < last && (double) M[(size_t) (v.mark + 1)].pos <= v.src) ++v.mark;
     int k = v.mark;
@@ -168,7 +265,18 @@ void Engine::emitGrain (Voice& v, float* ring)
         v.wasVoiced = true;
         if (ahead > 1.0)
         {
-            v.untilGrain += ahead / ratio;
+            // Il ponte: un ultimo pezzetto di quello che c'è prima della voce, che scende esattamente mentre sale il
+            // primo periodo. Senza, fra l'ultimo soffio e la prima vibrazione restava un buco di qualche millisecondo,
+            // proprio sull'attacco della vocale.
+            const double aheadOut = ahead / ratio;
+            if (! plainStretch && aheadOut >= 8.0)
+            {
+                const double hu = juce::jmax (8.0, (double) M[(size_t) v.mark].period) / ratio;      // la mezza finestra dei soffi
+                addWindow (v, ring, v.src, ratio, hu, aheadOut, 1.0f, false, false);
+                v.leftHalf = aheadOut;
+            }
+            v.untilGrain += aheadOut;
+            v.gapOut = aheadOut;
             v.src = (double) M[(size_t) k].pos;
             v.mark = k;
             return;
@@ -177,9 +285,32 @@ void Engine::emitGrain (Voice& v, float* ring)
     v.wasVoiced = M[(size_t) k].voiced;
     const float hum = juce::jlimit (0.0f, 1.0f, rps.human);
     auto rnd = [&v] { v.rng = v.rng * 1664525u + 1013904223u; return (float) (v.rng >> 8) / 16777216.0f; };
+
+    // quanto va allungato (> 1) o stretto (< 1) il punto in cui si sta leggendo
+    const auto& own = M[(size_t) v.mark];                    // il segno a cui quel punto appartiene
+    double local = 1.0;
+    if (v.autoRate)
+    {
+        // SPEED e WORD: i numeri valgono per una parola (o una pausa) alla volta, e seguono i comandi mentre si girano
+        if (v.src >= (double) v.segB || v.src < (double) v.segA || std::abs (v.segSpeed - rps.speed) > 1.0e-6f
+            || (! v.segGap && ! t->words.empty() && std::abs (v.segRate - wordRate (t, v.word, rps)) > 1.0e-6f))
+            planSegment (v);
+        if (v.src >= (double) v.stretchFrom)
+        {
+            if (v.segGap || plainStretch) local = (double) v.segL;
+            else
+            {
+                const double e = (double) own.e * (1.0 / 255.0);
+                local = 1.0 + (double) v.amount * (e + (1.0 - e) * (double) v.uniform);
+            }
+        }
+    }
+    else if (v.src >= (double) v.stretchFrom) local = (double) (M[(size_t) k].voiced ? v.stretchV : v.stretchU);
+    local = juce::jlimit (0.2, 16.0, local);
+
     // HUMAN: una vocale allungata molto ripete lo stesso periodo più volte di fila, e si sente (un ronzio fermo).
     // Ogni tanto si prende il periodo accanto: una voce vera non fa mai due vibrazioni identiche
-    if (hum > 0.0f && ! v.say && M[(size_t) k].voiced && v.src >= (double) v.stretchFrom && v.stretchV > 1.3f)
+    if (hum > 0.0f && ! v.say && M[(size_t) k].voiced && v.src >= (double) v.stretchFrom && local > 1.3)
     {
         const float r = rnd();
         if (r < 0.30f * hum)
@@ -188,6 +319,27 @@ void Engine::emitGrain (Voice& v, float* ring)
             if (alt > 0 && alt < last && M[(size_t) alt].voiced) k = alt;
         }
     }
+    // Allungare una vocale vuol dire usare più volte gli stessi periodi. Lo stesso periodo due volte di fila ripete
+    // anche il soffio che c'è dentro la voce, e un soffio ripetuto uguale diventa una nota: è il suono "metallico".
+    // Quindi mai lo stesso due volte di fila: al suo posto uno dei vicini, a caso (e non quello di due giri prima,
+    // che darebbe un va e vieni: un'ottava sotto che ronza). Sono periodi veri, con le piccole differenze vere.
+    // Vale solo dove la vocale è ferma (lì i vicini sono uguali per forza e per forma): in un attacco o in una coda
+    // il vicino è più forte o più piano, e scambiarli farebbe tremare il volume.
+    enum { steady = 200 };
+    if (! plainStretch && local > 1.02 && M[(size_t) k].voiced && M[(size_t) k].e >= steady && v.src >= (double) v.stretchFrom
+        && (k == v.lastK || (local > 1.5 && k == v.prevK)))
+    {
+        int cand[4]; int nc = 0;
+        const int reach = local > 2.2 ? 2 : 1;
+        for (int dist = 1; dist <= reach; ++dist)
+            for (int sgn : { 1, -1 })
+            {
+                const int c = k + sgn * dist;
+                if (c > 0 && c < last && M[(size_t) c].voiced && M[(size_t) c].e >= steady && c != v.lastK && c != v.prevK) cand[nc++] = c;
+            }
+        if (nc > 0) k = cand[juce::jmin (nc - 1, (int) (rnd() * (float) nc))];
+    }
+    v.prevK = v.lastK; v.lastK = k;
     const auto& m = M[(size_t) k];
     const double ta = juce::jmax (8.0, (double) m.period);
     // il periodo "vero" in questo punto: la distanza dal colpo successivo (con le sue piccole irregolarità naturali)
@@ -200,7 +352,7 @@ void Engine::emitGrain (Voice& v, float* ring)
     const double form = std::pow (2.0, (double) rps.formant / 12.0);
     const double step = ratio * form;                        // passo di lettura dentro il periodo (sposta il timbro)
     double half = juce::jmin ((double) v.latency, ta / step);  // metà finestra, in campioni d'uscita
-    const double local = v.src < (double) v.stretchFrom ? 1.0 : (double) (m.voiced ? v.stretchV : v.stretchU);
+    bool loose = false, backwards = false;                   // soffio "slegato": vedi sotto
 
     double centre = (double) m.pos, tsOut = nat / ratio;
     float gain = 1.0f;
@@ -288,30 +440,46 @@ void Engine::emitGrain (Voice& v, float* ring)
     }
     else
     {
-        // senza voce (s, f, respiri) non c'è una nota: si legge dove si è arrivati; se si sta allungando, ogni finestra
-        // viene presa un po' più in qua o in là, così il soffio non diventa un ronzio
+        // senza voce (s, f, respiri) non c'è una nota: si legge dove si è arrivati
         centre = v.src;
-        if (local > 1.05)
+        if (plainStretch)
         {
-            v.rng = v.rng * 1664525u + 1013904223u;
-            centre += ((double) (v.rng >> 8) / 16777216.0 - 0.5) * ta;
+            if (local > 1.05) centre += ((double) rnd() - 0.5) * ta;
+        }
+        else if (own.cls != clsHit && (local > 1.05 || local < 0.9))
+        {
+            // Un soffio allungato o stretto è fatto di pezzetti che non sono più uno il seguito dell'altro. Sommati
+            // con la finestra solita il volume ballerebbe a ogni pezzetto (188 volte al secondo: un ronzio dentro la
+            // "s"), e due pezzetti presi quasi nello stesso punto farebbero un filtro a pettine (suono metallico).
+            // Quindi: finestra a potenza costante; e, allungando, ogni pezzetto preso un po' più in qua o in là e
+            // letto una volta in avanti e una all'indietro (un soffio letto al contrario è lo stesso soffio).
+            loose = true;
+            if (local > 1.05)
+            {
+                // accanto a un colpo o alla voce ci si sposta poco: quelli devono restare dove sono
+                const bool edge = (v.mark > 0 && (M[(size_t) (v.mark - 1)].voiced || M[(size_t) (v.mark - 1)].cls == clsHit))
+                                  || (v.mark < last && (M[(size_t) (v.mark + 1)].voiced || M[(size_t) (v.mark + 1)].cls == clsHit));
+                centre += ((double) rnd() - 0.5) * ta * (edge ? 0.5 : 2.0);
+                backwards = ! edge && (v.grainNo & 1u) != 0;
+            }
         }
     }
 
-    const int h = (int) half;
-    if (h >= 2)
+    // la finestra sale e scende nello stesso tempo, tranne ai confini: dopo un ponte sale nel tempo del ponte, e il
+    // primo soffio dopo la voce sale nel tempo in cui scende l'ultimo periodo (così la somma resta piena)
+    double hl = half;
+    if (! plainStretch)
     {
-        const double inv = juce::MathConstants<double>::pi / half;
-        for (int i = -h; i < h; ++i)
-        {
-            const double sp = centre + (double) i * step;
-            if (sp < 0.0 || sp >= (double) (n - 1)) continue;
-            const int i0 = (int) sp; const float fr = (float) (sp - (double) i0);
-            const float smp = d[i0] + (d[i0 + 1] - d[i0]) * fr;
-            const float w = 0.5f + 0.5f * (float) std::cos ((double) i * inv);
-            ring[(v.ringPos + v.latency + i) & ringMask] += w * gain * smp;
-        }
+        if (m.voiced && v.leftHalf > 1.0) hl = juce::jmin (half, v.leftHalf);
+        else if (! m.voiced && ! loose && prevVoiced && v.gapOut > 1.0) hl = juce::jlimit (0.5 * half, 2.0 * half, v.gapOut);
     }
+    v.leftHalf = 0.0;
+    addWindow (v, ring, centre, step, hl, half, gain, loose, backwards);
+    ++v.grainNo;
+    // i pezzetti di un soffio slegato non arrivano a passo fisso: quello che resta della loro cadenza si sparge e non
+    // fa più una nota
+    if (loose) tsOut *= 0.8 + 0.4 * (double) rnd();
+    v.gapOut = tsOut;
     v.untilGrain += tsOut;
     v.src += tsOut * ratio / juce::jmax (0.2, local);
 }
@@ -361,22 +529,6 @@ void Engine::releaseVoices (int kind, int note, float releaseMs)
             v.relInc = juce::jmax (v.relInc, inc);
             if (releaseMs <= 10.0f) v.relInc = inc;
         }
-}
-
-static inline float hermite (const float* d, int n, double pos) noexcept
-{
-    const int i = (int) pos;
-    const float f = (float) (pos - (double) i);
-    const float xm1 = d[i > 0 ? i - 1 : 0];
-    const float x0  = d[i];
-    const float x1  = d[i + 1 < n ? i + 1 : n - 1];
-    const float x2  = d[i + 2 < n ? i + 2 : n - 1];
-    const float c = (x1 - xm1) * 0.5f;
-    const float v = x0 - x1;
-    const float w = c + v;
-    const float a = w + v + (x2 - x0) * 0.5f;
-    const float b = w + a;
-    return (((a * f) - b) * f + c) * f + x0;
 }
 
 void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
@@ -469,6 +621,54 @@ void Engine::buildUnits (const Take* t, const PlaySettings& ps)
         auto& u = units[unitCount++];
         u.start = 0; u.end = t->length(); u.anchor = 0; u.sentenceEnd = true; u.tSec = 0; u.offStep = 0; u.say = false;
         u.line = 0; u.lineEnd = true; u.fit = 0.0f; u.resid = 0.0f;
+    }
+
+    // SPEED e WORD: i tempi di ogni unità "come li dice adesso". Chi mette le parole sul beat (le NATURAL, RAP BARS,
+    // WHOLE WORDS) ragiona su questi, come se il take fosse stato registrato a quella velocità.
+    unitsWarped = rateOn (ps, t) && singOn (ps, t);
+    if (! unitsWarped)
+    {
+        for (int k = 0; k < unitCount; ++k)
+        {
+            auto& u = units[k];
+            u.sSec = (double) u.start / t->sampleRate; u.dSec = (double) (u.end - u.anchor) / t->sampleRate; u.L = 1.0f;
+        }
+    }
+    else
+    {
+        const double tsr = t->sampleRate, sp = (double) speed::all (ps.speed);
+        const auto& W = t->words;
+        const int nW = (int) W.size();
+        int w = 0, pos = 0; double acc = 0.0;                 // acc = secondi (con le velocità delle parole) per arrivare a pos
+        auto at = [&] (int smp) -> double
+        {
+            if (smp < pos) { w = 0; pos = 0; acc = 0.0; }
+            while (w < nW && W[(size_t) w].end <= smp)
+            {
+                const int a = juce::jmax (pos, W[(size_t) w].start);
+                acc += (double) juce::jmax (0, a - pos) / tsr;                                     // la pausa prima della parola
+                if (W[(size_t) w].end > a) acc += (double) (W[(size_t) w].end - a) / tsr / (double) wordRate (t, w, ps);
+                pos = juce::jmax (pos, W[(size_t) w].end);
+                ++w;
+            }
+            double r = acc;
+            if (w < nW && smp > W[(size_t) w].start)
+            {
+                const int a = juce::jmax (pos, W[(size_t) w].start);
+                r += (double) juce::jmax (0, a - pos) / tsr + (double) juce::jmax (0, smp - a) / tsr / (double) wordRate (t, w, ps);
+            }
+            else r += (double) juce::jmax (0, smp - pos) / tsr;
+            return r / sp;
+        };
+        for (int k = 0; k < unitCount; ++k)
+        {
+            auto& u = units[k];
+            u.sSec = at (u.start);
+            u.tSec = at (u.anchor);
+            u.dSec = juce::jmax (0.0, at (u.end) - u.tSec);
+            const double nat = (double) (u.end - u.anchor) / tsr;
+            u.L = (float) (nat > 1.0e-6 ? u.dSec / nat : 1.0 / sp);
+        }
     }
 
     // dove finisce ogni riga del copione. Un take che non sa le sue righe (fatto prima della 0.5.0, o importato):
@@ -688,7 +888,7 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
             for (int k = 0; k < unitCount; ++k) { units[k].offStep -= d; if (units[k].lineEnd) break; }
         }
         // dove comincia la griglia della frase: sul passo più vicino alla nota. Se i passi sono più larghi di un
-        // sedicesimo (NATURAL 1/8, SPEED 1/2x) vale il sedicesimo più vicino: chi suona in levare resta in levare.
+        // sedicesimo (NATURAL 1/8, TIME 1/2x) vale il sedicesimo più vicino: chi suona in levare resta in levare.
         const bool fine = clock.stepBeats <= 0.25 + 1.0e-9 || pat.stepsPerBar % 3 == 0;
         juce::int64 s0 = nearestStep (now);
         if (! fine)
@@ -793,6 +993,7 @@ void Engine::flowTriggerScore (const Take* t, const PlaySettings& ps, const Tran
     const double noteBeats = juce::jmax (0.05, e.len * gate - juce::jmax (0.0, anchorBeat - land));
     const double target = noteBeats * 60.0 / juce::jmax (20.0, tr.bpm);
     SingPlan plan; plan.from = anchor; plan.liveNote = true; plan.melody = true; plan.note = flow.note >= 0 ? flow.note : 60;
+    plan.autoRate = false;                                           // la durata la dà la nota, non SPEED
     double vSec = 0, uSec = 0;
     t->pitch->voicedUnvoiced (anchor, u.end, t->sampleRate, vSec, uSec);
     const double wordSec = vSec + uSec;
@@ -832,8 +1033,9 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
     const double pitchRate = sing ? 1.0 : std::pow (2.0, semis / 12.0);          // in SING la nota non cambia la velocità
     const double latBeats = sing ? (double) singLatency (t) * beatsPerSample : 0.0;
     const int anchor = ps.reverse ? u.start : u.anchor;
-    // con STRETCH una parola si può stringere fino a metà: conta così per "WHOLE WORDS"
-    const double durBeats = (double) (u.end - anchor) / t->sampleRate / pitchRate * tr.bpm / 60.0 * (sing && ps.stretch ? 0.55 : 1.0);
+    // con STRETCH una parola si può stringere fino a metà: conta così per "WHOLE WORDS". La durata è quella che la
+    // parola ha adesso (SPEED, WORD): una parola rallentata occupa più passi
+    const double durBeats = (ps.reverse ? (double) (u.end - anchor) / t->sampleRate : u.dSec) / pitchRate * tr.bpm / 60.0 * (sing && ps.stretch ? 0.55 : 1.0);
     const double bar = juce::jmax (1.0, tr.barBeats);
 
     bool ended = false, accent = true, nextAccent = false, muted = false;
@@ -944,24 +1146,29 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
         // SING: quanto deve durare la parola (dall'appoggio in poi) per arrivare giusta all'attacco della prossima
         SingPlan plan;
         plan.from = anchor; plan.liveNote = true; plan.note = flow.note >= 0 ? flow.note : 60;
+        // Senza STRETCH la parola dura quanto vogliono SPEED e WORD (plan.autoRate). Con STRETCH deve riempire uno
+        // spazio preciso, e SPEED / WORD contano per quanto è lunga "di suo" (wordNow), cioè per dove cade sulla griglia.
         // (l'ultima parola del testo di norma resta com'è; in RAP BARS va al passo della sua riga, come le altre)
         if (ps.stretch && ! u.say && (! ended || u.fit > 0.0f))
         {
+            plan.autoRate = false;
             double vSec = 0, uSec = 0;
             t->pitch->voicedUnvoiced (anchor, u.end, t->sampleRate, vSec, uSec);
             const double wordSec = vSec + uSec;
+            const double wordNow = unitsWarped ? wordSec * (double) u.L : wordSec;        // com'è lunga con SPEED e WORD
             double target;
-            if (ended) target = wordSec * (double) u.fit;
+            if (ended) target = wordNow * (double) u.fit;
             else if (flow.natural)
             {
                 // il fraseggio resta quello del parlato: la parola cresce o cala quanto lo spazio fino alla successiva
                 const double gapSec = juce::jmax (0.02, (nextLand - (preNext - latBeats)) - anchorBeat) * 60.0 / juce::jmax (20.0, tr.bpm);
                 const auto& nx = units[nextIdx];
-                const double natGap = nextIdx == flow.next + 1 && nx.start > anchor ? (double) (nx.start - anchor) / t->sampleRate : wordSec;
-                target = wordSec * gapSec / juce::jmax (0.02, natGap);
+                const bool follows = nextIdx == flow.next + 1 && nx.start > anchor;
+                const double natGap = ! follows ? wordNow : (unitsWarped ? nx.sSec - u.tSec : (double) (nx.start - anchor) / t->sampleRate);
+                target = wordNow * gapSec / juce::jmax (0.02, natGap);
                 // RAP BARS: la parola che chiude la riga va al passo della sua riga (la pausa che nel parlato la separa
                 // dalla riga dopo non conta), e comunque non oltre l'attacco della riga dopo
-                if (u.fit > 0.0f && u.lineEnd) target = juce::jmin (wordSec * (double) u.fit, gapSec);
+                if (u.fit > 0.0f && u.lineEnd) target = juce::jmin (wordNow * (double) u.fit, gapSec);
             }
             else
             {
@@ -1072,6 +1279,7 @@ void Engine::noteOn (int note, float vel, const Take* t, const PlaySettings& ps,
             if (ps.slicePlay == 2) b = t->length();                 // THRU: da qui in avanti, finché si tiene il tasto
             SingPlan plan; plan.from = a; plan.note = -1;           // in SLICE il tasto sceglie la fetta, non la nota
             startVoice (t, kKey, note, a, b, ps.pitch, gain, ps, -1, -1, &plan);
+            if (! bySyll && ! byPhrase) { sliceHit.store (idx); sliceSeq.fetch_add (1); }      // la parola suonata: è quella che gira WORD
             break;
         }
 

@@ -44,6 +44,149 @@ void PitchMap::voicedUnvoiced (int from, int to, double sr, double& v, double& u
     }
 }
 
+void PitchMap::stretchPlan (int from, int to, double length, float& amount, float& uniform) const noexcept
+{
+    amount = 0.0f; uniform = 0.0f;
+    if (std::abs (length - 1.0) < 0.004 || to <= from || marks.empty()) return;
+    const int last = (int) marks.size() - 1;
+    double D = 0.0, DE = 0.0;                             // campioni in tutto, e campioni "elastici"
+    for (int k = juce::jmax (0, markIndexAt (from)); k <= last && marks[(size_t) k].pos < to; ++k)
+    {
+        const auto& m = marks[(size_t) k];
+        const int a = juce::jmax (from, m.pos), b = juce::jmin (to, k < last ? marks[(size_t) (k + 1)].pos : m.pos + (int) m.period);
+        if (b <= a) continue;
+        D += (double) (b - a);
+        DE += (double) (b - a) * (double) m.e * (1.0 / 255.0);
+    }
+    if (D <= 0.0) return;
+    const double want = (length - 1.0) * D;               // campioni da aggiungere (o da togliere)
+    const double cap = length > 1.0 ? 7.0 : -0.65;        // un punto del tutto elastico: al più 8 volte più lungo, o al 35%
+    if (DE > 1.0e-6 && std::abs (want / DE) <= std::abs (cap)) { amount = (float) (want / DE); return; }
+    if (D - DE > 1.0e-6)
+    {
+        // i punti elastici non bastano: cedono anche gli altri, solo quanto serve
+        const double u = (want / cap - DE) / (D - DE);
+        if (u <= 1.0) { amount = (float) cap; uniform = (float) juce::jlimit (0.0, 1.0, u); return; }
+    }
+    amount = (float) juce::jlimit (-0.8, 15.0, length - 1.0); uniform = 1.0f;       // tutto alla stessa velocità
+}
+
+/** Dice che cosa c'è in ogni punto del take (voce, soffio, silenzio, colpo) e quanto quel punto è elastico. */
+static void classifyMarks (PitchMap& pm, const float* x, int n, double sr)
+{
+    auto& M = pm.marks;
+    const int count = (int) M.size();
+    if (count == 0 || n < 64) return;
+
+    // il profilo del suono: valore efficace su finestre di 2.7 ms, una ogni 1.3 ms
+    const int hopE = juce::jmax (16, (int) std::lround (sr * 0.00133)), winE = 2 * hopE;
+    const int ne = n / hopE + 1;
+    std::vector<float> env ((size_t) ne, 0.0f);
+    float peak = 0.0f;
+    for (int j = 0; j < ne; ++j)
+    {
+        const int a = j * hopE, b = juce::jmin (n, a + winE);
+        double e = 0;
+        for (int i = a; i < b; ++i) e += (double) x[i] * x[i];
+        env[(size_t) j] = b > a ? (float) std::sqrt (e / (double) (b - a)) : 0.0f;
+        peak = juce::jmax (peak, env[(size_t) j]);
+    }
+    const float floorLevel = juce::jmax (1.0e-6f, peak * 0.004f);              // 48 dB sotto il punto più forte
+    auto maxIn = [&] (int a, int b)
+    {
+        float m = 0.0f;
+        for (int j = juce::jmax (0, a) / hopE; j <= juce::jmin (ne - 1, juce::jmax (0, b - 1) / hopE); ++j) m = juce::jmax (m, env[(size_t) j]);
+        return m;
+    };
+    auto meanIn = [&] (int a, int b)
+    {
+        if (b <= 0) return 0.0f;
+        double sum = 0; int c = 0;
+        for (int j = juce::jmax (0, a) / hopE; j <= juce::jmin (ne - 1, juce::jmax (0, b - 1) / hopE); ++j) { sum += env[(size_t) j]; ++c; }
+        return c > 0 ? (float) (sum / c) : 0.0f;
+    };
+    auto quietAt = [&] (int pos)
+    {
+        const int f = (pos + pm.hop / 2) / pm.hop;
+        return f >= 0 && f < (int) pm.quiet.size() && pm.quiet[(size_t) f] != 0;
+    };
+
+    // 1) le classi di base
+    for (auto& m : M)
+    {
+        m.cls = m.voiced ? clsVoiced : (quietAt (m.pos) ? clsQuiet : clsNoise);
+        m.e = (unsigned char) (m.voiced ? 255 : (m.cls == clsQuiet ? 77 : 102));
+    }
+
+    // 2) i colpi nei tratti senza voce: il suono sale di scatto (oltre il triplo di quello dei 25 ms prima).
+    //    Restano com'erano il punto prima, quello del colpo e i due dopo: una ventina di millisecondi.
+    const int pre0 = (int) (0.030 * sr), pre1 = (int) (0.005 * sr);
+    for (int k = 0; k < count; ++k)
+    {
+        if (M[(size_t) k].voiced) continue;
+        const int p = M[(size_t) k].pos, q = k + 1 < count ? M[(size_t) (k + 1)].pos : p + (int) M[(size_t) k].period;
+        const float cur = maxIn (p, q);
+        if (cur < 4.0f * floorLevel) continue;
+        const float before = juce::jmax (floorLevel, meanIn (p - pre0, p - pre1));
+        if (cur > 3.2f * before)
+            for (int j = k - 1; j <= k + 2; ++j)
+                if (j >= 0 && j < count && ! M[(size_t) j].voiced) { M[(size_t) j].cls = clsHit; M[(size_t) j].e = 0; }
+    }
+
+    // 3) la voce: ferma, o in movimento da un suono all'altro? Ogni periodo si confronta con quello dopo, sotto i
+    //    2.5 kHz (conta la forma della bocca, non il soffio che c'è sopra). Uguali = vocale ferma.
+    std::vector<float> lp ((size_t) n);
+    {
+        const double a = 1.0 - std::exp (-juce::MathConstants<double>::twoPi * 2500.0 / sr);
+        double y1 = 0, y2 = 0;
+        for (int i = 0; i < n; ++i) { y1 += a * ((double) x[i] - y1); y2 += a * (y1 - y2); lp[(size_t) i] = (float) y2; }
+    }
+    std::vector<float> sim ((size_t) count, 1.0f);
+    for (int k = 0; k + 1 < count; ++k)
+    {
+        if (! (M[(size_t) k].voiced && M[(size_t) (k + 1)].voiced)) continue;
+        const int P = M[(size_t) (k + 1)].pos - M[(size_t) k].pos;
+        if (P < 8 || P > (int) (sr / 40.0)) continue;
+        const int a = M[(size_t) k].pos - P / 2, b = M[(size_t) (k + 1)].pos - P / 2;
+        if (a < 0 || b + P > n) continue;
+        double ab = 0, aa = 0, bb = 0;
+        for (int i = 0; i < P; ++i) { const double u = lp[(size_t) (a + i)], w = lp[(size_t) (b + i)]; ab += u * w; aa += u * u; bb += w * w; }
+        float sv = (aa > 1.0e-12 && bb > 1.0e-12) ? (float) (ab / std::sqrt (aa * bb)) : 0.0f;
+        const double lev = aa > 1.0e-12 ? std::sqrt (bb / aa) : 1.0;
+        if (lev > 1.4 || lev < 0.71) sv = juce::jmin (sv, 0.84f);              // cambia molto di forza: sta attaccando o chiudendo
+        sim[(size_t) k] = sv;
+    }
+    std::vector<unsigned char> el ((size_t) count, 0);
+    for (int k = 0; k < count; ++k)
+    {
+        if (! M[(size_t) k].voiced) continue;
+        const float sv = juce::jmin (sim[(size_t) k], k > 0 && M[(size_t) (k - 1)].voiced ? sim[(size_t) (k - 1)] : 1.0f);
+        el[(size_t) k] = (unsigned char) (sv >= 0.93f ? 255 : (sv <= 0.80f ? 90 : 90 + (int) std::lround ((sv - 0.80f) / 0.13f * 165.0f)));
+    }
+    for (int k = 0; k < count;)
+    {
+        if (! M[(size_t) k].voiced) { ++k; continue; }
+        int b = k; while (b + 1 < count && M[(size_t) (b + 1)].voiced) ++b;        // un tratto con voce: da k a b
+        // un punto isolato non fa storia: vale quello di mezzo fra lui e i due vicini
+        for (int j = k; j <= b; ++j)
+        {
+            const unsigned char p = el[(size_t) juce::jmax (k, j - 1)], c = el[(size_t) j], q = el[(size_t) juce::jmin (b, j + 1)];
+            M[(size_t) j].e = juce::jmax (juce::jmin (p, c), juce::jmin (juce::jmax (p, c), q));
+        }
+        const int len = b - k + 1;
+        // l'attacco dopo un silenzio o un colpo resta com'è (due periodi); gli altri bordi si muovono poco
+        const bool fromNothing = k == 0 || M[(size_t) (k - 1)].cls == clsQuiet || M[(size_t) (k - 1)].cls == clsHit;
+        for (int j = 0; j < juce::jmin (2, len / 3); ++j)
+        {
+            auto& m = M[(size_t) (k + j)];
+            if (fromNothing) { m.cls = clsHit; m.e = 0; } else m.e = juce::jmin (m.e, (unsigned char) 128);
+            auto& z = M[(size_t) (b - j)];
+            z.e = juce::jmin (z.e, (unsigned char) 128);
+        }
+        k = b + 1;
+    }
+}
+
 //======================================================================================
 // L'ALTEZZA DELLA VOCE
 // Metodo YIN (differenza fra il segnale e se stesso spostato) su una copia a 8 kHz, con più candidati per
@@ -315,6 +458,7 @@ PitchMap::Ptr analysePitch (const juce::AudioBuffer<float>& mono, double sr, dou
         std::nth_element (med.begin(), med.begin() + (long) (med.size() / 2), med.end());
         pm->medianMidi = med[med.size() / 2];
     }
+    classifyMarks (*pm, x, n, sr);
     return pm;
 }
 

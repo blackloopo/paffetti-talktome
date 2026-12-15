@@ -14,9 +14,21 @@ namespace ttm
 {
 struct Take;
 
+/** Che cosa c'è in un punto del take, per chi deve allungarlo o stringerlo (SPEED, WORD). */
+enum MarkClass : unsigned char
+{
+    clsNoise = 0,        // soffio senza voce: s, f, sh, h
+    clsVoiced = 1,       // voce
+    clsQuiet = 2,        // (quasi) silenzio
+    clsHit = 3           // un colpo: lo scoppio di una t, k, p, l'attacco di un suono dopo il silenzio. Non si allunga mai.
+};
+
 /** Un periodo della voce: dove cade il colpo delle corde vocali e quanto dura. Nei tratti senza voce
-    (s, f, t, respiri) i segni sono messi a passo fisso. */
-struct PitchMark { int pos = 0; float period = 256.0f; bool voiced = false; };
+    (s, f, t, respiri) i segni sono messi a passo fisso.
+    e = quanto quel punto è "elastico" (0..255) quando la parola cambia durata: una vocale ferma si allunga tutta,
+    il passaggio da un suono all'altro poco, un soffio meno della metà, un colpo per niente. È così che rallenta
+    chi parla davvero: tiene le vocali, non le consonanti. */
+struct PitchMark { int pos = 0; float period = 256.0f; bool voiced = false; unsigned char cls = clsNoise, e = 102; };
 
 struct Syllable
 {
@@ -41,6 +53,11 @@ struct PitchMap : public juce::ReferenceCountedObject
     double voicedSeconds = 0.0;
 
     float hzAt (int sample) const noexcept;
+    /** Di quanto vanno allungati (> 0) o stretti (< 0) i punti elastici fra from e to perché quel tratto duri
+        length volte la sua durata naturale. Ogni punto viene poi letto a velocità 1 / (1 + amount * peso), dove
+        peso = e + (1 - e) * uniform: uniform resta a zero finché bastano i punti elastici (di norma), e sale solo
+        ai valori estremi, quando anche le consonanti devono cedere. */
+    void stretchPlan (int from, int to, double length, float& amount, float& uniform) const noexcept;
     /** L'ultimo segno con pos <= sample (ricerca binaria). */
     int markIndexAt (int sample) const noexcept;
     /** Secondi con voce e senza voce fra due punti del take. Il silenzio in coda (dopo l'ultimo suono) non conta. */

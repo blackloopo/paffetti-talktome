@@ -82,6 +82,7 @@ juce::var Take::toJson() const
             wo->setProperty ("s", w.start); wo->setProperty ("e", w.end); wo->setProperty ("a", w.anchor); wo->setProperty ("t", w.text);
             wo->setProperty ("f", (w.sentenceEnd ? 1 : 0) | (w.clauseEnd ? 2 : 0) | (w.clear ? 4 : 0));
             if (w.line != 0) wo->setProperty ("l", w.line);
+            if (speed::on (w.rate)) wo->setProperty ("r", (double) w.rate);
             ws.add (juce::var (wo));
         }
         return ws;
@@ -115,6 +116,7 @@ void Take::fromJson (const juce::var& v)
                 const int f = (int) wv["f"]; w.sentenceEnd = (f & 1) != 0; w.clauseEnd = (f & 2) != 0; w.clear = (f & 4) != 0;
                 w.anchor = wv.hasProperty ("a") ? juce::jlimit (w.start, juce::jmax (w.start, w.end - 1), (int) wv["a"]) : -1;
                 w.line = wv.hasProperty ("l") ? juce::jmax (0, (int) wv["l"]) : 0;
+                w.rate = wv.hasProperty ("r") ? speed::word ((float) (double) wv["r"]) : 1.0f;
                 if (w.end > w.start) dst.push_back (w);
             }
     };
@@ -123,6 +125,7 @@ void Take::fromJson (const juce::var& v)
     lineSung.clear();
     { const auto sung = v["sung"].toString(); for (int i = 0; i < sung.length(); ++i) lineSung.push_back (sung[i] == '1' ? 1 : 0); }
     adlib = (bool) v["adlib"];
+    updateRated();
 }
 
 //======================================================================================

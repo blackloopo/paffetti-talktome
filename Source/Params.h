@@ -40,6 +40,9 @@ namespace id
     static const char* const harmony  = "harmony";   // voci in più (terza, quinta, ottave)
     static const char* const harmLevel= "harmLevel"; // quanto si sentono
     static const char* const dub      = "dub";       // DUB VERSION: parlano solo i colpi forti, il resto è eco
+    // 0.6.3
+    static const char* const speed    = "speed";     // SPEED: quanto in fretta parla la voce (l'intonazione non cambia)
+    static const char* const wordSpeed= "wordSpeed"; // WORD: la velocità della parola scelta (cliccata o suonata)
     // carattere
     static const char* const loCut    = "loCut";
     static const char* const hiCut    = "hiCut";

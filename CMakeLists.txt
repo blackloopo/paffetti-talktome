@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TalkToMe VERSION 0.6.2)
+project(TalkToMe VERSION 0.6.3)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -91,8 +91,8 @@ endif()
 
 if(TTM_BUILD_CHECK)
     juce_add_console_app(TTMMacCheck PRODUCT_NAME "TTMMacCheck")
-    target_sources(TTMMacCheck PRIVATE Source/Takes.cpp Source/Sing.cpp Source/Melody.cpp Tests/MacCheck.cpp)
+    target_sources(TTMMacCheck PRIVATE Source/Takes.cpp Source/Sing.cpp Source/Melody.cpp Source/Engine.cpp Tests/MacCheck.cpp)
     target_compile_definitions(TTMMacCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
-    target_link_libraries(TTMMacCheck PRIVATE juce::juce_audio_formats juce::juce_data_structures
+    target_link_libraries(TTMMacCheck PRIVATE juce::juce_audio_formats juce::juce_data_structures juce::juce_audio_processors juce::juce_dsp
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()

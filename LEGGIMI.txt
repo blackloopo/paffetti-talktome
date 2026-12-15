@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.6.2
+TALKTOME  –  versione 0.6.3
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -18,7 +18,7 @@ a cambiarlo: è quello che è successo passando alla 0.5.0.
    Lo trovi negli strumenti (Plug-Ins) sotto Black Loops: TALKTOME.
    Va caricato su una traccia MIDI.
 4. Per sapere quale versione sta girando: in alto a destra nel plugin, accanto a SETUP,
-   c'è scritto V0.6.2. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
+   c'è scritto V0.6.3. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
 
 
 LA CHIAVE ELEVENLABS (una volta sola)
@@ -90,6 +90,98 @@ IN TRE MOSSE
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
 
 
+LA 0.6.3: SPEED E WORD, LA VELOCITÀ DELLA VOCE SOTTO LE DITA
+Lo hai chiesto il 15 dicembre: la velocità con cui vengono dette le parole si deve poter
+regolare con un potenziometro, anche una parola alla volta, e lo stretch deve suonare
+naturale, non da robot e non metallico. Sono due manopole nuove a destra dell'onda,
+fra PITCH e RELEASE.
+
+SPEED (tutta la voce)
+  - Dal 50% al 200%. A sinistra la voce parla più piano, a destra più in fretta. La nota
+    non cambia. Al centro (100%) la voce è com'è stata registrata. Doppio clic = 100%.
+  - È un comando vero del plugin: in Live lo trovi fra i parametri ("Speed"), lo puoi
+    automatizzare e assegnare a una manopola del controller (in Live: "Configure" sul
+    device, poi muovi SPEED; oppure MIDI map).
+  - Vale subito, anche mentre la frase sta suonando.
+  - Vale in CLASSIC, 1-SHOT, SLICE e FLOW, e in quello che stampi con DRAG TO LIVE.
+
+WORD (una parola sola)
+  - Prima scegli la parola: clic sulla parola nell'onda (prende una cornice chiara),
+    oppure, in SLICE con WORD acceso sopra l'onda, suona il suo tasto.
+  - Poi gira WORD: dal 25% al 400%. A sinistra quella parola diventa più lenta e più
+    lunga, a destra più svelta. Le altre parole restano com'erano, e quelle dopo
+    arrivano più tardi (o prima) di quanto serve. Quando lasci la manopola la senti.
+  - Nell'onda la parola prende una riga sotto (arancio = più lenta, acqua = più svelta)
+    e la percentuale accanto al nome.
+  - La velocità di ogni parola resta scritta nel take: la ritrovi riaprendo il progetto.
+  - SPEED e WORD si moltiplicano: SPEED 80% e una parola al 50% = quella parola al 40%.
+  - Per rimettere tutto com'era: doppio clic su WORD per la parola scelta; clic destro
+    sull'onda > "Every word back to its own speed" per tutte.
+  - Anche WORD è un comando del plugin ("Word Speed"): se lo assegni a una manopola del
+    controller, gira la parola scelta in quel momento.
+
+COME È FATTO LO STRETCH (perché non deve suonare finto)
+  - Chi parla più piano non rallenta tutto uguale: tiene le vocali. Qui è lo stesso.
+    Il take viene letto punto per punto: una vocale ferma si allunga tutta, il passaggio
+    da un suono all'altro poco, un soffio (s, f, sc) meno della metà, lo scoppio di una
+    t, k, p e l'attacco di una vocale per niente. La parola dura esattamente quanto
+    chiedi; è dentro la parola che il tempo va dove andrebbe in una voce vera.
+  - Per allungare una vocale si usano più volte i suoi periodi (una vibrazione delle
+    corde vocali alla volta). Lo stesso periodo ripetuto due volte di fila ripete anche
+    il soffio che c'è dentro la voce, e un soffio ripetuto diventa una nota: è il suono
+    metallico, da robot. Qui lo stesso periodo non suona mai due volte di fila: al suo
+    posto va uno dei vicini, a caso. Sono periodi veri, con le loro piccole differenze.
+  - Un soffio allungato è fatto di pezzetti. Sommati nel modo solito, il volume balla a
+    ogni pezzetto (188 volte al secondo: un ronzio dentro la "s"). Qui i pezzetti sono
+    presi un po' più in qua e un po' più in là, letti una volta in avanti e una indietro,
+    senza cadenza fissa, e sommati in modo che il volume resti fermo.
+  - Già che c'ero ho tolto un piccolo buco (pochi millisecondi) che la voce ricostruita
+    aveva sull'attacco di ogni vocale dopo una consonante. Vale anche per STRETCH e TUNE.
+
+IN FLOW
+  - Senza STRETCH: le parole durano quanto dicono SPEED e WORD, e chi le mette sul beat
+    ne tiene conto (con le NATURAL la frase si allarga o si stringe; con WHOLE WORDS una
+    parola rallentata occupa più passi).
+  - Con STRETCH acceso (gli stili rap e cantati lo accendono) è la griglia a decidere
+    quando parte ogni parola e quanto dura. Lì SPEED sposta solo quanti passi o quante
+    battute prende una riga (a un certo punto il flow passa a metà tempo), e WORD dà a
+    una parola più o meno spazio dentro la sua riga, che chiude comunque sul quattro.
+    Per sentire la velocità pura, spegni STRETCH.
+  - Con MELODY la durata la danno le note: SPEED e WORD non contano.
+
+DA SAPERE
+  - Con SPEED o WORD diversi dal 100% la voce viene ricostruita (come con STRETCH): sui
+    tasti, suonare più alto o più basso cambia la nota ma non la velocità, e la voce
+    parte qualche millesimo dopo il tasto (da 2 a 21, secondo la voce).
+  - Fra il 70% e il 150% lo stretch è nel suo campo migliore. Agli estremi (50%, o una
+    parola al 25%) funziona, ma una vocale tenuta quattro volte il suo tempo è una nota
+    tenuta: se ti serve, alza HUMAN, che la muove un po'.
+  - Le due manopole insieme hanno un fondo: una parola non diventa più lunga di circa
+    sette volte, né più corta di un quinto circa, qualunque cosa chiedano.
+  - Con REVERSE acceso SPEED e WORD non valgono.
+  - DRAG TO LIVE stampa la voce com'è in quel momento, con SPEED e con le parole regolate.
+  - Il selettore 1/2 - 1x - 2x di FLOW, che si chiamava SPEED, adesso si chiama TIME.
+    Fa quello che faceva.
+Misurato nelle prove automatiche (su una voce finta e su una voce vera di dominio
+pubblico), a metà velocità, contro lo stretch "semplice" (tutto stirato uguale, periodi
+ripetuti), che è quello che suona da robot:
+  - ogni parola dura quanto deve entro l'1%, dal 50% al 200%;
+  - la nota non cambia: 0.4 centesimi di semitono sulla voce finta, 10 sulla vera;
+  - quanto il soffio dentro la vocale si ripete da un periodo all'altro (0 = mai,
+    1 = identico): 0.59 con lo stretch semplice, 0.04 con questo, 0.02 al naturale;
+  - quanto balla il volume dentro una "s" allungata, alla cadenza dei pezzetti: 7.6% con
+    lo stretch semplice, 1.3% con questo, 1.0% al naturale;
+  - lo scoppio di una "t": 32 millesimi prima e dopo (68 con lo stretch semplice).
+Misurato a parte, su una frase di 10 secondi della stessa voce vera, a metà velocità:
+  - la forza della voce cambia da un periodo all'altro di 0.49 dB al naturale, 0.49 con
+    questo stretch, 0.21 con quello semplice (una voce troppo ferma: il robot);
+  - la parte alta del suono, dove sta il soffio, è periodica per 0.48 al naturale, 0.52
+    con questo stretch, 0.81 con quello semplice (è lì che nasce il metallo);
+  - i periodi identici a quello prima sono lo 0.7% al naturale, lo 0.9% con questo
+    stretch, il 10% con quello semplice.
+Non verificato: come suona a orecchio. Le misure dicono che i difetti noti non ci sono,
+non che ti piaccia. E non è provato sulle tue voci di ElevenLabs, né dentro il tuo Live.
+
 LA 0.6.2: IN FLOW LA VOCE PARTE NELL'ISTANTE IN CUI PREMI IL TASTO
 Lo hai chiesto il 15 dicembre: ogni volta che suoni una nota la voce deve partire subito,
 senza aspettare la battuta dopo. Prima la voce aspettava: con RAP BARS (0.6.0) la battuta
@@ -109,7 +201,7 @@ dopo, con le altre metriche il pallino dopo. Adesso non aspetta più niente.
     del progetto. Se al pallino dopo manca meno di un passo, la prima parola vale per
     quel pallino (due parole attaccate sarebbero un inciampo).
   - Le NATURAL: il fraseggio della voce parte dal tasto. Con passi larghi (NATURAL 1/8,
-    SPEED 1/2x) chi suona in levare resta in levare.
+    TIME 1/2x) chi suona in levare resta in levare.
   - MELODY: la prima nota della melodia suona sul tasto.
   - La parola suonata col tasto non aspetta nemmeno FEEL e vale sempre come colpo forte
     (in DUB VERSION si sente sempre). FEEL lavora dalla seconda parola in poi.
@@ -178,7 +270,8 @@ Adesso JAZZ RAP e RHYME CHAIN usano la metrica RAP BARS:
     voce che legge più svelta (provane un'altra con VOICES) o righe più corte.
 (Dalla 0.6.2) La voce parte nell'istante in cui premi il tasto, e le battute della frase
 si contano da lì: per avere la rima sul quattro del pezzo, suona il tasto sull'uno.
-SPEED su 1/2x = una riga ogni due battute (flow a metà tempo).
+TIME su 1/2x = una riga ogni due battute (flow a metà tempo). (Fino alla 0.6.2 questo
+selettore si chiamava SPEED: dalla 0.6.3 SPEED è la velocità della voce.)
 STRETCH deve restare acceso (lo accende lo stile): senza, le parole strette vengono
 tagliate. FEEL e SWING lavorano come sempre.
 RAP BARS si può scegliere anche a mano nella fascia FLOW, con qualunque testo: sta in
@@ -341,7 +434,9 @@ Scegli la metrica con le frecce (clic sul nome = elenco completo):
 WORD / PHRASE / SYLLABLE (sopra la forma d'onda)  un pallino = una parola, una frase
           intera (THE ONE + PHRASE = una frase sull'uno di ogni battuta) oppure una
           sillaba (le parole lunghe si spezzano sul ritmo: è il modo più "cantato")
-SPEED     metà / normale / doppio
+TIME      metà tempo / normale / doppio tempo: quanto sono fitti i passi della metrica.
+          (Fino alla 0.6.2 si chiamava SPEED. Dalla 0.6.3 SPEED è la manopola della
+          velocità della voce, accanto a PITCH.)
 BREATH    a fine frase aspetta il prossimo battito (BEAT) o la prossima battuta (BAR)
 LOOP      finita la frase, ricomincia dalla battuta dopo
 WHOLE WORDS  acceso = ogni parola si sente fino in fondo e la successiva aspetta il
