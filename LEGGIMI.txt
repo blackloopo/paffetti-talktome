@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.6.1
+TALKTOME  –  versione 0.6.2
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -18,7 +18,7 @@ a cambiarlo: è quello che è successo passando alla 0.5.0.
    Lo trovi negli strumenti (Plug-Ins) sotto Black Loops: TALKTOME.
    Va caricato su una traccia MIDI.
 4. Per sapere quale versione sta girando: in alto a destra nel plugin, accanto a SETUP,
-   c'è scritto V0.6.1. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
+   c'è scritto V0.6.2. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
 
 
 LA CHIAVE ELEVENLABS (una volta sola)
@@ -90,6 +90,47 @@ IN TRE MOSSE
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
 
 
+LA 0.6.2: IN FLOW LA VOCE PARTE NELL'ISTANTE IN CUI PREMI IL TASTO
+Lo hai chiesto il 15 dicembre: ogni volta che suoni una nota la voce deve partire subito,
+senza aspettare la battuta dopo. Prima la voce aspettava: con RAP BARS (0.6.0) la battuta
+dopo, con le altre metriche il pallino dopo. Adesso non aspetta più niente.
+  - LA NOTA È L'INIZIO DELLA FRASE. In FLOW la prima parola suona nell'istante in cui premi
+    il tasto: con ogni metrica, a ogni nota, anche a metà battuta, anche in levare, anche a
+    trasporto fermo. Non aspetta né il passo, né il battito, né la battuta.
+  - Le parole dopo vanno a tempo col progetto, contate dal punto di griglia più vicino al
+    tasto. Se suoni un filo prima o un filo dopo il passo, resti a tempo lo stesso.
+  - RAP BARS: la battuta della frase comincia sulla tua nota. La prima riga parte sul
+    tasto (non aspetta più di arrivare giusta sul suo quattro), e ogni riga dopo prende
+    una battuta contata da lì, con la rima sul quattro. Per avere la rima sul quattro del
+    pezzo, suona il tasto sull'uno; se lo suoni altrove, le battute della voce sono
+    spostate di quanto lo hai spostato tu: è una scelta di chi suona.
+  - Le metriche con un disegno fisso (STRAIGHT 8, OFFBEAT, THE ONE, BOOM BAP...): la prima
+    parola è sul tasto, le altre sui pallini del disegno, che resta agganciato alle battute
+    del progetto. Se al pallino dopo manca meno di un passo, la prima parola vale per
+    quel pallino (due parole attaccate sarebbero un inciampo).
+  - Le NATURAL: il fraseggio della voce parte dal tasto. Con passi larghi (NATURAL 1/8,
+    SPEED 1/2x) chi suona in levare resta in levare.
+  - MELODY: la prima nota della melodia suona sul tasto.
+  - La parola suonata col tasto non aspetta nemmeno FEEL e vale sempre come colpo forte
+    (in DUB VERSION si sente sempre). FEEL lavora dalla seconda parola in poi.
+  - Sul tasto parte il suono della parola; la vocale (il punto che di solito sta sul
+    passo) arriva al massimo 60 millesimi dopo, se la parola comincia con una consonante.
+Misurato nelle prove automatiche: dal tasto al primo suono 0 millesimi di secondo con
+dieci metriche e sei posizioni del tasto nella battuta; 8 millesimi con STRETCH acceso
+(è il tempo che serve a ricostruire la voce: dipende dalla voce, al massimo 21 con le
+più gravi). A questo si aggiunge solo il ritardo della tua scheda audio, come per ogni
+strumento di Live.
+Non verificato: come suona a orecchio, e dentro il tuo Live.
+
+COPY LOG COPIA TUTTO (SETUP > COPY LOG)
+Prima copiava solo il registro. Adesso copia un rapporto intero, da incollare a Claude:
+la versione, lo stile, la parola, le note di TRACK, le parole del tuo quaderno (MY
+WORDS), le voci, come è regolato FLOW, il
+testo che c'è nel riquadro, e le stesure dell'ultimo WRITE con l'AI: la prima di Claude, i
+difetti che il plugin ci ha trovato, la seconda, e se è stata tenuta. Poi il take e il
+registro. Le chiavi non ci sono mai. Serve a far vedere a Claude che cosa esce davvero:
+finora i tuoi testi io non li ho mai visti.
+
 LA 0.6.1: FRASI CHIARE, DA CONVERSAZIONE, E UN HOOK CHE TORNA
 Cambia solo lo scrittore, per rispondere a quello che hai chiesto la notte del 15 dicembre:
 niente "robe senza senso", frasi giuste, alla Tribe Called Quest e Erykah Badu, che stiano
@@ -127,15 +168,17 @@ Adesso JAZZ RAP e RHYME CHAIN usano la metrica RAP BARS:
   - l'ultima parola della riga, quella della rima, cade sul quarto battito;
   - ogni parola attacca sul sedicesimo più vicino. HUMAN allenta la presa: a zero le
     parole stanno esatte sul sedicesimo, alzandolo tengono un po' del loro posto naturale;
-  - una riga corta non viene stirata: parte più tardi e arriva comunque sul quattro. Una
-    riga troppo lunga per una battuta ne prende due;
+  - una riga corta non viene stirata: parte più tardi e arriva comunque sul quattro (la
+    prima riga no: dalla 0.6.2 parte sul tasto). Una riga troppo lunga per una battuta ne
+    prende due;
   - se la voce legge piano, due battute le prendono tutte le righe. Lo decide il plugin
     una volta per tutto il take, dalla riga di durata media, per non strizzare la voce a
     meno di metà della sua durata: a 122 BPM succede quando fra la prima e l'ultima parola
     della riga passano più di due secondi e mezzo circa. Per un flow più fitto serve una
     voce che legge più svelta (provane un'altra con VOICES) o righe più corte.
-Il tasto va messo all'inizio di una battuta: se lo suoni a metà, il flow parte dalla
-battuta dopo. SPEED su 1/2x = una riga ogni due battute (flow a metà tempo).
+(Dalla 0.6.2) La voce parte nell'istante in cui premi il tasto, e le battute della frase
+si contano da lì: per avere la rima sul quattro del pezzo, suona il tasto sull'uno.
+SPEED su 1/2x = una riga ogni due battute (flow a metà tempo).
 STRETCH deve restare acceso (lo accende lo stile): senza, le parole strette vengono
 tagliate. FEEL e SWING lavorano come sempre.
 RAP BARS si può scegliere anche a mano nella fascia FLOW, con qualunque testo: sta in
@@ -546,4 +589,5 @@ sull'automazione di Flow Pattern.
 
 
 SE QUALCOSA NON VA
-SETUP > COPY LOG, e incolla il testo a Claude.
+SETUP > COPY LOG, e incolla il testo a Claude. Dalla 0.6.2 dentro c'è tutto: versione,
+impostazioni, il testo, le stesure dello scrittore, il take, il registro. Le chiavi no.

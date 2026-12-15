@@ -844,6 +844,15 @@ void TalkProcessor::writeScript (bool afterAuto)
                 const bool metered = ! rq.meter.empty() && ! rq.meterRange;
                 const auto misses = Writer::meterMisses (text, rq);
                 const auto found = Writer::tells (text, rq.language, allow, metered, rq.family);
+                {
+                    // per il rapporto (COPY LOG): la prima stesura com'è arrivata, coi difetti che il plugin ci ha trovato
+                    juce::String d;
+                    d << "FIRST DRAFT (" << (rq.styleCode.isNotEmpty() ? rq.styleCode + " " + rq.styleName : juce::String ("no style")) << ", effort " << effort << "):\n" << text << "\n";
+                    for (auto& m : misses) d << "  out of measure: line " << m.line << " has " << m.got << " syllables, wanted " << (m.range ? "about " : "") << m.want << "\n";
+                    for (auto& f : found)  d << "  flagged: line " << f.line << ": " << f.why << "\n";
+                    if (! (crafted || ! misses.empty() || ! found.empty())) d << "(no second pass: nothing was flagged)\n";
+                    setDrafts (d);
+                }
                 if (crafted || ! misses.empty() || ! found.empty())
                 {
                     for (auto& t : found) addLog ("ai writer: line " + juce::String (t.line) + " sounds written: " + t.why);
@@ -874,11 +883,13 @@ void TalkProcessor::writeScript (bool afterAuto)
                             text = again;
                         }
                         else if (crafted) addLog ("ai writer: the edited version was not kept (" + juce::String (now.size()) + " lines for " + juce::String (was.size()) + ")");
+                        setDrafts (getDrafts() + (crafted ? "SECOND PASS (editor), " : "SECOND PASS (corrections), ") + (text == again ? "kept" : "NOT kept") + ":\n" + again + "\n");
                     }
+                    else setDrafts (getDrafts() + "SECOND PASS: no answer. " + err2 + "\n");
                 }
             }
             const bool failed = text.isEmpty();
-            if (failed) text = Writer::write (rq);
+            if (failed) { text = Writer::write (rq); setDrafts ("Claude did not answer (" + err + "): the text in the box comes from the built-in writer.\n"); }
             juce::MessageManager::callAsync ([weak, text, failed, err, rq, hint, fixedLines, fixedTells, styleNote, edited, crafted]
             {
                 if (weak == nullptr) return;
@@ -907,6 +918,7 @@ void TalkProcessor::writeScript (bool afterAuto)
     }
 
     script.text = Writer::write (rq);
+    setDrafts ("The last WRITE was made by the built-in writer (AI was off): there are no drafts.\n");
     if (activeProfile() < 0) script.intensity = Writer::moodIntensity (rq.mood);
     juce::String tail = rq.brief.isNotEmpty() ? " (Your TRACK notes are used only with AI on.)" : "";
     if (rq.family == "RAP") tail = " The rap styles need the AI writer: the built-in writer has no rhymes and no verses. Light AI next to WRITE.";
@@ -1299,6 +1311,88 @@ int TalkProcessor::activeProfile() const noexcept
     if (styleProfile >= styles::first) return juce::jlimit (0, styles::count() - 1, styleProfile - styles::first);
     if (styleProfile == styles::automatic) return autoProfile;
     return -1;
+}
+
+/*  IL RAPPORTO (COPY LOG)
+    Un solo incolla deve bastare a capire da fuori che cosa è successo: che versione gira, com'è regolato il plugin,
+    che cosa è stato chiesto allo scrittore, che cosa ha scritto (la prima stesura, i difetti segnati, la seconda),
+    che take c'è, e il registro. Le chiavi non ci sono mai: qui non vengono lette. */
+juce::String TalkProcessor::report() const
+{
+    const auto onOff = [] (bool b) { return juce::String (b ? "on" : "off"); };
+    const auto pick  = [] (const juce::StringArray& names, int i) { return juce::isPositiveAndBelow (i, names.size()) ? names[i] : juce::String (i); };
+    const auto cut   = [] (const juce::String& t, int max) { return t.length() > max ? t.substring (0, max) + " [...]" : t; };
+
+    juce::String r;
+    r << "TALKTOME " << TTM_VERSION << " REPORT\n";
+    r << "tempo: " << juce::String (getHostBpm(), 1) << " BPM\n";
+
+    r << "\n== STYLE ==\n";
+    if (const int prof = activeProfile(); prof >= 0)
+    {
+        const auto& sp = styles::get (prof);
+        r << (styleProfile == styles::automatic ? "AUTO chose " : "") << sp.code << " " << sp.name << " (" << sp.family << ")"
+          << (autoWhy.isNotEmpty() && styleProfile == styles::automatic ? " because " + autoWhy : juce::String()) << "\n";
+    }
+    else r << (styleProfile == styles::automatic ? "AUTO (not chosen yet)\n" : "OFF\n");
+
+    r << "\n== WHAT WAS ASKED ==\n";
+    r << "WORD: " << (script.word.isNotEmpty() ? script.word : juce::String ("(empty)")) << "\n";
+    r << "language: " << pick (Writer::languageNames(), script.language)
+      << ", type: " << pick (Writer::styleNames(), script.style)
+      << ", mood: " << pick (Writer::moodNames(), script.mood)
+      << ", length: " << pick (Writer::lengthNames(), script.length)
+      << ", intensity: " << juce::String (script.intensity, 2) << "\n";
+    r << "AI writer: " << onOff (script.useAi) << (script.useAi ? " (" + aiModel + ")" : juce::String())
+      << ", METER: " << onOff (script.meter) << ", CHANT: " << onOff (script.chant) << "\n";
+    if (script.meter) { const auto h = meterHint(); if (h.isNotEmpty()) r << "syllables asked per line: " << h << "\n"; }
+    r << "TRACK notes: " << (script.brief.trim().isNotEmpty() ? cut (script.brief.trim(), 1500) : juce::String ("(empty)")) << "\n";
+    r << "MY WORDS: " << (myWords.trim().isNotEmpty() ? cut (myWords.trim(), 800) : juce::String ("(empty)")) << "\n";
+
+    r << "\n== VOICES ==\n";
+    r << "A: " << (voiceA.isValid() ? voiceA.name : juce::String ("(none)")) << "\n";
+    r << "B: " << (voiceB.isValid() ? voiceB.name : juce::String ("(none)")) << (script.duo ? " (on)" : " (off)") << "\n";
+    r << "voice model: " << voiceModel << "\n";
+
+    r << "\n== PLAY ==\n";
+    const int mode = (int) getParam (id::mode);
+    r << "mode: " << pick (modeNames(), mode);
+    if (mode == modeFlow)
+    {
+        r << ", pattern: " << pattern ((int) getParam (id::pattern)).name
+          << ", unit: " << pick (unitNames(), (int) getParam (id::unit))
+          << ", rate: " << pick (rateNames(), (int) getParam (id::rate))
+          << ", loop: " << onOff (getParam (id::flowLoop) > 0.5f)
+          << ", whole words: " << onOff (getParam (id::fit) > 0.5f)
+          << ", melody: " << onOff (getParam (id::melodyOn) > 0.5f && melody != nullptr)
+          << ", dub version: " << onOff (getParam (id::dub) > 0.5f);
+        r << "\nswing " << juce::String (getParam (id::swing), 2) << ", gate " << juce::String (getParam (id::gate), 2)
+          << ", accent " << juce::String (getParam (id::accent), 2) << ", feel " << juce::String (getParam (id::feel), 1)
+          << " ms, human " << juce::String (getParam (id::human), 2) << ", fluid " << onOff (getParam (id::fluid) > 0.5f);
+    }
+    r << "\nstretch: " << onOff (getParam (id::stretch) > 0.5f) << ", tune: " << onOff (getParam (id::tune) > 0.5f)
+      << ", pitch: " << juce::String (getParam (id::pitch), 1) << ", formant: " << juce::String (getParam (id::formant), 1)
+      << ", harmony: " << juce::String ((int) getParam (id::harmony)) << "\n";
+
+    r << "\n== SCRIPT (what is in the box now) ==\n" << (script.text.trim().isNotEmpty() ? script.text.trim() : juce::String ("(empty)")) << "\n";
+
+    const auto drafts = getDrafts();
+    r << "\n== LAST AI WRITE, DRAFT BY DRAFT ==\n" << (drafts.isNotEmpty() ? drafts : juce::String ("(nothing in this session)\n"));
+
+    r << "\n== TAKE ==\n";
+    if (auto t = currentTake())
+    {
+        int lines = 0; for (auto& w : t->words) lines = juce::jmax (lines, w.line + 1);
+        r << t->name << ": voice " << t->voiceName << ", " << t->model << ", " << juce::String (t->seconds(), 1) << " s, "
+          << (int) t->words.size() << " words on " << lines << " lines, word timing "
+          << (t->wordsFromAlignment ? "from ElevenLabs" : "found in the sound") << (t->style.isNotEmpty() ? ", style " + t->style : juce::String()) << "\n";
+        r << "text spoken: " << cut (t->text.trim(), 1500) << "\n";
+    }
+    else r << "(none)\n";
+    r << "takes in the list: " << takes.size() << (adlibTake != nullptr ? ", ad-lib take loaded" : "") << "\n";
+
+    r << "\n== LOG ==\n" << getLog().joinIntoString ("\n") << "\n";
+    return r;
 }
 
 juce::String TalkProcessor::styleLine() const

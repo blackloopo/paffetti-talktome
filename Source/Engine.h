@@ -159,7 +159,7 @@ private:
         aveva nel parlato. HUMAN a zero = esattamente sul sedicesimo. */
     double naturalBeat (const Unit& u, const PlaySettings& ps) const noexcept
     {
-        return clock.timeOf (flow.startStep + u.offStep) + (double) u.resid * 0.6 * (double) juce::jlimit (0.0f, 1.0f, ps.human) * clock.stepBeats;
+        return clock.timeOf (flow.startStep + u.offStep) + flow.gridShift + (double) u.resid * 0.6 * (double) juce::jlimit (0.0f, 1.0f, ps.human) * clock.stepBeats;
     }
     /** HARMONY: le voci in più, copiate da quella appena partita. */
     void addHarmonies (Voice* mainVoice, const PlaySettings&);
@@ -184,7 +184,9 @@ private:
     struct Flow
     {
         bool active = false, natural = false;
-        bool bars = false;           // RAP BARS: le righe stanno sulle battute del progetto (si parte dalla prossima battuta)
+        bool bars = false;           // RAP BARS: una riga del copione per battuta, contata dalla nota suonata
+        bool first = false;          // la prima parola dopo il tasto: suona subito e conta come un colpo forte
+        double gridShift = 0;        // fraseggio naturale a passi larghi: di quanto la griglia della frase è spostata (la nota era su un sedicesimo fra due passi)
         int note = -1, next = 0; float vel = 1;
         juce::int64 step = 0, startStep = 0;
         double nextBeat = 0;

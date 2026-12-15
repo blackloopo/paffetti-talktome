@@ -879,8 +879,9 @@ int main (int argc, char** argv)
             auto out = runEngine (*take, ps, 124.0, 4.0, 60);
             auto on = onsetsOf (out, 48000.0);
             const double beat = 60.0 / 124.0;
-            std::vector<double> exp; for (int i = 0; i < 6; ++i) exp.push_back (beat * (0.5 + i));
-            check (on.size() >= 6 && maxGridError (on, exp) < 0.003, "OFFBEAT a 124 bpm: parole in levare");
+            // (dalla 0.6.2 la prima parola suona sul tasto, qui sul battere; le altre in levare)
+            std::vector<double> exp = { 0.0 }; for (int i = 0; i < 6; ++i) exp.push_back (beat * (0.5 + i));
+            check (on.size() >= 7 && maxGridError (on, exp) < 0.003, "OFFBEAT a 124 bpm: la prima parola sul tasto, le altre in levare");
         }
         ps.pattern = find ("SIXTEENS"); ps.swing = 0.66f; ps.gate = 0.6f;
         {
@@ -914,10 +915,21 @@ int main (int argc, char** argv)
         }
         ps.pattern = find ("STRAIGHT 8");
         {
-            // nota suonata a metà fra due passi: la prima parola aspetta il passo successivo
+            // nota suonata a metà fra due passi: la prima parola suona subito (dalla 0.6.2), la seconda è già sul passo
             auto out = runEngine (*take, ps, 120.0, 3.0, 60, 0.10);
             auto on = onsetsOf (out, 48000.0);
-            check (! on.empty() && std::abs (on[0] - 0.25) < 0.003, "nota fuori tempo: la prima parola cade sul passo successivo");
+            if (on.size() >= 3) std::cout << "  nota a 0,10 s: attacchi a " << juce::String (on[0], 3) << ", " << juce::String (on[1], 3) << ", " << juce::String (on[2], 3) << " s" << std::endl;
+            check (on.size() >= 3 && std::abs (on[0] - 0.10) < 0.004 && std::abs (on[1] - 0.25) < 0.003 && std::abs (on[2] - 0.50) < 0.003,
+                   "nota fuori tempo: la prima parola suona subito, dalla seconda si è sul passo");
+            // con WHOLE WORDS la prima parola (0,24 s) non sta nei 0,15 s che mancano all'ottavo dopo: la seconda va su quello successivo
+            auto pw = ps; pw.fit = true;
+            auto ow = onsetsOf (runEngine (*take, pw, 120.0, 3.0, 60, 0.10), 48000.0);
+            check (ow.size() >= 3 && std::abs (ow[0] - 0.10) < 0.004 && std::abs (ow[1] - 0.50) < 0.003 && std::abs (ow[2] - 0.75) < 0.003,
+                   "nota fuori tempo con WHOLE WORDS: la prima parola suona intera, la seconda va sul passo dopo la sua fine");
+            // tasto appena prima dell'ottavo (0,20 s): la parola suona subito e vale per quel colpo, niente inciampo
+            auto oe = onsetsOf (runEngine (*take, ps, 120.0, 3.0, 60, 0.20), 48000.0);
+            check (oe.size() >= 3 && std::abs (oe[0] - 0.20) < 0.004 && std::abs (oe[1] - 0.50) < 0.003,
+                   "tasto 50 ms prima del passo: la parola suona subito e vale per quel passo");
             // nota suonata 20 ms in ritardo: parte subito, poi resta in griglia
             auto out2 = runEngine (*take, ps, 120.0, 3.0, 60, 0.02);
             auto on2 = onsetsOf (out2, 48000.0);
@@ -1558,6 +1570,94 @@ int main (int argc, char** argv)
         }
     }
 
+    std::cout << "\n== 0.6.2: LA NOTA È L'INIZIO DELLA FRASE (IN FLOW LA VOCE PARTE SUBITO) ==" << std::endl;
+    {
+        const double sr = 48000.0, st = 0.125;                // un sedicesimo a 120
+        const auto names = patternNames();
+        auto take = makeTake (12);
+        PlaySettings ps; ps.mode = modeFlow; ps.gate = 0.8f; ps.accent = 0.0f;
+
+        // quanto passa fra il tasto e il primo suono, con tutti i tipi di metrica e il tasto in punti scomodi
+        double worstLag = 0.0; juce::String worstName;
+        for (auto name : { "STRAIGHT 8", "OFFBEAT", "THE ONE", "BOOM BAP", "COLD TALK", "ONE DROP", "TRIPLET", "NATURAL 1/16", "NATURAL 1/8", "RAP BARS" })
+        {
+            ps.pattern = names.indexOf (name);
+            if (ps.pattern < 0) { std::cout << "  (manca la metrica " << name << ")" << std::endl; worstLag = 9.0; continue; }
+            for (double at : { 0.0, 0.07, 0.31, 0.6, 1.13, 1.99 })
+            {
+                auto on = onsetsOf (runEngine (*take, ps, 120.0, at + 1.0, 60, at), sr);
+                const double lag = on.empty() ? 9.0 : on[0] - at;
+                if (lag > worstLag) { worstLag = lag; worstName = juce::String (name) + " a " + juce::String (at, 2) + " s"; }
+            }
+        }
+        std::cout << "  dal tasto al primo suono, nel caso peggiore: " << juce::String (worstLag * 1000.0, 1) << " ms (" << worstName << ")" << std::endl;
+        check (worstLag < 0.004, "in FLOW la voce parte nell'istante della nota, con ogni metrica e in qualunque punto della battuta");
+
+        // con STRETCH acceso (il motore che ricostruisce la voce) il ritardo resta sotto i 25 ms
+        {
+            std::vector<std::vector<double>> spec = { { 150 }, { 165 }, { 185 }, { 140 }, { 175 }, { 196 }, { 160 }, { 130 } };
+            auto vt = makeVoiceTake (spec, 0.16, 0.05, 0.05, 100);
+            for (int i = 0; i < 8; ++i) vt->words[(size_t) i].line = i / 4;
+            auto pv = ps; pv.pattern = names.indexOf ("RAP BARS"); pv.unit = 0; pv.stretch = true; pv.feelMs = 22.0f; pv.human = 0.4f;
+            double lagV = 0.0;
+            for (double at : { 0.0, 0.31, 1.13 })
+            {
+                auto on = onsetsOf (runEngine (*vt, pv, 122.0, at + 1.0, 60, at), sr, 0.004f);       // soglia bassa: la consonante della voce finta è debole
+                lagV = juce::jmax (lagV, on.empty() ? 9.0 : on[0] - at);
+            }
+            std::cout << "  con STRETCH, FEEL e HUMAN (lo stile JAZZ RAP): dal tasto al primo suono " << juce::String (lagV * 1000.0, 1) << " ms" << std::endl;
+            check (lagV < 0.025, "stile rap (STRETCH, FEEL, HUMAN): la voce parte comunque entro 25 ms dal tasto");
+        }
+
+        // dopo la prima parola si è sulla griglia del progetto: THE ONE (una parola per battuta), tasto a metà battuta
+        {
+            ps.pattern = names.indexOf ("THE ONE");
+            auto on = onsetsOf (runEngine (*take, ps, 120.0, 4.6, 60, 0.75), sr);
+            check (on.size() >= 3 && std::abs (on[0] - 0.75) < 0.004 && std::abs (on[1] - 2.0) < 0.003 && std::abs (on[2] - 4.0) < 0.003,
+                   "THE ONE suonato a metà battuta: la prima parola subito, le altre sull'uno delle battute dopo");
+        }
+        // a un passo da un colpo del disegno, la prima parola è quel colpo (niente doppio colpo)
+        {
+            ps.pattern = names.indexOf ("ON THE FOUR");
+            auto on = onsetsOf (runEngine (*take, ps, 120.0, 2.0, 60, 0.40), sr);        // il colpo dopo è a 0,5 s
+            check (on.size() >= 2 && std::abs (on[0] - 0.40) < 0.004 && std::abs (on[1] - 1.0) < 0.003,
+                   "tasto appena prima di un colpo del disegno: la parola suona subito e vale per quel colpo");
+        }
+        // fraseggio naturale a ottavi, tasto vicino a un sedicesimo in levare: la frase resta in levare
+        {
+            ps.pattern = names.indexOf ("NATURAL 1/8");
+            auto on = onsetsOf (runEngine (*take, ps, 120.0, 2.0, 60, 0.13), sr);
+            if (on.size() >= 3) std::cout << "  NATURAL 1/8 suonato a 0,13 s: " << juce::String (on[0], 3) << ", " << juce::String (on[1], 3) << ", " << juce::String (on[2], 3) << " s" << std::endl;
+            check (on.size() >= 3 && std::abs (on[0] - 0.13) < 0.004 && std::abs (on[1] - (st + 0.25)) < 0.003 && std::abs (on[2] - (st + 0.50)) < 0.003,
+                   "NATURAL 1/8 suonato in levare: parte subito e la frase resta in levare, sulla griglia");
+        }
+        // RAP BARS: un hook corto in apertura parte sul tasto; la riga dopo arriva con la rima sul quattro della sua battuta
+        {
+            auto t = makeTake (9, 0.20, 0.04, 100);
+            for (int i = 0; i < 9; ++i) t->words[(size_t) i].line = i < 3 ? 0 : 1;
+            ps.pattern = names.indexOf ("RAP BARS"); ps.unit = 0;
+            auto on = onsetsOf (runEngine (*t, ps, 120.0, 4.4, 60, 0.5), sr);            // tasto sul secondo quarto
+            if (on.size() >= 9) { std::cout << "  RAP BARS, hook corto + riga:"; for (auto o : on) std::cout << " " << juce::String ((o - 0.5) / st, 2); std::cout << " (sedicesimi dal tasto)" << std::endl; }
+            check (on.size() == 9 && std::abs (on[0] - 0.5) < 0.004 && on[2] - 0.5 < 9 * st && std::abs (on[8] - (0.5 + (16 + 12) * st)) < 0.004,
+                   "RAP BARS: l'hook in apertura parte sul tasto, la riga dopo chiude sul quattro della battuta contata dalla nota");
+        }
+        // trasporto fermo: come prima, subito
+        {
+            ps.pattern = names.indexOf ("STRAIGHT 8");
+            auto on = onsetsOf (runEngine (*take, ps, 120.0, 2.0, 60, 0.33, -1.0, false), sr);
+            check (on.size() >= 2 && std::abs (on[0] - 0.33) < 0.004 && std::abs (on[1] - 0.58) < 0.004, "a trasporto fermo: subito, e il tempo si conta dalla nota");
+        }
+        // ogni nota fa ripartire la frase, subito, anche a raffica
+        {
+            ps.pattern = names.indexOf ("RAP BARS"); ps.unit = 0;
+            std::vector<MidiEv> evs;
+            for (int i = 0; i < 6; ++i) { evs.push_back ({ 0.2 + 0.37 * i, 60, true }); evs.push_back ({ 0.2 + 0.37 * i + 0.15, 60, false }); }
+            auto on = onsetsOf (runEngineEvents (*take, ps, 120.0, 2.8, evs), sr);
+            int hit = 0; for (int i = 0; i < 6; ++i) for (auto o : on) if (std::abs (o - (0.2 + 0.37 * i)) < 0.004) { ++hit; break; }
+            check (hit == 6, "sei note a raffica: a ogni nota la voce riparte nell'istante della nota");
+        }
+    }
+
     std::cout << "\n== 0.5.0: FEEL, HUMAN, DUB VERSION ==" << std::endl;
     {
         auto take = makeTake (12);
@@ -1566,9 +1666,10 @@ int main (int argc, char** argv)
         ps.feelMs = 20.0f;
         {
             auto on = onsetsOf (runEngine (*take, ps, 120.0, 4.0, 60), 48000.0);
-            std::vector<double> exp; for (int i = 0; i < 12; ++i) exp.push_back (0.25 * i + 0.020);
+            // (la parola suonata col tasto non aspetta: FEEL vale dalla seconda in poi)
+            std::vector<double> exp; for (int i = 0; i < 12; ++i) exp.push_back (0.25 * i + (i == 0 ? 0.0 : 0.020));
             std::cout << "  FEEL 20 ms: errore massimo " << juce::String (maxGridError (on, exp) * 1000.0, 2) << " ms" << std::endl;
-            check (on.size() == 12 && maxGridError (on, exp) < 0.003, "FEEL: tutte le parole cadono 20 ms dietro al beat");
+            check (on.size() == 12 && maxGridError (on, exp) < 0.003, "FEEL: dalla seconda parola in poi, tutte 20 ms dietro al beat");
         }
         ps.feelMs = 0.0f; ps.human = 1.0f;
         {
@@ -1872,10 +1973,13 @@ int main (int argc, char** argv)
             float diff = 0.0f; for (int i = 0; i < a.getNumSamples(); ++i) diff = juce::jmax (diff, std::abs (a.getSample (0, i) - b.getSample (0, i)));
             check (diff < 1.0e-6f, "RAP BARS: due partenze uguali suonano uguali");
 
-            // il tasto premuto a metà battuta: le righe stanno sulle battute del progetto, si parte dalla battuta dopo
+            // il tasto premuto a metà battuta (0,6 s: il sedicesimo più vicino è il quinto): la voce parte subito, e la
+            // battuta della frase si conta da lì
             auto late = onsetsOf (runEngine (*t, ps, 120.0, 4.4, 60, 0.6), sr);
-            check (! late.empty() && std::abs (late[0] - 2.0) < 0.004 && late.size() >= 6 && std::abs (late[5] - (2.0 + 12 * st)) < 0.004,
-                   "RAP BARS: suonato a metà battuta, parte dalla battuta dopo (le righe restano sulle battute del progetto)");
+            if (late.size() >= 6) std::cout << "  RAP BARS a metà battuta: prima parola a " << juce::String (late[0], 3) << " s, seconda a " << juce::String (late[1], 3)
+                                            << ", ultima della riga a " << juce::String (late[5], 3) << std::endl;
+            check (late.size() >= 6 && std::abs (late[0] - 0.6) < 0.004 && std::abs (late[1] - (5 + 2) * st) < 0.004 && std::abs (late[5] - (5 + 12) * st) < 0.004,
+                   "RAP BARS: suonato a metà battuta parte subito, e la battuta della frase si conta dalla nota");
             // HUMAN: le parole tengono un po' del posto che avevano nel parlato (qui la seconda cadeva dopo il suo sedicesimo,
             // la quinta prima); l'ultima della riga resta sul quattro
             auto hu = ps; hu.human = 1.0f;
@@ -1887,15 +1991,18 @@ int main (int argc, char** argv)
 
             // SPEED 1/2x: ogni riga prende due battute (i passi sono ottavi)
             auto ph = ps; ph.rate = 0;
-            auto onH = onsetsOf (runEngine (*t, ph, 120.0, 4.4, 60), sr);
-            check (onH.size() >= 6 && std::abs (onH[5] - 12 * 2 * st) < 0.004, "RAP BARS a metà velocità: la riga si stende su due battute");
+            auto onH = onsetsOf (runEngine (*t, ph, 120.0, 7.6, 60), sr);
+            if (onH.size() >= 9) { std::cout << "  RAP BARS a metà velocità:"; for (int i = 0; i < 9; ++i) std::cout << " " << juce::String (onH[(size_t) i] / (2 * st), 2); std::cout << " (in ottavi)" << std::endl; }
+            // (la prima riga parte sul tasto; dalla seconda in poi l'ultima parola cade sul quattro della sua seconda battuta)
+            check (onH.size() >= 9 && std::abs (onH[0]) < 0.004 && std::abs (onH[8] - (16 + 12) * 2 * st) < 0.004, "RAP BARS a metà velocità: ogni riga si stende su due battute");
         }
         // un take che non sa le sue righe (fatto prima della 0.5.0): vale la fine di ogni frase
         {
             auto t = makeTake (8, 0.20, 0.04, 4);
             PlaySettings ps; ps.mode = modeFlow; ps.gate = 1.0f; ps.accent = 0.0f; ps.pattern = names.indexOf ("RAP BARS"); ps.unit = 0;
             auto on = onsetsOf (runEngine (*t, ps, 120.0, 4.2, 60), sr);
-            std::vector<double> want; for (int k : { 3, 6, 9, 12, 19, 22, 25, 28 }) want.push_back (k * st);
+            // (la prima frase parte sul tasto; la seconda arriva sul quattro della sua battuta)
+            std::vector<double> want; for (int k : { 0, 3, 6, 9, 19, 22, 25, 28 }) want.push_back (k * st);
             check (on.size() == want.size() && maxGridError (on, want) < 0.004, "RAP BARS con un take che non sa le sue righe: una frase per battuta");
         }
         // con STRETCH le parole si allargano (o si stringono) insieme alla riga
@@ -2257,6 +2364,8 @@ int main (int argc, char** argv)
         std::cout << "  testo AI ripulito:\n" << p.script.text << std::endl;
         check (p.script.text.contains ("concrete") && ! p.script.text.contains ("*") && ! p.script.text.contains ("!") && ! p.script.text.contains ("\""),
                "scrittore AI: testo ricevuto e ripulito");
+        check (p.report().contains ("FIRST DRAFT (no style") && p.report().contains ("concrete"),
+               "COPY LOG: anche senza uno stile e senza seconda passata, nel rapporto c'è la stesura di Claude");
         check (p.getLog().joinIntoString ("\n").contains ("blocks thinking+text") && p.getLog().joinIntoString ("\n").contains ("stop end_turn"),
                "scrittore AI: il modello pensa prima di scrivere e il testo arriva lo stesso (il difetto della 0.4.0)");
         p.aiKey = "ai-noeffort"; p.writeScript(); waitIdle (p);
@@ -2268,6 +2377,8 @@ int main (int argc, char** argv)
         p.aiKey = "bad"; p.writeScript(); waitIdle (p);
         check (p.script.text.isNotEmpty() && p.statusIsError(), "scrittore AI non disponibile: ripiega sullo scrittore interno");
         check (p.getStatus().contains ("not accepted"), "chiave AI sbagliata: il messaggio dice che la chiave non è stata accettata");
+        check (p.report().contains ("Claude did not answer") && p.report().contains ("built-in writer") && ! p.report().contains ("FIRST DRAFT"),
+               "COPY LOG: se Claude non risponde, il rapporto dice che il testo è dello scrittore interno");
         p.aiKey = "ai-nocredit"; p.writeScript(); waitIdle (p);
         check (p.statusIsError() && p.getStatus().contains ("No credit left"), "credito AI finito: il messaggio lo dice e dice dove ricaricare");
         p.aiKey = "ai-org"; p.writeScript(); waitIdle (p);
@@ -2660,15 +2771,37 @@ int main (int argc, char** argv)
                 check (told && second && s.getStatus().contains ("Written by Claude") && s.getStatus().contains ("Edited: 1 line rewritten"),
                        "stile rap: la riga di stato dice quanto può durare, poi che Claude è alla seconda passata, poi che ha finito");
             }
+            {
+                // 0.6.2, COPY LOG: un solo incolla dice la versione, com'è regolato il plugin, che cosa è stato chiesto,
+                // la prima stesura e la seconda, e il registro. Le chiavi non ci sono mai.
+                const auto rep = s.report();
+                check (rep.startsWith (juce::String ("TALKTOME ") + TTM_VERSION) && rep.contains ("R1 JAZZ RAP") && rep.contains ("TRACK notes: slowedit")
+                       && rep.contains ("== SCRIPT") && rep.contains (s.script.text.trim()) && rep.contains ("mode: FLOW") && rep.contains ("pattern: RAP BARS"),
+                       "COPY LOG: nel rapporto ci sono la versione, lo stile, le note sul pezzo, il copione e come si suona");
+                check (rep.contains ("FIRST DRAFT (R1 JAZZ RAP, effort high)") && rep.contains ("I count what I owe") && rep.contains ("SECOND PASS (editor), kept")
+                       && rep.contains ("An edited bar that carries the thought") && rep.contains ("== LOG ==") && rep.contains ("ai writer: R1 JAZZ RAP"),
+                       "COPY LOG: nel rapporto ci sono la prima stesura di Claude, la seconda e il registro");
+                check (s.aiKey.isNotEmpty() && s.elevenKey.isNotEmpty() && ! rep.contains (s.aiKey) && ! rep.contains (s.elevenKey)
+                       && ! rep.containsIgnoreCase ("api-key") && ! rep.containsIgnoreCase ("sk-ant"),
+                       "COPY LOG: nel rapporto le chiavi non ci sono");
+            }
+            s.script.brief = "dropline"; s.writeScript(); waitIdle (s);
+            check (s.report().contains ("SECOND PASS (editor), NOT kept"), "COPY LOG: se la seconda stesura non è stata tenuta, il rapporto lo dice");
             s.script.brief = {};
             s.talk(); waitIdle (s);
             {
                 const auto sent = mockLog();
                 check (sent.contains ("rapping, relaxed and conversational, steady rhythm") && s.currentTake() != nullptr && s.currentTake()->words.back().line >= 3,
                        "stile rap: TALK chiede alla voce di rappare, e il take sa le sue righe");
+                const auto rep = s.report();
+                outDir.getChildFile ("rapporto_esempio.txt").replaceWithText (rep);           // da rileggere a occhio
+                check (rep.contains ("== TAKE ==") && rep.contains (" words on ") && rep.contains ("voice " + s.currentTake()->voiceName) && rep.contains ("text spoken: "),
+                       "COPY LOG: nel rapporto c'è il take (voce, durata, parole, righe)");
             }
             s.script.useAi = false; s.writeScript();
             check (s.getStatus().contains ("need the AI writer"), "stile rap senza l'AI: il plugin dice che per il rap serve lo scrittore AI");
+            check (s.report().contains ("built-in writer (AI was off)") && ! s.report().contains ("FIRST DRAFT"),
+                   "COPY LOG: dopo un WRITE senza AI il rapporto non mostra le stesure di prima");
             s.script.useAi = true;
 
             // un progetto salvato con la 0.5.0 e uno stile rap aveva il disegno fisso di allora: riaperto, passa da solo al

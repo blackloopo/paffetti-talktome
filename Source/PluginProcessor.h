@@ -206,6 +206,11 @@ public:
     bool statusIsError() const noexcept             { return statusError.load(); }
     void setStatus (const juce::String&, bool isError = false);
     juce::StringArray getLog() const                { const juce::ScopedLock sl (statusLock); return logLines; }
+    /** Tutto quello che serve per capire da fuori che cosa è successo: versione, impostazioni, il copione, le stesure
+        dell'ultimo WRITE, il take, il registro. È quello che copia COPY LOG. Le chiavi non ci sono mai. */
+    juce::String report() const;
+    void setDrafts (const juce::String& d)          { const juce::ScopedLock sl (statusLock); lastDrafts = d; }
+    juce::String getDrafts() const                  { const juce::ScopedLock sl (statusLock); return lastDrafts; }
     void addLog (const juce::String&);
     int getChangeCount() const noexcept             { return changes.load(); }
     void changed() noexcept                         { ++changes; }
@@ -264,6 +269,7 @@ private:
     juce::CriticalSection statusLock;
     juce::String status { "Type a word, pick a style, press WRITE." };
     juce::StringArray logLines;
+    juce::String lastDrafts;                      // le stesure dell'ultimo WRITE con l'AI (prima, segni trovati, seconda), per il rapporto
 
     // i take sostituiti restano vivi qualche secondo: l'audio può ancora leggerli mentre sfumano
     // (e finché il motore non è andato avanti di almeno un secondo di audio: a motore fermo le voci non sfumano)

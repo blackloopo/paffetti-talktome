@@ -1333,7 +1333,8 @@ SetupPanel::SetupPanel (TalkProcessor& p) : proc (p)
                               });
     };
     showBtn.onClick = [this] { auto f = proc.getTakesFolder(); f.createDirectory(); f.revealToUser(); };
-    copyBtn.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (proc.getLog().joinIntoString ("\n")); proc.setStatus ("Log copied."); };
+    // COPY LOG copia il rapporto intero: versione, impostazioni, il copione, le stesure dello scrittore, il take, il registro
+    copyBtn.onClick = [this] { juce::SystemClipboard::copyTextToClipboard (proc.report()); proc.setStatus ("Report copied: settings, script, the writer's drafts and the log. Paste it wherever you need it. Your keys are not in it."); };
     closeBtn.onClick = [this] { commit(); if (onClose) onClose(); };
     for (auto* b : { &saveBtn, &folderBtn, &showBtn, &copyBtn, &closeBtn }) addAndMakeVisible (*b);
 }
@@ -1409,7 +1410,7 @@ void SetupPanel::paint (juce::Graphics& g)
     label ("4  TAKES FOLDER", 338);
     note (proc.getTakesFolder().getFullPathName(), 360, 30, col::cream);
 
-    label ("LOG (if something fails, press COPY LOG and paste it to Claude)", 424);
+    label ("LOG (COPY LOG copies everything for Claude: settings, script, drafts, log. Never your keys)", 424);
 }
 
 void SetupPanel::resized()

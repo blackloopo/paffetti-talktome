@@ -604,23 +604,24 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
     if (sc != nullptr && (sc->events.empty() || ! singOn (ps, t) || t->pitch->syllCount.load() <= 0)) sc = nullptr;
     if (sc != nullptr)
     {
-        // MELODY: le sillabe sulle note della melodia. Si parte dal prossimo sedicesimo (o subito, a trasporto fermo).
+        // MELODY: le sillabe sulle note della melodia. La prima nota suona nell'istante del tasto.
         auto pu = ps; pu.unit = 2;
         buildUnits (t, pu);
         if (! tr.playing) blockBeat0 = -(double) samplePos * beatsPerSample;
         const double now = beatAt (samplePos);
-        const double lateTol = 0.045 * tr.bpm / 60.0;
         flow = Flow();
-        flow.note = note; flow.vel = vel; flow.score = sc;
-        flow.origin = std::ceil ((now - lateTol) * 4.0 - 1.0e-9) / 4.0;
+        flow.note = note; flow.vel = vel; flow.score = sc; flow.first = true;
+        // la nota suonata è la prima nota della melodia: parte subito; le altre stanno sulla griglia contata dal
+        // sedicesimo più vicino al tasto
+        flow.origin = std::round (now * 4.0) / 4.0 - sc->events[0].beat;
         flow.ev = 0;
-        flow.nextBeat = flow.origin + sc->events[0].beat;
+        flow.nextBeat = juce::jmin (now, flow.origin + sc->events[0].beat);
         flow.melNote = (float) (sc->events[0].midi + sc->transpose);
         flow.active = true;
         const auto& e0 = sc->events[0];
         flow.pre = (e0.syl >= 0 && e0.syl < unitCount) ? preBeatsFor (t, units[e0.syl], ps, tr, 0.0) : (double) singLatency (t) * beatsPerSample;
         flow.rng = 0x9E3779B9u ^ ((juce::uint32) unitCount * 2246822519u);       // sempre uguale per lo stesso take: ogni partenza suona come quella stampata
-        flow.shift = juce::jmax (0.0, flowShift (ps, tr, true, 0.0));
+        flow.shift = 0.0;                                 // la nota suonata col tasto non aspetta nemmeno FEEL
         lastPattern = ps.pattern; lastRate = ps.rate; lastUnit = ps.unit; lastSteps = ps.stepsOverride;
         return;
     }
@@ -639,10 +640,18 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
         if (len > 0) { clock.steps = ps.stepsOverride; clock.length = len; }
     }
     const double now = beatAt (samplePos);
-    const double lateTol = 0.045 * tr.bpm / 60.0;        // chi suona 45 ms dopo il passo parte comunque subito
 
+    // LA NOTA È L'INIZIO DELLA FRASE. La prima parola suona nell'istante in cui il tasto viene premuto: non aspetta né il
+    // passo né la battuta. Le parole dopo vanno sulla griglia del progetto, contata dal punto di griglia più vicino alla
+    // nota: chi suona un filo prima o un filo dopo resta comunque a tempo.
     flow = Flow();
-    flow.note = note; flow.vel = vel; flow.natural = pat.natural;
+    flow.note = note; flow.vel = vel; flow.natural = pat.natural; flow.first = true;
+    // il passo della griglia più vicino a "adesso"
+    auto nearestStep = [this] (double beat)
+    {
+        const auto after = clock.stepAtOrAfterBeat (beat);
+        return (clock.timeOf (after) - beat <= beat - clock.timeOf (after - 1)) ? after : after - 1;
+    };
 
     if (flow.natural)
     {
@@ -670,26 +679,43 @@ void Engine::startFlow (int note, float vel, const Take* t, const PlaySettings& 
             }
         }
         unitCount = m;
-        flow.startStep = clock.stepAtOrAfterBeat (now - lateTol);
         if (pat.bars)
         {
-            // le righe stanno sulle battute del progetto: si parte dalla prima battuta utile (subito, se il tasto è sulla battuta)
+            // RAP BARS: la battuta della frase comincia sulla nota. La prima riga parte sul tasto (non aspetta di
+            // arrivare giusta sul suo quattro); le righe dopo restano come sono, ognuna con la rima sul quattro.
             flow.bars = true;
-            const juce::int64 spb = 16, st = flow.startStep;
-            flow.startStep = (st >= 0 ? (st + spb - 1) / spb : -((-st) / spb)) * spb;
+            const auto d = units[0].offStep;
+            for (int k = 0; k < unitCount; ++k) { units[k].offStep -= d; if (units[k].lineEnd) break; }
         }
-        flow.nextBeat = naturalBeat (units[0], ps);
+        // dove comincia la griglia della frase: sul passo più vicino alla nota. Se i passi sono più larghi di un
+        // sedicesimo (NATURAL 1/8, SPEED 1/2x) vale il sedicesimo più vicino: chi suona in levare resta in levare.
+        const bool fine = clock.stepBeats <= 0.25 + 1.0e-9 || pat.stepsPerBar % 3 == 0;
+        juce::int64 s0 = nearestStep (now);
+        if (! fine)
+        {
+            const double gb = std::round (now * 4.0) / 4.0;
+            s0 = clock.stepAtOrAfterBeat (gb - 1.0e-6);
+            if (clock.timeOf (s0) > gb + 1.0e-6) --s0;                       // l'ultimo passo non dopo quel sedicesimo
+            flow.gridShift = juce::jmax (0.0, gb - clock.timeOf (s0));
+        }
+        flow.startStep = s0 - units[0].offStep;
+        flow.nextBeat = juce::jmin (now, naturalBeat (units[0], ps));          // subito
     }
     else
     {
-        flow.step = clock.onsetAtOrAfter (clock.stepAtOrAfterBeat (now - lateTol));
-        flow.nextBeat = clock.timeOf (flow.step);
+        // disegni fissi: la prima parola suona subito; le altre sui colpi del disegno, che resta agganciato alle battute
+        // del progetto. Se al prossimo colpo del disegno manca meno di un passo, la prima parola è quel colpo (due parole
+        // a meno di un passo l'una dall'altra sarebbero un inciampo).
+        auto s0 = nearestStep (now);
+        if (! clock.isOnset (s0) && clock.isOnset (s0 + 1) && clock.timeOf (s0 + 1) - now < clock.stepBeats) ++s0;
+        flow.step = s0;
+        flow.nextBeat = juce::jmin (now, clock.timeOf (s0));                     // subito
     }
     flow.next = 0;
     flow.active = true;
     flow.pre = preBeatsFor (t, units[0], ps, tr, 0.0);
     flow.rng = 0x9E3779B9u ^ ((juce::uint32) unitCount * 2246822519u);       // sempre uguale per lo stesso take: ogni partenza suona come quella stampata
-    flow.shift = juce::jmax (0.0, flowShift (ps, tr, flow.natural ? false : clock.isAccent (flow.step), 0.0));     // la prima non può partire prima di adesso
+    flow.shift = 0.0;                                     // la parola suonata col tasto non aspetta nemmeno FEEL: il tempo lo dà chi suona
     lastPattern = ps.pattern; lastRate = ps.rate; lastUnit = ps.unit; lastSteps = ps.stepsOverride;
 }
 
@@ -710,6 +736,7 @@ void Engine::resyncFlow (double now)
         auto st = clock.stepAtOrAfterBeat (now) - off;
         if (flow.bars) { const juce::int64 spb = 16; st = (st >= 0 ? (st + spb - 1) / spb : -((-st) / spb)) * spb; }      // la riga resta sulla sua battuta
         flow.startStep = st;
+        flow.gridShift = 0.0;
         flow.nextBeat = clock.timeOf (flow.startStep + off);
     }
     else
@@ -816,13 +843,14 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
     if (flow.natural)
     {
         // DUB VERSION senza un disegno: restano le parole che cadono sul battito
-        if (ps.dub) { const int perBeat = juce::jmax (1, clock.length / 4); muted = (clock.idx (flow.startStep + u.offStep) % perBeat) != 0; }
+        if (ps.dub) { const int perBeat = juce::jmax (1, clock.length / 4); muted = ! flow.first && (clock.idx (flow.startStep + u.offStep) % perBeat) != 0; }
         if (nextIdx < unitCount)
             nextBeat = naturalBeat (units[nextIdx], ps);
         else if (ps.loop)
         {
             const double boundary = std::ceil ((here + durBeats) / bar - 1.0e-6) * bar;
             flow.startStep = clock.stepAtOrAfterBeat (boundary);
+            flow.gridShift = 0.0;
             nextIdx = 0;
             nextBeat = naturalBeat (units[0], ps);
         }
@@ -831,7 +859,7 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
     }
     else
     {
-        accent = clock.isAccent (flow.step);
+        accent = flow.first || clock.isAccent (flow.step);          // la parola suonata col tasto è sempre un colpo forte
         muted = ps.dub && ! accent;                       // DUB VERSION: parlano solo i colpi forti
         flowStep.store (clock.idx (flow.step));
         auto m = clock.onsetAtOrAfter (flow.step + 1);
@@ -875,6 +903,7 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
     const double nextLand = juce::jmax (nextBeat + shiftNext, land + 1.0e-4);
     auto advance = [&]
     {
+        flow.first = false;
         if (ended) { flow.active = false; flow.pre = 0.0; }
         else       { flow.next = nextIdx; flow.nextBeat = nextBeat; flow.pre = preNext; flow.shift = shiftNext; }
     };
