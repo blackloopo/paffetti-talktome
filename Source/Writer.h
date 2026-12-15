@@ -29,6 +29,7 @@ struct WriterRequest
     // 0.6.0: la famiglia dello stile decide chi scrive (un MC, un autore di ritornelli, una voce da campionare)
     juce::String family;             // "RAP", "SUNG", "SPOKEN", "DUB"; vuoto = nessuno stile
     bool meterRange = false;         // rap: "meter" non è un conto esatto ma quante sillabe tiene una battuta (da -3 a +2)
+    bool duo = false;                // la voce B è accesa: nel rap due MC si passano le barre (righe A: e B:)
 };
 
 class Writer

@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.6.0
+TALKTOME  –  versione 0.6.1
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -18,7 +18,7 @@ a cambiarlo: è quello che è successo passando alla 0.5.0.
    Lo trovi negli strumenti (Plug-Ins) sotto Black Loops: TALKTOME.
    Va caricato su una traccia MIDI.
 4. Per sapere quale versione sta girando: in alto a destra nel plugin, accanto a SETUP,
-   c'è scritto V0.6.0. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
+   c'è scritto V0.6.1. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
 
 
 LA CHIAVE ELEVENLABS (una volta sola)
@@ -90,6 +90,30 @@ IN TRE MOSSE
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
 
 
+LA 0.6.1: FRASI CHIARE, DA CONVERSAZIONE, E UN HOOK CHE TORNA
+Cambia solo lo scrittore, per rispondere a quello che hai chiesto la notte del 15 dicembre:
+niente "robe senza senso", frasi giuste, alla Tribe Called Quest e Erykah Badu, che stiano
+bene su un pezzo house. Il flow, le voci e tutto il resto sono quelli della 0.6.0.
+  - La prima regola dello scrittore rap adesso è: dillo chiaro. Ogni barra è una frase che
+    una persona direbbe davvero a un amico, con parole di tutti i giorni, e si deve capire
+    al primo ascolto, sopra un beat forte, anche da chi non è di madrelingua. Niente
+    indovinelli, niente immagini surreali, niente oggetti messi lì al posto delle idee. La
+    profondità sta in quello che la voce pensa, non in quanto è difficile capirla.
+  - Gli esempi che Claude vede sono rifatti tutti in questo registro. Quelli della 0.6.0
+    erano troppo ermetici (li avevo scritti io): avrebbero tirato verso gli indovinelli.
+  - L'HOOK: una strofa rap si apre con l'hook e ci torna in chiusura (in sedici barre anche
+    a metà). È una riga corta, di parole semplici, che si può mettere in loop da sola.
+    Sotto i trattini arrivano tre altri hook e un distico di ricambio. Se in TRACK chiedi
+    un'altra forma, vale quella.
+  - Nella seconda passata Claude fa prima la "prova dell'orecchio": ogni riga che uno
+    sconosciuto non capirebbe al volo la riscrive in parole semplici.
+  - Anche ritornelli e parlato hanno la stessa regola: si devono capire al primo ascolto.
+  - Lo scrittore sa se la voce B è accesa: scrive a due voci (righe A: e B:) solo allora.
+  - JAZZ RAP ha Erykah Badu fra i riferimenti; RHYME CHAIN resta fitto di rime, ma ogni riga
+    deve avere un senso chiaro.
+Non verificato: i testi veri di Claude con queste istruzioni. Io non posso chiamare Claude
+con la tua chiave: il primo testo vero lo vedi tu.
+
 LA 0.6.0: RAP VERO, TESTI CON UN PENSIERO, VOCI PER OGNI STILE
 Tre cose nuove, nate da quello che non andava nella 0.5.0.
 
@@ -126,24 +150,24 @@ le istruzioni chiedevano cose concrete e piatte, e negli stili c'erano elenchi d
 che Claude infilava una dopo l'altra. Adesso:
   - in tutti gli stili vale una regola in più: concreto non vuol dire piatto. Ogni testo
     deve avere un pensiero sotto, e le immagini servono a portarlo;
-  - con gli stili rap scrive "un MC": strada e cool in superficie, una testa che pensa
-    sotto, nella scuola di A Tribe Called Quest, J Dilla e Slum Village, MF DOOM, Common,
-    OutKast, Mos Def, Talib Kweli. Rime di due e tre sillabe, rime dentro la barra, niente
-    frasi fatte del genere, niente fatti piatti;
+  - con gli stili rap scrive "un MC": strada e cool, con un pensiero vero dietro, nella
+    scuola di A Tribe Called Quest, J Dilla e Slum Village, Common, Mos Def, Talib Kweli,
+    OutKast, Erykah Badu, MF DOOM. Frasi da conversazione, rime che cadono da sole, niente
+    frasi fatte del genere, niente elenchi di cose (dalla 0.6.1: vedi sopra);
   - con gli stili cantati (HOOK, SOUL, FUNK, BREATH) scrive "un autore di ritornelli":
     poche parole con una storia dietro, non un elenco di cose;
   - a Claude vengono mostrati tre esempi del livello voluto, scritti apposta per il plugin
     (non presi da dischi). Se ne copia una riga, il plugin gliela rimanda indietro;
   - per rap e ritornelli Claude ragiona di più e lavora in due passate: scrive, poi rilegge
-    da editor, cambia le righe più deboli e controlla che ce ne sia una da citare. Ci può
+    da editor, cambia le righe più deboli e controlla che l'hook resti in testa. Ci può
     mettere un minuto o due (non l'ho misurato: la riga di stato dice a che punto è), e
     costa qualche centesimo in più (vedi QUANTO COSTA);
   - LUNGHEZZA con gli stili rap: 2 BARS (un distico da mettere in loop), 8 BARS, 16 BARS.
     Quante sillabe tiene una battuta lo decide il tempo del progetto (circa 9 a 122 BPM,
     12 a 90): il plugin lo dice a Claude e controlla solo le righe molto più lunghe o
     molto più corte. Sedici barre sono 700-900 crediti ElevenLabs per take;
-  - sotto la riga di trattini (---) arrivano i ricambi: due distici per il rap, tre
-    ritornelli diversi per gli stili cantati. Non vengono detti: servono a scegliere;
+  - sotto la riga di trattini (---) arrivano i ricambi: tre hook e un distico per il rap,
+    tre ritornelli diversi per gli stili cantati. Non vengono detti: servono a scegliere;
   - più parole nel campo della parola ("time and space"): Claude le usa separate, ognuna
     dove fa il suo lavoro, senza ripetere la frase intera come riempitivo;
   - le note in TRACK adesso possono anche chiedere cose (un soggetto, parole da usare, un

@@ -169,12 +169,11 @@ const StyleProfile table[] = {
       true, false, "", 0.3f, true, true, 0, 0.0f,
       "SP-12", "WARM", 0.55f,
       "STREET", true,
-      "Conversational underground rap over a dusty jazz loop: relaxed, warm, clever, an MC thinking out loud among "
-      "friends. He is street-level and well-read at once: he notices what others walk past and says what it means in a "
-      "way that sounds like a joke until it lands. Two voices may trade bars (A: and B:). Subjects: what the block has "
-      "taught him, time and money, family, records, the city changing, the sky over the corner. Humour and self-irony; "
-      "no bragging about money or violence, no sermon. (Tone anchors: A Tribe Called Quest and Q-Tip, Slum Village and "
-      "J Dilla, Common, Mos Def, Talib Kweli, Bahamadia.)",
+      "Conversational underground rap: relaxed, warm, witty, an MC talking to friends over a jazzy loop. Street-level "
+      "and thoughtful at once: the MC says what they have noticed about their own life in plain words, with a dry "
+      "humour that makes the point land. It should sound like the smartest person at the kitchen table, never like a "
+      "poet and never like a preacher. Self-irony; no bragging about money or violence, no sermon. (Tone anchors: A "
+      "Tribe Called Quest and Q-Tip, Slum Village and J Dilla, Common, Mos Def, Talib Kweli, Erykah Badu, Bahamadia.)",
       "Voices: hip hop, warm, conversational. Voice B ON = a second MC.",
       "Yeah.|Uh.|Check it.|Word.|Right.|Come on.",
       "HIP HOP  M|RAPPER|LAID BACK|EAST COAST|BROOKLYN|HIP HOP  F|COOL|CORNER PHILOSOPHER",
@@ -185,12 +184,12 @@ const StyleProfile table[] = {
       true, false, "", 0.3f, true, true, 0, 0.0f,
       "DUSTY 12\"", "LOW & SLOW", 0.30f,
       "STREET", true,
-      "Dense, deadpan, abstract rap: the rhymes interlock across the bar and spill over into the next one, the delivery "
-      "is low and unbothered, the mind behind it is strange and exact. Build each couplet on one vowel pattern of two or "
-      "three syllables and land it at least three times: inside the bar, at its end, and at the start of the next one. "
-      "Odd concrete nouns (kitchen things, cartoons, tools, food, science) used to say something true about people; dry "
-      "punchlines, an outsider's humour, a sudden cosmic or southern turn of imagination. No stock flexing. Write the "
-      "lines at the long end of the range. (Tone anchors: MF DOOM, OutKast, Jean Grae.)",
+      "Dense, deadpan rap: the rhymes interlock across the bar and spill over into the next one, the delivery is low "
+      "and unbothered. Build each couplet on one vowel pattern of two or three syllables and land it at least three "
+      "times: inside the bar, at its end, and at the start of the next one. The humour is dry and a little odd, an "
+      "outsider's eye on ordinary things, but every line still makes plain sense the first time it is heard: the "
+      "density is in the rhymes, never in the meaning. No stock flexing. Write the lines at the long end of the range. "
+      "(Tone anchors: MF DOOM, OutKast, Jean Grae.)",
       "Voices: hip hop, low, gravelly, deadpan.",
       "Uh.|Yeah.|Hm.|Right.|Ha.|Next.",
       "HIP HOP  M|RAPPER|GRAVEL|DEEP|COOL & DRY|VILLAIN|WEST COAST|ATLANTA",

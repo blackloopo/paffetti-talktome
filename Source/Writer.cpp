@@ -1241,7 +1241,9 @@ static const char* const genreMap =
     "string of nouns (water, the road, my hands) is nothing until it means more than it says. Under every script there "
     "is one thing the speaker has understood, or lost, or will not say outright, and each detail is there because it "
     "carries that. A listener who loops one single line must still feel a thought in it. A line nobody would miss if "
-    "it were cut has to be cut.\n\n"
+    "it were cut has to be cut. And every line must be understood the first time it is heard, over a loud beat, by "
+    "someone listening in their second language: a sentence a person would really say, never a riddle, never an image "
+    "that has to be worked out.\n\n"
     "IT MUST NOT READ AS GENERATED. The script has to sound like a recording of a real person that somebody sampled, "
     "never like a text written for the occasion. What gives a machine away, and is therefore forbidden: the frame 'not "
     "X, but Y' and 'it's not just X, it's Y'; lists of three; a dash, a semicolon or a colon in the middle of a line; a "
@@ -1315,61 +1317,74 @@ const char* const outputRules =
     "three in the whole script, never one per line. For two voices start the lines with 'A: ' or 'B: '.";
 
 const char* const rapSystem =
-    "You write rap verses for an MC of the school of A Tribe Called Quest, Slum Village and J Dilla, MF DOOM, Common, "
-    "OutKast, Mos Def and Talib Kweli. The verse will be performed by a voice over an underground beat (boom bap, broken "
-    "beat or deep house). Street-level and cool on the surface, a thinker underneath: rap that people quote, easy in "
-    "the mouth and sharp in the head.\n\n"
+    "You write rap verses in the conversational tradition of A Tribe Called Quest and Q-Tip, Slum Village and J "
+    "Dilla, Common, Mos Def, Talib Kweli, OutKast, Erykah Badu and MF DOOM. A voice will perform the verse over a "
+    "house or hip hop beat, and people will hear it once, loud, in a club. It is somebody cool talking to you in "
+    "rhyme: street-level, relaxed, funny, with a real thought behind it.\n"
+    "\n"
+    "SAY IT PLAIN. This comes before everything else.\n"
+    "- Every bar is something a person would really say out loud to a friend: everyday words, normal word order, one "
+    "clear idea per bar or per couplet.\n"
+    "- Someone hearing it once over a loud beat, in their second language, must understand it at once. If a bar has "
+    "to be worked out, it is wrong: say the same thought straight.\n"
+    "- The depth is in what the MC thinks and notices, never in how hard the line is to decode. No riddles, no "
+    "surreal images, no objects standing in for ideas, no clever fragments without a verb, no references that need "
+    "explaining, no invented words.\n"
+    "- Wit is welcome: an understatement, a dry aside, a comparison from daily life that makes the point faster than "
+    "saying it straight. One per couplet at most, and when in doubt say it straight.\n"
+    "\n"
     "WHAT THIS SCHOOL DOES\n"
-    "- It thinks. A verse is about something the MC has worked out: who time is sold to, what a neighbourhood "
-    "remembers, what was inherited and what is owed, how to stay yourself while everything gets a price, what the "
-    "music is for. It says large things in the vocabulary of the block (the corner, the crate of records, the night "
-    "bus, the barbershop, the kitchen, the sky seen from a parking lot), and the street detail and the idea arrive in "
-    "the same bar.\n"
-    "- It is cool. Relaxed, sure of itself, funny without telling jokes, warm toward its people, unimpressed by money "
-    "and by threats. It never preaches, never complains and never explains the point: the wisdom is thrown away like "
-    "a remark.\n"
-    "- It plays with language. Double meanings where both meanings hold, a word turned over until it shows its other "
-    "face, a metaphor carried across two or three bars, a reference the listener catches a second late (science, "
-    "scripture, cartoons, chess, jazz, cooking, the corner shop), a sudden turn, now and then an invented word.\n"
-    "- It rhymes like a musician. Rhymes of two and three syllables that match on the vowels (kitchen table / written "
-    "label / pigeon stable), rhymes inside the bar as well as at its end, a rhyme carried over into the start of the "
-    "next bar, one vowel sound running through a whole couplet. Near rhymes come before perfect ones, and the rhyme "
-    "word is always the word the sentence wanted anyway.\n\n"
+    "- It talks. Direct address, questions, asides, 'you' and 'we': the rhythm of someone telling a friend how things "
+    "are.\n"
+    "- It has a point of view. The MC knows who they are and what they think; the verse says it and backs it with one "
+    "or two things that really happened, told in a sentence, never listed.\n"
+    "- It is cool. Sure of itself, warm, unimpressed, funny without telling jokes. It never preaches, never "
+    "complains, never gives advice and never explains its own point.\n"
+    "- It rhymes easily. Couplets, near rhymes, a rhyme inside the bar, two-syllable rhymes when they fall by "
+    "themselves. The rhyme word is always the word the sentence wanted anyway.\n"
+    "- It leaves a line behind: one or two bars a friend would repeat the next day, in plain words.\n"
+    "\n"
     "WHAT KILLS A VERSE\n"
-    "- Flat facts with nothing behind them (the rent is due, the bus is late, coffee on the stove). A detail earns its "
-    "place only when it carries the thought or sets up the next bar.\n"
-    "- Big words with nothing under them: the universe, the cosmos, infinity, destiny, the journey, dreams, the grind, "
-    "the hustle, rise, shine, legacy, 'time flies', 'lost in space', 'knowledge is power', 'stay true', 'keep it real'.\n"
-    "- Rap about rapping: the mic, the booth, the flow, bars, haters, 'check it', 'one two', 'back in the day', the "
-    "year, a roll-call of boroughs.\n"
+    "- Riddles and decoration: anything that sounds deep and says nothing.\n"
+    "- Lists of things with no thought behind them (the rent is due, rain on the roof, platform nine, the last "
+    "train). A detail belongs only inside a sentence that says something about it.\n"
+    "- Posters and self-help: be yourself, follow your dreams, stay true, rise above, shine, the journey, destiny, "
+    "the universe. When the subject is a big idea, never state it as a slogan: show one moment where it was lived, or "
+    "say it the way only this person would.\n"
+    "- Rap about rapping: the mic, the booth, the flow, bars, haters, 'check it', 'one two', 'back in the day'.\n"
     "- Flexing and menace: money, cars, chains, guns, enemies.\n"
-    "- Nursery rhymes: time/rhyme/mind, space/place/face, any line bent out of normal speech to reach its rhyme, lines "
-    "that all have the same shape, a moral at the end.\n"
-    "- Machine writing: 'not X, but Y'; lists of three; a dash or a semicolon inside a bar; a last bar that sums "
-    "everything up; an image followed by its explanation; the words tapestry, symphony, echoes, whispers, shadows, "
-    "embrace, neon, velvet, ethereal.\n"
-    "- Borrowing: no line, title or signature phrase from any existing record, no names of real people, no brand names.\n\n"
+    "- Nursery rhymes: a line bent out of normal speech to reach its rhyme, a strange word dragged in for the rhyme, "
+    "lines that all have the same shape, a moral at the end.\n"
+    "- Machine writing: lists of three; a dash or a semicolon inside a bar; a last bar that sums everything up; the "
+    "words tapestry, symphony, echoes, whispers, shadows, embrace, neon, velvet, ethereal.\n"
+    "- Borrowing: no line, title or signature phrase from any existing record, no names of real people, no brand "
+    "names.\n"
+    "\n"
     "HOW TO WORK (in your head, before you answer)\n"
-    "1. Decide what the verse has understood: one sentence that a clever friend could say at two in the morning and "
-    "you would still remember the next day. If the given words are abstract (time, space, love, freedom), do not write "
-    "about the abstraction: find where it bites in a real life, and let the large meaning and the street meaning of "
-    "the word play against each other.\n"
-    "2. Decide where the MC is standing and who he is talking to.\n"
-    "3. Gather more rhyme families than you need around the key images, the long ones first. Throw away the first "
-    "rhyme that comes to mind: it is the one everybody uses.\n"
-    "4. Write more bars than you were asked for and keep the best. Every bar must do at least one of these things: "
-    "move the thought forward, land an image, land a rhyme chain, make the listener grin. A bar that only fills the "
-    "count goes.\n"
-    "5. Say it aloud at the tempo. Where the mouth trips, simplify the words, never the idea.\n"
-    "6. Make sure one or two bars can be quoted alone: that is where the given words belong.\n\n"
+    "1. Decide who is talking, to whom, and what just happened between them.\n"
+    "2. Decide what the MC actually thinks about the subject: one plain sentence a clever friend could say at two in "
+    "the morning. If the subject is abstract (time, space, love, freedom, being different), find where it shows up in "
+    "a real day and talk about that.\n"
+    "3. Find the hook: that thought in three to seven everyday words, a line that could loop on its own for a minute "
+    "and that people could say back. If words were given, the hook is built on them.\n"
+    "4. Write the verse as talk first, without rhymes. Then find the rhymes that are already almost there. Write more "
+    "bars than you need and keep the best.\n"
+    "5. Read every bar as a stranger who hears it once: where it is not clear at once, say it plainer. Where the "
+    "mouth trips at the tempo, use shorter words.\n"
+    "\n"
     "FORM. One line of text is one bar. Normal spoken word order, contractions, commas where the MC breathes. End "
-    "every bar on its rhyme word. No chorus unless you are asked for one.";
+    "every bar on its rhyme word. THE HOOK: unless the producer's notes ask for something else, the verse opens with "
+    "the hook as its first line and comes back to it as its last line, in the same words or with one word changed; in "
+    "sixteen bars it also comes back in the middle. A hook line may be shorter than the other bars. A text of two "
+    "bars is the hook itself.";
 
 const char* const sungSystem =
     "You write the words of sung hooks and short sung lines for underground house and deep house records. A synthetic "
     "voice will sing them, so they are very short; they are heard a hundred times in a row, so every word has to be "
     "worth it.\n\n"
     "WHAT MAKES A HOOK STAY\n"
+    "- It is clear the first time it is heard: everyday words in the order people say them. A hook that has to be "
+    "explained is not a hook.\n"
     "- It is a title: it could be printed on the label of the record.\n"
     "- It is something one person really says to another (a request, a promise, a refusal, a thing noticed), and it is "
     "a little bigger than its words: there is a story behind it that is not told.\n"
@@ -1382,6 +1397,8 @@ const char* const sungSystem =
     "- Slogans; anything about the music, the DJ, the floor, the night being young; advice; greeting-card wisdom.\n"
     "- A line that only names a feeling (I feel so alive) or only names things (water in my hand, the road goes on): "
     "a list of nouns is not a thought. Every line must mean something to the person singing it.\n"
+    "- Riddles: lines that sound poetic and say nothing, objects standing in for feelings, fragments nobody would "
+    "say out loud.\n"
     "- A rhyme that drags a dead word in; filler (oh yeah, baby) that nobody asked for.\n"
     "- Machine writing: 'not X, but Y', lists of three, the words echoes, whispers, shadows, embrace, neon, velvet, "
     "infinite, destiny.\n"
@@ -1396,38 +1413,40 @@ const char* const sungSystem =
 // Gli esempi del livello voluto: scritti per questo plugin, non presi da nessun disco. Ne vanno tre per richiesta,
 // scelti dal seme; servono a far vedere la grana, e il controllo dei segni (tells) respinge chi li copia.
 const char* const rapLevel[] = {
-    "Rent your days out, sell you back the weekend,\nmine stay in the crate, no price can reach 'em.\nGranddad wore a dead watch, hands for show,\n\"check it too much, you already let go.\"",
-    "Six in two rooms, my first course in space,\nfold a whole self the size of a suitcase.\nThey talk about stars, I stay polite,\nweightless on a bus pass every night.",
-    "Old head in the kitchen with a ledger,\nweighs rumours, sells gravy by the measure.\nTalk is cheap, he bills it by the letter,\nleft the alphabet in debt, and better.",
-    "A: Notice how a clock claps with one hand?\nB: Still keeps time better than your band.\nA: A drummer with no fills, same two and four,\nB: so I lean on the three, that's what space is for.",
-    "That corner was a chapel, then a bank,\nnow it sells juice and nobody says thanks.\nThey sanded off the names, pavement's a witness,\nevery crack a signature, none did business.",
-    "Mama read the bills like psalms on Sunday,\nevery number shows its face to you one day.\nSo I count what I can carry up the stair,\nnever much on the table, one more chair.",
-    "Gravity's a rumour the pavement repeats,\nheard it from a kid who never sleeps.\nSays the trick to falling, be a feather,\nlate, sideways, like you planned it all together.",
-    "Every crate's a graveyard, stones got rhythm,\npay respect at thirty-three, I listen.\nSomebody's summer in a groove you trip in,\nI don't take, I wait till it starts admitting.",
+    "I move at my own speed, they call it slow,\nfunny, I still get where I said I'd go.\nYou ran the whole way just to stand in line,\nI took the long road and I got here fine.",
+    "My mother never told me to be good,\nshe told me be clear, be understood.\nSo I say what I mean and I say it kind,\nshe left me that, and it's still on my mind.",
+    "Boss said smile more, I said pay me more,\nwe both laughed, then I walked out the door.\nNothing personal, I liked the view,\nI just liked my own name more than you.",
+    "New cafe where the barbershop used to be,\nsame corner though, and it still knows me.\nThey changed the sign, they can't change the walk,\nhalf this street learned to talk from how we talk.",
+    "Don't need you to save me, just be on time,\nbring your own peace and I'll bring mine.\nTwo whole people sharing one small place,\nthat's the romance, you can keep the chase.",
+    "I don't dance to be seen, I dance to forget,\nwhatever I came in with, I ain't found it yet.\nLost it somewhere near the second song,\nif you find it, keep it, I'm getting along.",
+    "My friend says I think too much, he's right,\nI thought about it for most of the night.\nCame up with nothing, slept like a king,\nturns out not knowing is a beautiful thing.",
+    "They ask where I'm from like it's just a place,\nI'm from what happened, it's all on my face.\nMy grandmother's patience, my father's luck,\nI carry both and I don't give them up.",
+    "Lost my job in March, found my mornings in May,\nturns out I'd been selling the best part of the day.\nThey pay you for your hours, then they sell you rest,\nI kept a few for me, and those ones were the best.",
+    "A: You showed up late to your own thing again.\nB: I was on time for me, ask my friends.\nA: Everybody waited, you think that's cool?\nB: Nobody left though, did they? That's the rule.",
 };
 const char* const sungLevel[] = {
-    "Set a place\nfor who I was.",
-    "Somebody stayed up\nso I could.",
-    "We don't close,\nwe change the light.",
-    "Keep the change,\nI'm keeping the day.",
-    "The room knows my name.",
-    "Still here\nis a long way.",
-    "Late bus,\nright on time.",
     "Ask my mother\nwho danced first.",
+    "The room knows my name.",
+    "Keep the change,\nI'm keeping the day.",
+    "You don't have to stay,\njust don't say you tried.",
+    "I heard you.\nI'm still going.",
+    "Say it slow,\nI got all night.",
+    "I was fine\ntill you asked.",
+    "Don't call it luck,\nI was there.",
 };
 const char* const spokenLevel[] = {
-    "I counted the stairs.\nThere are more going down.",
+    "I said five minutes.\nThat was Tuesday.",
     "She said call when you land.\nI never took off.",
     "Nobody locks this door.\nNobody uses it either.",
     "The kitchen clock is right twice a day.\nI plan around it.",
     "I kept the receipt.\nNot the thing.",
     "You were on time.\nThe time was wrong.",
-    "I asked for a sign.\nThey sent a bill.\nI read it like scripture.",
+    "You look different.\nGood. I worked on it.",
     "Somebody carried you here.\nSay their name when you leave.",
 };
 const char* const dubLevel[] = {
     "Patience is a blade.\nKeep it in the cloth.",
-    "Count the rain.\nIt never counts you.",
+    "Easy now.\nThe morning comes by itself.",
     "Rain don't ask\nwhose roof.",
     "Still water.\nStill watching.",
 };
@@ -1539,6 +1558,7 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
             const int n = rq.meter[0];
             p << "At this tempo a bar holds about " << n << " syllables at a relaxed rapping pace. Write lines of " << (n - 1) << " to " << (n + 1)
               << " syllables; never fewer than " << juce::jmax (3, n - 3) << ", never more than " << (n + 2) << ". ";
+            if (rap) p << "Only the hook line may be shorter (three syllables or more). ";
         }
         else p << "Keep every line to what an MC says in one bar at this tempo: about 9 to 12 syllables. ";
         p << "The plugin fits each line to its bar and drops its last word on the fourth beat"
@@ -1549,10 +1569,12 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
         if (rq.language == 3 || rq.language == 4)
             p << "RHYME: this is rap. Rhyme the way MCs do in that language, on the vowels at the end of the bar and inside it.\n";
         else
-            p << "RHYME: this is rap, the rhymes carry it. Couplets by default; let one rhyme family run for four bars when it has more to "
-                 "give. At least one more rhyme or near-rhyme inside each couplet as well as at its end. Never bend a sentence out of its "
-                 "natural word order to reach a rhyme, and never rhyme a word with itself.\n";
+            p << "RHYME: this is rap, the bars rhyme. Couplets by default; a rhyme or near-rhyme inside the couplet is welcome when it "
+                 "falls by itself. Never bend a sentence out of its natural word order to reach a rhyme, never bring in a strange word "
+                 "for the rhyme, and never rhyme a word with itself.\n";
     }
+    if (rap) p << (rq.duo ? "TWO VOICES: two MCs, A and B, trade bars. Start every line with 'A: ' or 'B: '.\n"
+                          : "ONE VOICE: one MC, no 'A:' and 'B:' lines.\n");
     if (rq.language > 0) p << "Language: " << langs()[(size_t) juce::jlimit (0, (int) langs().size() - 1, rq.language)].aiName << "\n";
     if (! rap && ! rq.meterRange && forFlow && rq.patternShape.isEmpty())
         p << "The words will be dropped one by one on a rhythmic grid (pattern: " << patternName << "). Prefer short, "
@@ -1650,8 +1672,9 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
     if (rq.alternates && ! oneWord)
     {
         if (rap)
-            p << "\nAfter the verse put a line with three hyphens (---) and under it two spare couplets (two bars each) the producer could "
-                 "swap in. They are spares and will not be performed: nothing else goes under the hyphens.\n";
+            p << "\nAfter the verse put a line with three hyphens (---) and under it three other hooks, one per line, each on a different "
+                 "angle, and then one spare couplet (two bars) the producer could swap in. They are spares and will not be performed: "
+                 "nothing else goes under the hyphens.\n";
         else if (sungFamily)
             p << "\nAfter the script put a line with three hyphens (---) and under it three more hooks, one per line, each on a different "
                  "angle and as short as the first line. They are spares and will not be sung: nothing else goes under the hyphens.\n";
@@ -1666,17 +1689,28 @@ std::vector<Writer::MeterMiss> Writer::meterMisses (const juce::String& text, co
 {
     std::vector<MeterMiss> out;
     if (rq.meter.empty()) return out;
-    juce::StringArray ls; ls.addLines (mainPart (text));
-    int li = 0;
-    for (auto l : ls)
+    juce::StringArray raw, ls; raw.addLines (mainPart (text));
+    for (auto l : raw)
     {
         l = l.trim();
         if (l.isEmpty()) continue;
         if (l.startsWithIgnoreCase ("A:") || l.startsWithIgnoreCase ("B:")) l = l.substring (2);
-        const int want = rq.meter[(size_t) li % rq.meter.size()], got = countSyllables (l, rq.language);
+        ls.add (l);
+    }
+    // rap: la riga dell'hook può essere più corta di una battuta. È un hook la prima riga, l'ultima, e ogni riga che torna.
+    auto isHook = [&ls] (int i)
+    {
+        if (i == 0 || i == ls.size() - 1) return true;
+        const auto me = lettersOnly (ls[i]);
+        for (int k = 0; k < ls.size(); ++k) if (k != i && lettersOnly (ls[k]) == me) return true;
+        return false;
+    };
+    for (int li = 0; li < ls.size(); ++li)
+    {
+        const int want = rq.meter[(size_t) li % rq.meter.size()], got = countSyllables (ls[li], rq.language);
         // rap: la battuta tiene "circa" tante sillabe; fuori misura è solo chi sta sotto di più di tre o sopra di più di due
-        if (rq.meterRange ? (got > want + 2 || got < juce::jmax (3, want - 3)) : got != want) out.push_back ({ li + 1, got, want, rq.meterRange });
-        ++li;
+        const int least = (rq.family == "RAP" && isHook (li)) ? 3 : juce::jmax (3, want - 3);
+        if (rq.meterRange ? (got > want + 2 || got < least) : got != want) out.push_back ({ li + 1, got, want, rq.meterRange });
     }
     return out;
 }
@@ -1723,13 +1757,17 @@ juce::String Writer::aiEditPrompt (const WriterRequest& rq, const juce::String& 
     listProblems (p, misses, found);
     p << "\nEDITOR'S PASS. Now read the draft the way the hardest editor you know would read it.\n";
     if (rq.family == "RAP")
-        p << "- Find the two weakest bars: a flat fact, a filler, an obvious rhyme, a big empty word, a bar that explains the one before. "
-             "Replace them with bars that carry the thought.\n"
-             "- If no bar can be quoted on its own, write one.\n"
+        p << "- First the ear test. Read each bar as a stranger who hears it once over a loud beat, in their second language. Any bar "
+             "they would not understand at once, or that nobody would say out loud to a friend, say again in plain words.\n"
+             "- Then find the two weakest bars: a list of things, a slogan, a filler, a strange word dragged in for the rhyme, a bar "
+             "that explains the one before. Replace them with bars that say something.\n"
+             "- The hook must be the line people would say back after two listens: if it is not, write a better one and use it in "
+             "the same places.\n"
              "- If a given word is only decoration, move it into a bar where it does some work.\n"
              "- Say the verse aloud at the tempo and fix any bar where the mouth trips.\n";
     else
-        p << "- Find the weakest line: a list of nouns, a named feeling, a slogan, a line anybody could have written. Replace it with a "
+        p << "- First the ear test: any line that has to be explained, or that nobody would say out loud, say again in plain words.\n"
+             "- Find the weakest line: a list of nouns, a named feeling, a slogan, a line anybody could have written. Replace it with a "
              "line that means something to the person singing.\n"
              "- The hook must be the line a stranger would sing back after two listens: if it is not, write a better one.\n";
     if (! misses.empty() || ! found.empty()) p << "Fix the lines listed above too. ";
@@ -1892,7 +1930,7 @@ std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int languag
     else if (language == 7) { table = tellsFr; n = (int) (sizeof (tellsFr) / sizeof (tellsFr[0])); }
     else if (language == 3 || language == 4) n = 0;                    // giapponese e cinese: solo i controlli di forma
 
-    int similes = 0;
+    int similes = 0, frames = 0;
     for (int i = 0; i < lines.size(); ++i)
     {
         const auto low = lines[i].toLowerCase();
@@ -1911,9 +1949,11 @@ std::vector<Writer::Tell> Writer::tells (const juce::String& textIn, int languag
         if (language == 0 || language == 1)
         {
             // "not X, but Y" / "It's not X. It's Y."
+            // (nel rap "it ain't X, it's Y" è un modo di dire del genere: passa una volta, dalla seconda è un vizio)
             const int notAt = low.indexOf ("not "), butAt = low.indexOf (", but ");
-            if (notAt >= 0 && butAt > notAt) add (i + 1, "the frame 'not X, but Y'");
-            if ((low.contains ("isn't ") || low.contains ("is not ") || low.contains ("ain't ")) && (low.contains (". it's ") || low.contains (", it's ") || low.contains (". it is ")))
+            if (notAt >= 0 && butAt > notAt && (! rap || ++frames > 1)) add (i + 1, "the frame 'not X, but Y'");
+            if ((low.contains ("isn't ") || low.contains ("is not ") || low.contains ("ain't ")) && (low.contains (". it's ") || low.contains (", it's ") || low.contains (". it is "))
+                && (! rap || ++frames > 1))
                 add (i + 1, "the frame 'it isn't X, it's Y'");
             // elenco di tre: "a, b, and c" / "a, b and c"
             {
@@ -1984,15 +2024,14 @@ juce::String Writer::exemplars (const WriterRequest& rq)
     if (rq.family == "RAP")
     {
         pool = rapLevel; n = (int) (sizeof (rapLevel) / sizeof (rapLevel[0]));
-        head = "THE LEVEL. Three short examples written for other tracks. They show the grain (a thought said in street words, rhymes that "
-               "are not the obvious ones) and nothing else: never reuse their subjects, their images or their words, and do not copy "
-               "their line lengths.";
+        head = "THE LEVEL. Three short examples written for other tracks. They show the grain (plain talk with a thought in it, rhymes "
+               "that fall easily) and nothing else: never reuse their subjects or their words, and do not copy their line lengths.";
     }
     else if (rq.family == "SUNG")
     {
         pool = sungLevel; n = (int) (sizeof (sungLevel) / sizeof (sungLevel[0]));
-        head = "THE LEVEL. Three hooks written for other tracks. They show the grain (few words, a whole story behind them) and nothing "
-               "else: never reuse their words or their images.";
+        head = "THE LEVEL. Three hooks written for other tracks. They show the grain (a few plain words, something one person says to "
+               "another, a story behind it) and nothing else: never reuse their words or their images.";
     }
     else if (rq.family == "DUB") { pool = dubLevel; n = (int) (sizeof (dubLevel) / sizeof (dubLevel[0])); }
     if (rq.language > 0) head << " They are in English only to show the level.";
@@ -2004,6 +2043,8 @@ juce::String Writer::exemplars (const WriterRequest& rq)
     std::vector<int> order; for (int i = 0; i < n; ++i) order.push_back (i);
     for (int i = n - 1; i > 0; --i) std::swap (order[(size_t) i], order[(size_t) r.nextInt (i + 1)]);
     juce::StringArray picked;
+    if (rq.duo)                                                             // con due voci l'esempio a due voci va per primo
+        for (int i = 0; i < n; ++i) if (juce::String::fromUTF8 (pool[i]).startsWith ("A:")) { picked.add (juce::String::fromUTF8 (pool[i])); break; }
     for (int idx : order)
     {
         const auto ex = juce::String::fromUTF8 (pool[idx]);
@@ -2011,6 +2052,8 @@ juce::String Writer::exemplars (const WriterRequest& rq)
         bool clash = false;
         for (auto& g : given) clash = clash || (g.length() >= 3 && hasPhrase (low, g));
         if (clash) continue;
+        if (ex.startsWith ("A:") && ! rq.duo) continue;                    // l'esempio a due voci solo se la voce B è accesa
+        if (picked.contains (ex)) continue;
         picked.add (ex);
         if (picked.size() >= 3) break;
     }

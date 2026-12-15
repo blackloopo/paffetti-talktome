@@ -802,6 +802,7 @@ void TalkProcessor::writeScript (bool afterAuto)
         const auto& sp = styles::get (prof);
         rq.styleCode = sp.code; rq.styleName = sp.name; rq.styleBrief = sp.brief; rq.rhyme = sp.rhyme;
         rq.family = sp.family;                               // chi scrive: un MC, un autore di ritornelli, una voce da campionare
+        rq.duo = script.duo && voiceB.isValid() && voiceB.id != voiceA.id;
         const auto care = styles::caution (prof, script.language);
         if (care.isNotEmpty()) rq.styleBrief << " In the language asked for, take care: " << care << ".";
     }

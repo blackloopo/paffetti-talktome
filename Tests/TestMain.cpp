@@ -1959,9 +1959,15 @@ int main (int argc, char** argv)
             check (sys.contains ("A Tribe Called Quest") && sys.contains ("J Dilla") && sys.contains ("OutKast") && sys.contains ("WHAT KILLS A VERSE") && sys.contains ("the rent is due")
                    && ! sys.contains ("rhyming couplets") && ! sys.contains ("One sentence per line") && sys.contains ("OUTPUT."),
                    "rap: le istruzioni di fondo sono quelle di un MC (niente regole da frase campionata)");
+            check (sys.contains ("SAY IT PLAIN") && sys.contains ("in their second language") && sys.contains ("No riddles") && sys.contains ("Erykah Badu") && sys.contains ("THE HOOK:")
+                   && ! sys.contains ("invented word.") && ! sys.contains ("catches a second late") && ! sys.contains ("the sky seen from a parking lot")
+                   && ! juce::String (rq.styleBrief).contains ("Subjects:") && juce::String (rq.styleBrief).contains ("Erykah Badu")
+                   && ! juce::String (styles::get (styles::indexOfCode ("R2")).brief).contains ("abstract rap") && juce::String (styles::get (styles::indexOfCode ("R2")).brief).contains ("plain sense"),
+                   "0.6.1, rap: prima di tutto frasi chiare, capite al primo ascolto; niente indovinelli né elenchi di soggetti; un hook che torna");
             check (Writer::aiEffort (rq) == "high" && Writer::aiEffort (WriterRequest()) == "medium", "rap: Claude ragiona di più che per una frase parlata");
             check (up.contains ("Given words: time and space") && up.contains ("apart from the others") && up.contains ("8 bars (8 lines)") && up.contains ("ONE LINE = ONE BAR")
-                   && up.contains ("about 9 syllables") && up.contains ("lines of 8 to 10") && up.contains ("never more than 11") && up.contains ("two spare couplets")
+                   && up.contains ("about 9 syllables") && up.contains ("lines of 8 to 10") && up.contains ("never more than 11") && up.contains ("three other hooks") && up.contains ("one spare couplet")
+                   && up.contains ("Only the hook line may be shorter") && up.contains ("ONE VOICE") && ! up.contains ("At least one more rhyme")
                    && up.contains ("ENDMARK") && up.contains ("THE PRODUCER'S NOTES") && ! up.contains ("THE VOICE WILL SING") && ! up.contains ("Prefer short, hard words"),
                    "rap: strofe a barre, quante sillabe tiene una battuta, le note dell'utente intere, niente istruzioni da canto");
             rq.length = 2; check (Writer::aiUserPrompt (rq, true, "RAP BARS").contains ("16 bars"), "rap: SPEECH = sedici barre");
@@ -1980,14 +1986,55 @@ int main (int argc, char** argv)
             std::cout << "  barre fuori misura:"; for (auto& m : mm) std::cout << " riga " << m.line << " (" << m.got << ")"; std::cout << std::endl;
             check (mm.size() == 2 && mm[0].line == 2 && mm[0].range && mm[1].line == 3, "rap: fuori misura è la barra troppo lunga o troppo corta, non quella con una sillaba in più");
             const auto ed = Writer::aiEditPrompt (rq, "PROMPT", verse, mm, {});
-            check (ed.contains ("EDITOR'S PASS") && ed.contains ("two weakest bars") && ed.contains ("a bar holds about 9") && ed.contains ("quoted on its own"),
-                   "rap: la passata dell'editor chiede di cambiare le barre deboli e di averne una da citare");
+            check (ed.contains ("EDITOR'S PASS") && ed.contains ("two weakest bars") && ed.contains ("a bar holds about 9") && ed.contains ("ear test") && ed.contains ("say back"),
+                   "rap: la passata dell'editor fa prima la prova dell'orecchio, poi cambia le barre deboli e controlla l'hook");
             check (Writer::tells ("Falling like a feather, late like a letter.\nQuick as a rumour, light as a debt.\nBread, milk and a paper.\nSame again for the fourth.", 0, {}, false, "RAP").empty(),
                    "rap: similitudini, elenchi e righe pari sono mestiere, non un difetto");
-            const auto rt = Writer::tells ("Time flies when you keep it moving.\nSix in two rooms, my first course in space,\nThe rent is due on the third floor.", 0, {}, false, "RAP");
+            const auto rt = Writer::tells ("Time flies when you keep it moving.\nBoss said smile more, I said pay me more,\nThe rent is due on the third floor.", 0, {}, false, "RAP");
             juce::String why; for (auto& x : rt) why << x.line << ":" << x.why << " | ";
             check (rt.size() == 3 && why.contains ("time flies") && why.contains ("copied from the examples") && why.contains ("flat fact"),
                    "rap: le frasi fatte del genere, un fatto piatto e una riga copiata dagli esempi tornano a Claude (" + why + ")");
+
+            // 0.6.1: una strofa chiara, da conversazione, con l'hook in apertura e in chiusura: è il bersaglio, deve passare liscia
+            {
+                const juce::String plain =
+                    "[warm, close to the microphone] Different is the whole point.\n"
+                    "They said fit in, I couldn't find the door,\n"
+                    "built my own room on a different floor.\n"
+                    "Now the same ones knock and ask me for the key,\n"
+                    "funny how the odd one's who they want to be.\n"
+                    "I never changed my walk to match the street,\n"
+                    "I let the street catch up, it's got good feet.\n"
+                    "Different is the whole point.\n"
+                    "---\nNobody claps for the copy.\nI was never late, I was somewhere else.\nYou can keep the map, I know the way.\n"
+                    "I'm not lost, I just don't live on your street,\nsame town, baby, different feet.";
+                const auto pm = Writer::meterMisses (plain, rq);
+                const auto pt = Writer::tells (plain, 0, {}, true, "RAP");
+                std::cout << "  strofa chiara: sillabe " << Writer::syllableCounts (plain, 0) << ", fuori misura " << pm.size() << ", segni " << pt.size();
+                for (auto& x : pt) std::cout << " [" << x.line << ": " << x.why << "]";
+                std::cout << std::endl;
+                check (pm.empty() && pt.empty(), "0.6.1: una strofa chiara con l'hook in apertura e in chiusura passa senza correzioni");
+                const juce::String mid = "Different is the whole point.\nThey said fit in, I couldn't find the door,\nNo way.\nbuilt my own room on a different floor.\nDifferent is the whole point.";
+                const auto m2 = Writer::meterMisses (mid, rq);
+                check (m2.size() == 1 && m2[0].line == 3, "0.6.1: una riga corta in mezzo, che non è l'hook, resta fuori misura");
+                const juce::String ret = "Stay odd, baby.\nThey said fit in, I couldn't find the door,\nStay odd, baby.\nbuilt my own room on a different floor.\nStay odd, baby.";
+                check (Writer::meterMisses (ret, rq).empty(), "0.6.1: l'hook può essere più corto di una battuta, anche quando torna in mezzo");
+                check (Writer::tells ("It ain't the clothes, it's how I wear the wait.\nSecond line here for the count.", 0, {}, true, "RAP").empty()
+                       && Writer::tells ("It ain't the clothes, it's how I wear the wait.\nIt ain't the room, it's who walks in.", 0, {}, true, "RAP").size() == 1
+                       && Writer::tells ("It ain't the clothes, it's how I wear the wait.\nKeys.", 0, {}, true).size() == 1,
+                       "0.6.1: nel rap \"it ain't X, it's Y\" passa una volta (è un modo di dire del genere), dalla seconda torna indietro");
+                WriterRequest solo = rq; solo.word = {};
+                bool anyAB = false; for (int sd = 0; sd < 40; ++sd) { solo.seed = sd; anyAB = anyAB || Writer::exemplars (solo).contains ("A: "); }
+                WriterRequest two = solo; two.duo = true; two.seed = 7;
+                check (! anyAB && Writer::exemplars (two).contains ("A: You showed up") && Writer::aiUserPrompt (two, true, "RAP BARS").contains ("TWO VOICES")
+                       && juce::StringArray::fromLines (Writer::exemplars (two)).size() > 12,
+                       "0.6.1: l'esempio a due voci e le righe A: e B: solo quando la voce B è accesa");
+                WriterRequest sg; sg.family = "SUNG"; WriterRequest sp; sp.family = "SPOKEN";
+                check (Writer::aiSystemPrompt (sg).contains ("clear the first time it is heard") && Writer::aiSystemPrompt (0).contains ("never a riddle")
+                       && Writer::aiEditPrompt (sg, "PROMPT", "a\nb", {}, {}).contains ("ear test") && ! Writer::exemplars (sg).contains ("Late bus")
+                       && ! Writer::exemplars (sp).contains ("I counted the stairs"),
+                       "0.6.1: anche ritornelli e parlato devono capirsi al primo ascolto");
+            }
         }
         // lo scrittore per i ritornelli e per il parlato
         {
