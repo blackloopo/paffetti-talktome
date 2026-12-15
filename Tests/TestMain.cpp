@@ -347,7 +347,30 @@ int main (int argc, char** argv)
         // Scrive il take suonato in 1-SHOT a quella velocità, e stampa le parole trovate con i loro tempi.
         juce::MemoryBlock mb; juce::File (argv[3]).loadFileAsData (mb);
         juce::String err;
-        auto t = buildTake (mb, "wav", nullptr, juce::String (argv[4]), err);
+        // TTM_ALIGN=file: i tempi delle parole, come li dà ElevenLabs. Una riga per parola: "inizio fine parola" (secondi
+        // nel file). Senza, le parole sono stimate dal suono (meno precise: per provare WORD servono i tempi).
+        Alignment al;
+        if (auto* af = std::getenv ("TTM_ALIGN"))
+        {
+            juce::StringArray lines; lines.addLines (juce::File (af).loadFileAsString());
+            double prevEnd = -1.0;
+            for (auto& ln : lines)
+            {
+                auto tk = juce::StringArray::fromTokens (ln.trim(), " \t", "");
+                if (tk.size() < 3) continue;
+                const double a = tk[0].getDoubleValue(), b = tk[1].getDoubleValue();
+                const auto word = tk[2];
+                if (prevEnd >= 0.0) { al.chars.add (" "); al.starts.push_back (prevEnd); al.ends.push_back (a); }
+                const int nc = juce::jmax (1, word.length());
+                for (int i = 0; i < word.length(); ++i)
+                {
+                    al.chars.add (word.substring (i, i + 1));
+                    al.starts.push_back (a + (b - a) * i / nc); al.ends.push_back (a + (b - a) * (i + 1) / nc);
+                }
+                prevEnd = b;
+            }
+        }
+        auto t = buildTake (mb, "wav", al.isValid() ? &al : nullptr, juce::String (argv[4]), err);
         if (t == nullptr) { std::cout << "errore: " << err << std::endl; return 1; }
         ensureSing (*t);
         const float sp = (float) juce::String (argv[6]).getDoubleValue();
