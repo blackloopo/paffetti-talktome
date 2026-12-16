@@ -389,6 +389,7 @@ int main (int argc, char** argv)
         if (argc > 14) ps.fluid = (float) juce::String (argv[14]).getDoubleValue();
         if (argc > 15) ps.swing = (float) juce::String (argv[15]).getDoubleValue();
         if (auto* tk = std::getenv ("TTM_TUNE")) { ps.tune = true; ps.scale = 0; ps.lock = (float) juce::String (tk).getDoubleValue(); }     // PLAYED KEY
+        ps.loop = std::getenv ("TTM_LOOP") != nullptr;
         std::vector<Engine::FlowHit> trace; Engine::flowTrace = &trace;
         auto out = runEngine (*t, ps, bpm, bars * 4.0 * 60.0 / bpm, 60);
         Engine::flowTrace = nullptr;
