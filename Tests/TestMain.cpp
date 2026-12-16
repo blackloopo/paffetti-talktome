@@ -340,6 +340,101 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    if (argc > 10 && juce::String (argv[2]) == "--flow")
+    {
+        // FLOW su una voce vera, per vedere dove cade ogni pezzo e sentire com'è:
+        //   --flow voce.wav testo.txt out.wav <bpm> <metrica: nome, o disegno X.x.> <0 WORD | 1 PHRASE | 2 SYLLABLE>
+        //          <breath 0 OFF | 1 BEAT | 2 BAR> <stretch 0|1> <whole words 0|1> [battute] [gate] [fluid] [swing]
+        // TTM_ALIGN=file: i tempi delle parole ("inizio fine parola" per riga), come in --stretch.
+        juce::MemoryBlock mb; juce::File (argv[3]).loadFileAsData (mb);
+        juce::String err;
+        Alignment al;
+        if (auto* af = std::getenv ("TTM_ALIGN"))
+        {
+            juce::StringArray lines; lines.addLines (juce::File (af).loadFileAsString());
+            double prevEnd = -1.0;
+            for (auto& ln : lines)
+            {
+                auto tk = juce::StringArray::fromTokens (ln.trim(), " \t", "");
+                if (tk.size() < 3) continue;
+                const double a = tk[0].getDoubleValue(), b = tk[1].getDoubleValue();
+                const auto word = tk[2];
+                if (prevEnd >= 0.0) { al.chars.add (" "); al.starts.push_back (prevEnd); al.ends.push_back (a); }
+                const int nc = juce::jmax (1, word.length());
+                for (int i = 0; i < word.length(); ++i)
+                {
+                    al.chars.add (word.substring (i, i + 1));
+                    al.starts.push_back (a + (b - a) * i / nc); al.ends.push_back (a + (b - a) * (i + 1) / nc);
+                }
+                prevEnd = b;
+            }
+        }
+        const auto script = juce::File (argv[4]).loadFileAsString();
+        auto t = buildTake (mb, "wav", al.isValid() ? &al : nullptr, script, err);
+        if (t == nullptr) { std::cout << "errore: " << err << std::endl; return 1; }
+        ensureSing (*t);
+        const double bpm = juce::String (argv[6]).getDoubleValue();
+        PlaySettings ps; ps.mode = modeFlow; ps.human = 0.0f; ps.attackMs = 1.5f;
+        static juce::String steps;
+        const juce::String pat (argv[7]);
+        int pi = patternNames().indexOf (pat);
+        if (pi < 0) { steps = normaliseSteps (pat); ps.stepsOverride = steps.toRawUTF8(); pi = customPatternIndex(); }
+        ps.pattern = pi;
+        ps.unit = juce::String (argv[8]).getIntValue();
+        ps.breath = juce::String (argv[9]).getIntValue();
+        ps.stretch = juce::String (argv[10]).getIntValue() != 0;
+        ps.fit = argc > 11 && juce::String (argv[11]).getIntValue() != 0;
+        const int bars = argc > 12 ? juce::String (argv[12]).getIntValue() : 20;
+        if (argc > 13) ps.gate = (float) juce::String (argv[13]).getDoubleValue();
+        if (argc > 14) ps.fluid = (float) juce::String (argv[14]).getDoubleValue();
+        if (argc > 15) ps.swing = (float) juce::String (argv[15]).getDoubleValue();
+        if (auto* tk = std::getenv ("TTM_TUNE")) { ps.tune = true; ps.scale = 0; ps.lock = (float) juce::String (tk).getDoubleValue(); }     // PLAYED KEY
+        std::vector<Engine::FlowHit> trace; Engine::flowTrace = &trace;
+        auto out = runEngine (*t, ps, bpm, bars * 4.0 * 60.0 / bpm, 60);
+        Engine::flowTrace = nullptr;
+        juce::String e2;
+        TakeStore::writeWav (juce::File (argv[5]), out, 48000.0, e2);
+        std::cout << "take: " << juce::String (t->seconds(), 2) << " s, " << t->words.size() << " parole, " << t->pitch->syllCount.load() << " sillabe, "
+                  << t->phrases.size() << " frasi; metrica " << pattern (pi).name << (ps.stepsOverride != nullptr ? " " + steps : juce::String()) << std::endl;
+        // le sillabe trovate, parola per parola
+        {
+            juce::String line; const int ns = t->pitch->syllCount.load();
+            for (size_t w = 0; w < t->words.size(); ++w)
+            {
+                int k = 0; for (int s = 0; s < ns; ++s) if (t->pitch->sylls[(size_t) s].word == (int) w) ++k;
+                line << t->words[w].text << (k != 1 ? "(" + juce::String (k) + ")" : juce::String()) << (t->words[w].sentenceEnd ? " | " : " ");
+            }
+            std::cout << "sillabe per parola (fra parentesi se non è una): " << line << std::endl;
+        }
+        int lastBar = -1; juce::String row;
+        for (auto& h : trace)
+        {
+            const int bar = (int) std::floor (h.beat / 4.0 + 1.0e-6);
+            const double stepF = (h.beat - bar * 4.0) * 4.0;
+            if (bar != lastBar) { if (row.isNotEmpty()) std::cout << row << std::endl; row = "battuta " + juce::String (bar + 1).paddedLeft (' ', 2) + ": "; lastBar = bar; }
+            juce::String label = "?";
+            if (ps.unit == 2)
+            {
+                const int ns = t->pitch->syllCount.load();
+                for (int s = 0; s < ns; ++s)
+                {
+                    const auto& sy = t->pitch->sylls[(size_t) s];
+                    if (sy.start == h.start && sy.word >= 0 && sy.word < (int) t->words.size())
+                    {
+                        int k = 0, n = 0; for (int q = 0; q < ns; ++q) if (t->pitch->sylls[(size_t) q].word == sy.word) { if (q < s) ++k; ++n; }
+                        label = t->words[(size_t) sy.word].text + (n > 1 ? "·" + juce::String (k + 1) : juce::String());
+                        break;
+                    }
+                }
+            }
+            else
+                for (auto& w : t->words) if (w.start == h.start) { label = w.text; break; }
+            row << juce::String (stepF, 1) << (h.accent ? "*" : "") << " " << label << "   ";
+        }
+        if (row.isNotEmpty()) std::cout << row << std::endl;
+        return 0;
+    }
+
     if (argc > 6 && juce::String (argv[2]) == "--stretch")
     {
         // lo stretch su una voce vera, da ascoltare e da misurare:

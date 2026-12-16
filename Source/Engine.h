@@ -87,6 +87,9 @@ public:
     /** Solo per le prove: lo stretch "semplice" (stessa velocità per tutto, periodi ripetuti, soffi a finestra piena),
         per misurare di quanto quello vero è meglio. Nel plugin resta sempre spento. */
     static inline bool plainStretch = false;
+    /** Solo per le prove: dove cade ogni pezzo (parola, frase o sillaba) in FLOW. Nel plugin resta sempre vuoto. */
+    struct FlowHit { int unit = 0, start = 0, end = 0; double beat = 0, land = 0; bool accent = false, muted = false; };
+    static inline std::vector<FlowHit>* flowTrace = nullptr;
 
     /** RAP BARS: dove vanno le parole di una riga. onsetSec = dove attaccano nel parlato (secondi, in ordine);
         stepSec = quanto dura un sedicesimo. Scrive per ogni parola il passo, contato dall'inizio della prima battuta

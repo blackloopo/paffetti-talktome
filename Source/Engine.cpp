@@ -1109,6 +1109,7 @@ void Engine::flowTrigger (const Take* t, const PlaySettings& ps, const Transport
         if (ended) { flow.active = false; flow.pre = 0.0; }
         else       { flow.next = nextIdx; flow.nextBeat = nextBeat; flow.pre = preNext; flow.shift = shiftNext; }
     };
+    if (flowTrace != nullptr) flowTrace->push_back ({ flow.next, u.start, u.end, here, land, accent, muted });
     if (muted) { advance(); return; }                     // la parola passa senza suonare: il testo va avanti lo stesso
 
     // da dove si entra nella parola: quello che c'è prima dell'appoggio deve stare nel tempo che manca al passo.
