@@ -1,0 +1,9 @@
+mp3: frequenza 44100, colpo al campione 14337, ritardo del decoder 1107 campioni (atteso 1105)
+r1: 4 parole, somma di controllo 50675
+r2: 6 parole, somma di controllo 68030
+c1: 18 parole, somma di controllo 780885
+c3: 17 parole, somma di controllo 592500
+voce finta a 150 Hz: letta a 150.03 Hz, 150 periodi trovati (attesi circa 150)
+melodia canticchiata finta: 8 notes, 1 phrase, 2 bars.  note giuste e al posto giusto: 8 su 8
+voce vera: naturale 1.804 s; al 60% 3.042 s (attesa 3.007); al 150% 1.194 s (attesa 1.203). Periodi ripetuti uguali: naturale 1.5%, stretch semplice 6.0%, stretch vero 2.1%
+CONTROLLO MAC: OK

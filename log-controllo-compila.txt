@@ -1,0 +1,22 @@
+[  4%] Building CXX object CMakeFiles/TTMMacCheck.dir/Source/Takes.cpp.o
+[  9%] Building CXX object CMakeFiles/TTMMacCheck.dir/Source/Melody.cpp.o
+[ 14%] Building CXX object CMakeFiles/TTMMacCheck.dir/Source/Sing.cpp.o
+[ 19%] Building CXX object CMakeFiles/TTMMacCheck.dir/Source/Engine.cpp.o
+[ 23%] Building CXX object CMakeFiles/TTMMacCheck.dir/Tests/MacCheck.cpp.o
+[ 28%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_formats/juce_audio_formats.mm.o
+[ 33%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_basics/juce_audio_basics.mm.o
+[ 38%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_core/juce_core_CompilationTime.cpp.o
+[ 42%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_core/juce_core.mm.o
+[ 47%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_data_structures/juce_data_structures.mm.o
+[ 52%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_events/juce_events.mm.o
+[ 57%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_processors/juce_audio_processors_ara.cpp.o
+[ 61%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_processors/juce_audio_processors_lv2_libs.cpp.o
+[ 66%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_audio_processors/juce_audio_processors.mm.o
+[ 71%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_gui_extra/juce_gui_extra.mm.o
+[ 76%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_gui_basics/juce_gui_basics.mm.o
+[ 80%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_graphics/juce_graphics_Harfbuzz.cpp.o
+[ 85%] Building C object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_graphics/juce_graphics_Sheenbidi.c.o
+[ 90%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_graphics/juce_graphics.mm.o
+[ 95%] Building CXX object CMakeFiles/TTMMacCheck.dir/JUCE/modules/juce_dsp/juce_dsp.mm.o
+[100%] Linking CXX executable TTMMacCheck_artefacts/Release/TTMMacCheck
+[100%] Built target TTMMacCheck

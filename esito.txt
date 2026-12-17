@@ -1,0 +1,5 @@
+commit 5e6c89ab1505d1f8b2a1d99a15e9a627b72f5aed
+configura=success compila=success firma=success
+auval=success pluginval=success zip=success
+installer=success prova_installer=success
+controllo_mac=success
