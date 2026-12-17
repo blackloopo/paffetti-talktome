@@ -69,7 +69,12 @@ public:
         bool meter = false;          // SING / METER: lo scrittore conta le sillabe (sulla melodia, o sui colpi della metrica)
         bool chant = false;          // SING / CHANT: la voce legge a cantilena, a tempo (tag aggiunti al momento di TALK)
         juce::String brief;          // il pezzo raccontato a parole (per lo scrittore AI); resta nel progetto di Live
+        // 0.6.4: chi ha scritto il testo che c'è nel riquadro (si vede accanto a "2 THE SCRIPT")
+        int author = 0;              // 0 = scritto a mano (o non si sa), 1 = lo scrittore interno, 2 = Claude
+        juce::String written;        // il testo com'era appena scritto: serve a capire se dopo è stato ritoccato
     } script;
+    /** Chi ha scritto il testo nel riquadro, in due parole per l'interfaccia. kind: 0 niente, 1 a mano, 2 scrittore interno, 3 Claude. */
+    juce::String authorTag (int& kind) const;
     ttm::VoiceInfo voiceA, voiceB;
     int characterIndex = 1;
     bool dragWet = true;

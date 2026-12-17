@@ -45,6 +45,8 @@ public:
     static bool isDialogue (int style);
     /** quanto "si muove" la voce per questo mood: 0 = ferma, 1 = molto espressiva */
     static float moodIntensity (int mood);
+    /** Il tag con cui un tono apre il testo ("[flat, matter-of-fact]"): lo mette WRITE, e dalla 0.6.4 anche TALK su un testo scritto a mano. */
+    static juce::String moodTag (int mood);
 
     /** Scrittore interno: funziona senza rete. */
     static juce::String write (const WriterRequest&);

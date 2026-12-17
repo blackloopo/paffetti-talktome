@@ -140,7 +140,11 @@ TalkProcessor::TalkProcessor()
     eleven.log = [this] (const juce::String& s) { addLog (s); };
     addLog (juce::String ("TALKTOME ") + TTM_VERSION);       // da un COPY LOG si vede subito quale versione sta girando
     loadSettings();
+    // 0.6.4: con una chiave salvata l'AI parte accesa in ogni istanza nuova. Prima partiva spenta, e in un progetto
+    // nuovo WRITE usava lo scrittore interno (che le note di TRACK non le legge) senza che si capisse.
+    script.useAi = aiKey.isNotEmpty();
     addLog (aiKey.isEmpty() ? juce::String ("ai writer: no key saved") : juce::String (aiOk ? "ai writer: key saved and tried" : "ai writer: key saved, not tried yet"));
+    addLog (juce::String ("ai writer: ") + (script.useAi ? "ON" : "OFF") + " in this instance");
     if (elevenKey.isNotEmpty()) { refreshAccount(); refreshVoices(); }
 }
 
@@ -764,7 +768,7 @@ void TalkProcessor::writeScript (bool afterAuto)
         {
             if (aiOn)
             {
-                if (isWorking()) return;
+                if (isWorking()) { setStatus ("Still busy with the last job (loading, talking or writing): press WRITE again in a moment.", true); return; }
                 setStatus ("AUTO: Claude is choosing the style from your track...");
                 const auto prompt = styles::chooserPrompt (script.word, script.brief, hostBpm.load(), keyScale,
                                                            Writer::languageNames()[script.language], melOn);
@@ -834,7 +838,8 @@ void TalkProcessor::writeScript (bool afterAuto)
 
     if (aiOn)
     {
-        if (isWorking() && ! afterAuto) return;
+        // 0.6.4: prima qui WRITE non faceva niente senza dirlo (appena aperto il plugin sta ancora caricando account e voci)
+        if (isWorking() && ! afterAuto) { setStatus ("Still busy with the last job (loading, talking or writing): press WRITE again in a moment.", true); return; }
         const bool twoPasses = rq.family == "RAP" || rq.family == "SUNG";    // due passate, con più ragionamento
         setStatus (styleNote + (twoPasses ? (rq.family == "RAP" ? "Claude is writing the verse and then editing it. This can take a minute or two..."
                                                               : "Claude is writing the hook and then editing it. This can take a minute or two...")
@@ -910,17 +915,25 @@ void TalkProcessor::writeScript (bool afterAuto)
                     else setDrafts (getDrafts() + "SECOND PASS: no answer. " + err2 + "\n");
                 }
             }
+            // 0.6.4: se Claude non risponde non scrive nessuno. Prima scriveva lo scrittore interno al suo posto, e nel
+            // riquadro finivano righe fatte in casa che sembravano venire da Claude.
             const bool failed = text.isEmpty();
-            if (failed) { text = Writer::write (rq); setDrafts ("Claude did not answer (" + err + "): the text in the box comes from the built-in writer.\n"); }
+            if (failed) setDrafts ("Claude did not answer (" + err + "): nothing was written.\n");
             juce::MessageManager::callAsync ([weak, text, failed, err, rq, hint, fixedLines, fixedTells, styleNote, edited, crafted]
             {
                 if (weak == nullptr) return;
                 auto& p = *weak;
-                p.script.text = text;
-                if (p.activeProfile() < 0) p.script.intensity = Writer::moodIntensity (rq.mood);       // con uno stile l'intensità è la sua (o la tua)
-                if (failed) { p.aiCheck = err; p.setStatus ("Claude did not write this one, so the built-in writer did. " + err, true); }
+                if (failed)
+                {
+                    p.aiCheck = err;
+                    p.setStatus ("Claude did not answer, so nothing was written" + juce::String (p.script.text.trim().isNotEmpty() ? " (your text is as it was)" : "")
+                                 + ". " + err + " To use the built-in writer instead, switch AI off next to WRITE.", true);
+                }
                 else
                 {
+                    p.script.text = text;
+                    p.script.author = 2; p.script.written = text;
+                    if (p.activeProfile() < 0) p.script.intensity = Writer::moodIntensity (rq.mood);       // con uno stile l'intensità è la sua (o la tua)
                     if (! p.aiOk) { p.aiOk = true; p.aiCheck = {}; p.aiTestedSig = p.aiSignature(); p.saveSettings(); }
                     juce::String st = styleNote + "Written by Claude";
                     if (rq.brief.isNotEmpty()) st << " for your track";
@@ -940,12 +953,39 @@ void TalkProcessor::writeScript (bool afterAuto)
     }
 
     script.text = Writer::write (rq);
+    script.author = 1; script.written = script.text;
     setDrafts ("The last WRITE was made by the built-in writer (AI was off): there are no drafts.\n");
     if (activeProfile() < 0) script.intensity = Writer::moodIntensity (rq.mood);
-    juce::String tail = rq.brief.isNotEmpty() ? " (Your TRACK notes are used only with AI on.)" : "";
+    // 0.6.4: chi ha scritto va detto per primo. Lo scrittore interno non legge le note di TRACK: se ci sono, è un avviso.
+    const bool notes = rq.brief.isNotEmpty();
+    const juce::String who = aiKey.isEmpty() ? "BUILT-IN WRITER (no AI key saved). " : "BUILT-IN WRITER (AI is off). ";
+    juce::String tail = notes ? " It did not read your TRACK notes: light AI next to WRITE and Claude writes for your track." : "";
     if (rq.family == "RAP") tail = " The rap styles need the AI writer: the built-in writer has no rhymes and no verses. Light AI next to WRITE.";
-    if (script.meter) setStatus (styleNote + "Written in metre: syllables per line " + Writer::syllableCounts (script.text, script.language) + " (wanted " + meterHint() + "). Edit it if you like, then press TALK." + tail);
-    else              setStatus (styleNote + "Written. Edit it if you like, then press TALK." + tail);
+    if (script.meter) setStatus (who + styleNote + "Written in metre: syllables per line " + Writer::syllableCounts (script.text, script.language) + " (wanted " + meterHint() + ")." + tail, notes);
+    else              setStatus (who + styleNote + "Written." + tail + (notes ? "" : " Edit it if you like, then press TALK."), notes);
+}
+
+juce::String TalkProcessor::authorTag (int& kind) const
+{
+    // chi ha scritto il testo che c'è adesso nel riquadro: Claude, lo scrittore interno, o tu
+    kind = 0;
+    if (script.text.trim().isEmpty()) return {};
+    auto lines = [] (const juce::String& t)
+    {
+        juce::StringArray in, out; in.addLines (t);
+        for (auto& l : in) { const auto x = l.trim(); if (x.isNotEmpty()) out.add (x); }
+        return out;
+    };
+    if (script.author == 0 || script.written.trim().isEmpty()) { kind = 1; return "YOUR TEXT"; }
+    const auto was = lines (script.written), is = lines (script.text);
+    const bool same = was == is;
+    bool shared = same;
+    if (! same) for (auto& l : is) if (was.contains (l)) { shared = true; break; }
+    if (! shared) { kind = 1; return "YOUR TEXT"; }                 // riscritto tutto a mano: è tuo
+    kind = script.author == 2 ? 3 : 2;
+    juce::String t = script.author == 2 ? "BY CLAUDE" : "BUILT-IN WRITER";
+    if (! same) t << ", EDITED";
+    return t;
 }
 
 static juce::String formatForTier (const juce::String& tier)
@@ -1215,6 +1255,26 @@ void TalkProcessor::talk()
         if (! clean.isEmpty()) rq.lines.push_back ({ voiceA, clean.joinIntoString ("\n") });
     }
     if (rq.lines.empty()) { setStatus ("Nothing to say yet.", true); return; }
+    // 0.6.4: il tono scelto vale anche per un testo scritto a mano. Se la prima riga di una voce non apre già con un tag,
+    // TALK ci mette quello del tono (WRITE lo scrive da sé nel testo; un tag messo da te resta il tuo). Prima il tono
+    // arrivava alla voce solo passando da WRITE, che però riscrive il testo.
+    juce::String toneUsed;
+    if (tagsOk)
+    {
+        const auto tone = Writer::moodTag (script.mood);
+        juce::StringArray seen;
+        for (auto& l : rq.lines)
+        {
+            if (seen.contains (l.voice.id)) continue;
+            seen.add (l.voice.id);
+            if (tone.isNotEmpty() && ! l.text.trimStart().startsWithChar ('['))
+            {
+                l.text = tone + " " + l.text.trimStart();
+                toneUsed = Writer::moodNames()[juce::jlimit (0, Writer::moodNames().size() - 1, script.mood)];
+            }
+        }
+        if (toneUsed.isNotEmpty()) addLog ("talk: tone " + toneUsed + " " + tone + " put in front of your text");
+    }
     // CHANT acceso: a cantilena; con uno stile rap, rappato
     if (script.chant) { const auto rapTag = styles::deliveryTag (activeProfile()); for (auto& l : rq.lines) l.text = chantText (l.text, rapTag); }
 
@@ -1230,7 +1290,7 @@ void TalkProcessor::talk()
     juce::String voiceNames = rq.lines.size() > 1 ? voiceA.name + " + " + voiceB.name : voiceA.name;
 
     int chars = 0; for (auto& l : rq.lines) chars += l.text.length();
-    setStatus ("Talking... (" + juce::String (chars * count) + " characters)");
+    setStatus ("Talking... (" + juce::String (chars * count) + " characters" + (toneUsed.isNotEmpty() ? ", tone " + toneUsed : juce::String()) + ")");
     juce::WeakReference<TalkProcessor> weak (this);
 
     runJob ([this, weak, rq, count, folder, baseName, styleName, voiceNames, text, spokenLines, sungFlags] () mutable
@@ -1430,6 +1490,7 @@ juce::String TalkProcessor::report() const
       << ", intensity: " << juce::String (script.intensity, 2) << "\n";
     r << "AI writer: " << onOff (script.useAi) << (script.useAi ? " (" + aiModel + ")" : juce::String())
       << ", METER: " << onOff (script.meter) << ", CHANT: " << onOff (script.chant) << "\n";
+    { int k = 0; const auto who = authorTag (k); r << "the text in the box: " << (who.isNotEmpty() ? who : juce::String ("(empty)")) << "\n"; }
     if (script.meter) { const auto h = meterHint(); if (h.isNotEmpty()) r << "syllables asked per line: " << h << "\n"; }
     r << "TRACK notes: " << (script.brief.trim().isNotEmpty() ? cut (script.brief.trim(), 1500) : juce::String ("(empty)")) << "\n";
     r << "MY WORDS: " << (myWords.trim().isNotEmpty() ? cut (myWords.trim(), 800) : juce::String ("(empty)")) << "\n";
@@ -1960,6 +2021,8 @@ void TalkProcessor::getStateInformation (juce::MemoryBlock& dest)
     x.setProperty ("length", script.length, nullptr); x.setProperty ("takesPerGo", script.takesPerGo, nullptr);
     x.setProperty ("intensity", script.intensity, nullptr);
     x.setProperty ("useAi", script.useAi, nullptr);
+    x.setProperty ("aiChoice", 1, nullptr);                // dalla 0.6.4: "useAi" è una scelta fatta sapendolo (prima partiva spento)
+    x.setProperty ("author", script.author, nullptr);     x.setProperty ("written", script.written, nullptr);
     x.setProperty ("language", script.language, nullptr);
     x.setProperty ("duo", script.duo, nullptr);
     x.setProperty ("meter", script.meter, nullptr);
@@ -2013,7 +2076,10 @@ void TalkProcessor::setStateInformation (const void* data, int size)
         script.length = x.hasProperty ("length") ? (int) x["length"] : 1;
         script.takesPerGo = juce::jlimit (1, 3, x.hasProperty ("takesPerGo") ? (int) x["takesPerGo"] : 1);
         script.intensity = x.hasProperty ("intensity") ? (float) x["intensity"] : 0.5f;
-        script.useAi = (bool) x["useAi"];
+        // i progetti salvati prima della 0.6.4 hanno l'AI spenta solo perché partiva spenta: con una chiave, si riaccende
+        script.useAi = aiKey.isNotEmpty() && (x.hasProperty ("aiChoice") ? (bool) x["useAi"] : true);
+        script.author = juce::jlimit (0, 2, (int) x["author"]);
+        script.written = x["written"].toString();
         script.language = juce::jlimit (0, Writer::languageNames().size() - 1, (int) x["language"]);
         script.duo = (bool) x["duo"];
         script.meter = (bool) x["meter"];

@@ -1583,7 +1583,15 @@ TalkEditor::TalkEditor (TalkProcessor& p)
     moodStep.items = Writer::moodNames();
     moodStep.fontHeight = 16.0f;
     moodStep.getIndex = [this] { return proc.script.mood; };
-    moodStep.setIndex = [this] (int i) { proc.script.mood = i; proc.touch (TalkProcessor::cMood); proc.changed(); };
+    // 0.6.4: il tono vale anche per il testo scritto a mano: TALK lo mette in testa, e senza uno stile porta con sé la sua intensità
+    moodStep.setIndex = [this] (int i)
+    {
+        proc.script.mood = i; proc.touch (TalkProcessor::cMood);
+        if (proc.activeProfile() < 0) proc.script.intensity = Writer::moodIntensity (i);
+        proc.setStatus ("Tone: " + Writer::moodNames()[juce::jlimit (0, Writer::moodNames().size() - 1, i)]
+                        + ". TALK asks the voice for it, also on a text you typed (unless your text already opens with a [tag]).");
+        proc.changed();
+    };
     addAndMakeVisible (moodStep);
     langStep.items = Writer::languageNames();
     langStep.fontHeight = 13.0f;
@@ -2165,6 +2173,17 @@ void TalkEditor::paint (juce::Graphics& g)
 
     panel (g, rSay, "1  THE WORD", col::amber);
     panel (g, rScript, "2  THE SCRIPT", col::amber);
+    // 0.6.4: chi ha scritto il testo che c'è nel riquadro, accanto al titolo
+    {
+        int kind = 0; const auto tag = proc.authorTag (kind);
+        if (tag.isNotEmpty())
+        {
+            const int x = rScript.getX() + 118, w = sayBtn.getX() - 8 - x;
+            g.setFont (courier (11.5f, true));
+            g.setColour (kind == 3 ? col::aqua : (kind == 2 ? col::orange : col::dim));
+            g.drawFittedText (tag, x, rScript.getY() + 8, w, 18, juce::Justification::centredLeft, 1, 0.8f);
+        }
+    }
     panel (g, rVoice, "3  THE VOICE", col::orange);
     panel (g, rTakes, "TAKES", col::green);
     if (proc.takes.isEmpty())
@@ -2302,6 +2321,7 @@ void TalkEditor::sync()
     // i campi di testo e il processore restano allineati mentre si scrive: se differiscono, ha scritto il plugin (WRITE)
     if (wordEd.getText() != proc.script.word)   wordEd.setText (proc.script.word, false);
     if (scriptEd.getText() != proc.script.text) scriptEd.setText (proc.script.text, false);
+    repaint (rScript);                                     // il cartellino "chi ha scritto" accanto al titolo
 
     for (int i = 0; i < styleBtns.size(); ++i) styleBtns[i]->setToggleState (i == proc.script.style, juce::dontSendNotification);
     aiBtn.setToggleState (proc.script.useAi && proc.aiKey.isNotEmpty(), juce::dontSendNotification);

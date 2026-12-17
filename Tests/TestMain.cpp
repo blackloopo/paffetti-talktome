@@ -3008,11 +3008,13 @@ int main (int argc, char** argv)
         p.aiKey = "ai-deep"; p.writeScript(); waitIdle (p);
         check (! p.statusIsError() && p.script.text.contains ("concrete") && p.getLog().joinIntoString ("\n").contains ("trying again with more"),
                "scrittore AI: se il pensiero consuma tutto lo spazio, riprova con più spazio e scrive");
+        const auto beforeBad = p.script.text;
         p.aiKey = "bad"; p.writeScript(); waitIdle (p);
-        check (p.script.text.isNotEmpty() && p.statusIsError(), "scrittore AI non disponibile: ripiega sullo scrittore interno");
+        check (beforeBad.isNotEmpty() && p.script.text == beforeBad && p.statusIsError() && p.getStatus().contains ("nothing was written"),
+               "scrittore AI non disponibile: non scrive nessuno e il testo resta com'era (dalla 0.6.4 lo scrittore interno non scrive al posto di Claude)");
         check (p.getStatus().contains ("not accepted"), "chiave AI sbagliata: il messaggio dice che la chiave non è stata accettata");
-        check (p.report().contains ("Claude did not answer") && p.report().contains ("built-in writer") && ! p.report().contains ("FIRST DRAFT"),
-               "COPY LOG: se Claude non risponde, il rapporto dice che il testo è dello scrittore interno");
+        check (p.report().contains ("Claude did not answer") && p.report().contains ("nothing was written") && ! p.report().contains ("FIRST DRAFT"),
+               "COPY LOG: se Claude non risponde, il rapporto dice che niente è stato scritto");
         p.aiKey = "ai-nocredit"; p.writeScript(); waitIdle (p);
         check (p.statusIsError() && p.getStatus().contains ("No credit left"), "credito AI finito: il messaggio lo dice e dice dove ricaricare");
         p.aiKey = "ai-org"; p.writeScript(); waitIdle (p);
@@ -3858,6 +3860,213 @@ int main (int argc, char** argv)
             pump (200);
             savePng (*ed2, outDir.getChildFile ("ui_empty.png"));
             ed2.reset();
+        }
+
+        std::cout << "\n== 0.6.4: SI VEDE CHI SCRIVE, L'AI PARTE ACCESA, IL TONO VALE ANCHE CON TALK ==" << std::endl;
+        {
+            const auto keepAi = p.aiKey, keepEleven = p.elevenKey;
+            auto mockLogNow = [] { return juce::URL ("http://127.0.0.1:8765/log").readEntireTextStream(); };
+            int k = 0;
+
+            // -- con una chiave salvata l'AI parte accesa in ogni istanza nuova (prima partiva spenta)
+            p.aiKey = "ai-good"; p.aiModel = "claude-sonnet-5-5"; p.saveSettings();
+            {
+                // appena aperto il plugin sta ancora caricando: WRITE lo dice, invece di non fare niente
+                auto q0 = std::make_unique<TalkProcessor>();
+                if (q0->isWorking())
+                {
+                    q0->script.word = "concrete"; q0->writeScript();
+                    check (q0->getStatus().contains ("Still busy") && q0->statusIsError() && q0->script.text.isEmpty(),
+                           "WRITE mentre il plugin sta ancora caricando: lo dice, invece di non fare niente in silenzio");
+                    waitIdle (*q0);
+                    q0->writeScript(); waitIdle (*q0);
+                    check (q0->script.text.isNotEmpty() && ! q0->statusIsError(), "… e un attimo dopo WRITE scrive");
+                }
+                else std::cout << "  (il plugin di prova non stava caricando: prova saltata)" << std::endl;
+            }
+            {
+                auto q = std::make_unique<TalkProcessor>();
+                waitIdle (*q);                                   // all'apertura il plugin carica account e voci
+                check (q->aiKey == "ai-good" && q->script.useAi, "istanza nuova con una chiave AI salvata: l'AI parte accesa");
+                check (q->getLog().joinIntoString ("\n").contains ("ai writer: ON in this instance"), "istanza nuova: il registro dice se l'AI è accesa");
+                q->script.word = "concrete"; q->script.brief = "techno, a man at the booth keeps asking for his tune";
+                const auto before = mockLogNow();
+                q->writeScript(); waitIdle (*q);
+                const auto added = mockLogNow().substring (juce::jmax (0, before.length() - 2));
+                const auto tag = q->authorTag (k);
+                std::cout << "  stato: " << q->getStatus() << "\n  cartellino: " << tag << std::endl;
+                check (! q->statusIsError() && q->getStatus().contains ("Written by Claude") && added.contains ("a man at the booth"),
+                       "istanza nuova: WRITE lo scrive Claude, e le note di TRACK gli arrivano");
+                check (k == 3 && tag == "BY CLAUDE", "il cartellino accanto a THE SCRIPT dice BY CLAUDE");
+                {
+                    std::unique_ptr<juce::AudioProcessorEditor> edq (q->createEditor());
+                    pump (400);
+                    savePng (*edq, outDir.getChildFile ("ui_author_claude.png"));
+                }
+                check (q->report().contains ("the text in the box: BY CLAUDE"), "COPY LOG dice chi ha scritto il testo nel riquadro");
+                const auto was = q->script.text;
+                q->script.text = was + "\nOne more line of mine.";
+                check (q->authorTag (k) == "BY CLAUDE, EDITED" && k == 3, "una riga aggiunta a mano: BY CLAUDE, EDITED");
+                q->script.text = "all of this is mine now";
+                check (q->authorTag (k) == "YOUR TEXT" && k == 1, "testo riscritto tutto a mano: YOUR TEXT");
+                q->script.text = {};
+                check (q->authorTag (k).isEmpty() && k == 0, "riquadro vuoto: nessun cartellino");
+                q->script.text = was;
+
+                juce::MemoryBlock mb; q->getStateInformation (mb);
+                auto r = std::make_unique<TalkProcessor>(); r->setStateInformation (mb.getData(), (int) mb.getSize()); pump (200);
+                check (r->authorTag (k) == "BY CLAUDE" && r->script.useAi, "riaperto il progetto: chi ha scritto resta scritto, e l'AI resta accesa");
+
+                q->script.useAi = false;
+                juce::MemoryBlock off; q->getStateInformation (off);
+                auto r2 = std::make_unique<TalkProcessor>(); r2->setStateInformation (off.getData(), (int) off.getSize()); pump (200);
+                check (! r2->script.useAi, "AI spenta apposta e progetto salvato: alla riapertura resta spenta");
+
+                // un progetto salvato prima della 0.6.4 ha l'AI spenta solo perché partiva spenta
+                auto xml = juce::AudioProcessor::getXmlFromBinary (off.getData(), (int) off.getSize());
+                bool foundTtm = false;
+                if (auto* e = xml->getChildByName ("TTM"))
+                {
+                    foundTtm = e->hasAttribute ("aiChoice") && e->hasAttribute ("author");
+                    e->removeAttribute ("aiChoice"); e->removeAttribute ("author"); e->removeAttribute ("written");
+                    e->setAttribute ("useAi", 0); e->setAttribute ("ver", "0.6.3");
+                }
+                check (foundTtm, "nel progetto restano scritte la scelta dell'AI e chi ha scritto il testo");
+                juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                auto r3 = std::make_unique<TalkProcessor>(); r3->setStateInformation (old.getData(), (int) old.getSize()); pump (200);
+                check (r3->script.useAi, "progetto salvato con la 0.6.3 (AI spenta di partenza): con la chiave salvata si riaccende");
+                check (r3->authorTag (k) == "YOUR TEXT", "progetto vecchio: chi ha scritto il testo non si sa, quindi YOUR TEXT");
+            }
+
+            // -- la ricetta per un pezzo fuori dai dodici stili (un canto techno in giamaicano, otto colpi uguali per battuta):
+            //    STYLE OFF, tipo CHANT, lingua PATOIS, FLOW + STRAIGHT 8 + WORD, METER acceso, la scena in TRACK
+            {
+                auto q = std::make_unique<TalkProcessor>();
+                waitIdle (*q);
+                q->setStyle (styles::off);
+                q->script.style = Writer::styleNames().indexOf ("CHANT");
+                q->script.language = Writer::languageNames().indexOf ("PATOIS");
+                q->script.mood = Writer::moodNames().indexOf ("DEADPAN");
+                q->script.length = 1; q->script.meter = true; q->script.word = "tune";
+                q->script.brief = "Hard, dark techno. The scene, told by the DJ: one man at the booth will not stop asking for his tune. One-syllable words only.";
+                q->setParam (id::mode, (float) modeFlow);
+                q->setParam (id::pattern, (float) patternNames().indexOf ("STRAIGHT 8"));
+                q->setParam (id::unit, 0.0f);
+                check (q->meterHint() == "8", "ricetta del canto: con STRAIGHT 8 e METER lo scrittore deve contare otto sillabe per riga");
+                const auto before = mockLogNow();
+                q->writeScript(); waitIdle (*q);
+                const auto added = mockLogNow().substring (juce::jmax (0, before.length() - 2));
+                check (added.contains ("Form: CHANT") && added.contains ("Language: Jamaican Patois") && added.contains ("will not stop asking for his tune"),
+                       "ricetta del canto: a Claude arrivano la forma CHANT, la lingua e la scena scritta in TRACK");
+                check (added.contains ("THE METRE of this track (pattern STRAIGHT 8)") && added.contains ("one word per hit") && added.contains ("bar 1: S w S w S w S w"),
+                       "ricetta del canto: a Claude arriva la metrica, una parola per colpo, otto colpi per battuta");
+                check (added.contains ("syllable counts must be exactly: 8, 8, 8, 8") && added.contains ("Write exactly 4 lines"),
+                       "ricetta del canto: a Claude viene chiesto di contare otto sillabe per riga, quattro righe");
+                check (added.contains ("open with the tag [flat, matter-of-fact]"), "ricetta del canto: il tono DEADPAN arriva a Claude");
+                check (! added.contains ("THE STYLE of this vocal"), "ricetta del canto: con STYLE OFF nessuno stile mette i suoi temi");
+                check (added.contains ("THE PRODUCER DECIDES THE SUBJECT") && added.contains ("(the DJ, the booth, the dance floor, a party), write it"),
+                       "ricetta del canto: a Claude viene detto che il soggetto lo decide il produttore, anche se è il DJ in consolle");
+                check (added.contains ("THE METRE WINS over the look of the lines") && added.contains ("THE FORM IS A CHANT"),
+                       "ricetta del canto: la metrica vince sulla regola delle righe tutte uguali, e un canto può ripetere una riga");
+                {
+                    // senza note, senza METER e con un'altra forma, quelle precisazioni non ci sono
+                    WriterRequest plain; plain.word = "water"; plain.style = Writer::styleNames().indexOf ("STREET");
+                    const auto sys = Writer::aiSystemPrompt (plain);
+                    check (! sys.contains ("THE PRODUCER DECIDES") && ! sys.contains ("THE METRE WINS") && ! sys.contains ("THE FORM IS A CHANT"),
+                           "senza note di TRACK, senza METER e senza CHANT le regole date a Claude restano quelle di prima");
+                    WriterRequest rapRq; rapRq.family = "RAP"; rapRq.brief = "a man at the booth"; rapRq.meter = { 10 }; rapRq.meterRange = true;
+                    const auto sysRap = Writer::aiSystemPrompt (rapRq);
+                    check (sysRap.contains ("THE PRODUCER DECIDES THE SUBJECT") && ! sysRap.contains ("THE METRE WINS"),
+                           "anche con uno stile rap il soggetto lo decidono le note; il conto 'circa' di RAP BARS non chiede righe uguali");
+                }
+            }
+
+            // -- AI accesa ma Claude non risponde: non scrive nessuno (prima scriveva lo scrittore interno al suo posto)
+            {
+                auto q = std::make_unique<TalkProcessor>();
+                waitIdle (*q);
+                q->script.word = "concrete"; q->writeScript(); waitIdle (*q);
+                const auto good = q->script.text;
+                q->aiKey = "bad"; q->writeScript(); waitIdle (*q);
+                std::cout << "  stato: " << q->getStatus() << std::endl;
+                check (good.isNotEmpty() && q->script.text == good && q->statusIsError() && q->getStatus().contains ("nothing was written") && q->getStatus().contains ("not accepted"),
+                       "Claude non risponde (chiave rifiutata): non scrive nessuno, il testo resta com'era e lo stato dice perché");
+                check (q->authorTag (k) == "BY CLAUDE", "Claude non risponde: il cartellino resta quello del testo che c'è");
+                check (q->report().contains ("Claude did not answer") && q->report().contains ("nothing was written"), "COPY LOG: Claude non ha risposto, niente è stato scritto");
+                q->script.text = {}; q->script.author = 0; q->script.written = {};
+                q->writeScript(); waitIdle (*q);
+                check (q->script.text.isEmpty() && q->statusIsError(), "riquadro vuoto e Claude non risponde: resta vuoto, niente righe dello scrittore interno al suo posto");
+            }
+
+            // -- senza chiave l'AI resta spenta, e lo scrittore interno si dichiara per primo
+            {
+                p.aiKey = {}; p.saveSettings();
+                auto q = std::make_unique<TalkProcessor>();
+                check (! q->script.useAi, "istanza nuova senza chiave AI: l'AI resta spenta");
+                q->script.word = "water"; q->script.brief = "techno, the man at the booth"; q->writeScript(); pump (100);
+                std::cout << "  stato: " << q->getStatus() << std::endl;
+                check (q->getStatus().startsWith ("BUILT-IN WRITER (no AI key saved)") && q->statusIsError() && q->getStatus().contains ("did not read your TRACK notes"),
+                       "AI spenta con le note di TRACK scritte: lo stato comincia con BUILT-IN WRITER e avvisa che le note non sono state lette");
+                check (q->authorTag (k) == "BUILT-IN WRITER" && k == 2, "scrittore interno: il cartellino dice BUILT-IN WRITER");
+                {
+                    std::unique_ptr<juce::AudioProcessorEditor> edq (q->createEditor());
+                    pump (400);
+                    savePng (*edq, outDir.getChildFile ("ui_author_builtin.png"));
+                }
+                q->script.brief = {}; q->writeScript(); pump (100);
+                check (q->getStatus().startsWith ("BUILT-IN WRITER") && ! q->statusIsError(), "AI spenta senza note: lo dice, ma non è un avviso");
+                p.aiKey = "ai-good"; p.saveSettings();
+                // chiave salvata ma AI spenta a mano: lo dice con le parole giuste
+                auto q2 = std::make_unique<TalkProcessor>();
+                q2->script.useAi = false; q2->script.word = "water"; q2->script.brief = "techno"; q2->writeScript(); pump (100);
+                check (q2->getStatus().startsWith ("BUILT-IN WRITER (AI is off)") && q2->statusIsError(), "chiave salvata ma AI spenta a mano: BUILT-IN WRITER (AI is off), con l'avviso sulle note");
+            }
+
+            // -- il tono scelto vale anche per un testo scritto a mano: TALK lo mette in testa
+            {
+                p.elevenKey = "good"; p.refreshAccount(); waitIdle (p);
+                p.setStyle (styles::off); p.script.chant = false; p.script.duo = false; p.voiceModel = "eleven_v4";
+                const int keepTakes = p.script.takesPerGo; p.script.takesPerGo = 1;
+                const int deadpan = Writer::moodNames().indexOf ("DEADPAN");
+                p.script.mood = deadpan;
+                p.script.text = "you can mark my height in chalk.\nyou can plot me as a dot.";
+                auto before = mockLogNow();
+                p.talk(); waitIdle (p);
+                auto added = mockLogNow().substring (juce::jmax (0, before.length() - 2));
+                check (deadpan >= 0 && ! p.statusIsError() && added.contains ("[flat, matter-of-fact] you can mark my height"),
+                       "testo scritto a mano + tono DEADPAN: alla voce arriva il tag del tono in testa");
+                check (p.getLog().joinIntoString ("\n").contains ("talk: tone DEADPAN"), "il registro dice che TALK ha messo il tono");
+                check (p.currentTake() != nullptr && ! p.currentTake()->words.empty() && p.currentTake()->words[0].text.startsWithIgnoreCase ("you"),
+                       "il tag del tono non diventa una parola del take");
+
+                p.script.text = "[deadpan, low] you can mark my height in chalk.";
+                before = mockLogNow();
+                p.talk(); waitIdle (p);
+                added = mockLogNow().substring (juce::jmax (0, before.length() - 2));
+                check (added.contains ("[deadpan, low] you can mark") && ! added.contains ("[flat, matter-of-fact]"), "un testo che apre già con un tag tuo: TALK non ne aggiunge un altro");
+
+                p.voiceModel = "eleven_multilingual_v2";
+                p.script.text = "plain words for an older model.";
+                before = mockLogNow();
+                p.talk(); waitIdle (p);
+                added = mockLogNow().substring (juce::jmax (0, before.length() - 2));
+                check (added.contains ("plain words for an older model") && ! added.contains ("[flat"), "un modello di voce che non legge i tag: il tono non viene aggiunto");
+                p.voiceModel = "eleven_v4";
+
+                // due voci: il tono una volta per voce, non a ogni battuta del dialogo
+                if (p.myVoices.size() > 1)
+                {
+                    p.voiceB = p.myVoices[1];
+                    p.script.text = "A: you again.\nB: play my tune.\nA: no.\nB: play my tune.";
+                    before = mockLogNow();
+                    p.talk(); waitIdle (p);
+                    added = mockLogNow().substring (juce::jmax (0, before.length() - 2));
+                    int n = 0; for (int at = added.indexOf ("[flat, matter-of-fact]"); at >= 0; at = added.indexOf (at + 5, "[flat, matter-of-fact]")) ++n;
+                    check (n == 2, "dialogo a due voci: il tono va in testa una volta per voce (" + juce::String (n) + " volte)");
+                }
+                p.script.takesPerGo = keepTakes;
+            }
+            p.aiKey = keepAi; p.elevenKey = keepEleven; p.saveSettings();
         }
         p.setPlayHead (nullptr);
     }

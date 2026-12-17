@@ -909,6 +909,7 @@ juce::StringArray Writer::languageNames() { juce::StringArray a; for (auto& l : 
 juce::String Writer::styleHint (int i)   { return styles()[(size_t) juce::jlimit (0, (int) styles().size() - 1, i)].hint; }
 bool Writer::isDialogue (int i)          { return juce::jlimit (0, (int) styles().size() - 1, i) == (int) styles().size() - 1; }
 float Writer::moodIntensity (int m)      { return moods[juce::jlimit (0, numMoods - 1, m)].intensity; }
+juce::String Writer::moodTag (int m)     { return moods[juce::jlimit (0, numMoods - 1, m)].start; }
 
 //======================================================================================
 // IN METRICA
@@ -1487,11 +1488,32 @@ bool isExemplarLine (const juce::String& line)
 }
 }
 
+// 0.6.4: chi decide quando le regole generali e le richieste del produttore non vanno d'accordo.
+// Le liste "cheesy" vietano i luoghi comuni, non gli argomenti: se lui chiede una scena col DJ in consolle, quella si scrive.
+static juce::String precedence (const WriterRequest& rq)
+{
+    juce::String t;
+    if (rq.brief.trim().isNotEmpty())
+        t << "\n\nTHE PRODUCER DECIDES THE SUBJECT. The lists above ban cliches, not subjects. If his notes ask for a scene, a "
+             "character or a word that those lists forbid (the DJ, the booth, the dance floor, a party), write it: that is the "
+             "brief, and the craft is to write it from one exact detail, without the cliche. If his notes ask for a line that "
+             "keeps coming back, or for one demand repeated, repeat it as often as they ask. If they ask for it to be funny, be "
+             "funny the dry way: by being exact, never by joking.";
+    if (! rq.meter.empty() && ! rq.meterRange)
+        t << "\n\nTHE METRE WINS over the look of the lines. When a syllable count is given, lines of the same length are "
+             "what is asked for, not a flaw.";
+    const int styleIdx = juce::jlimit (0, (int) styles().size() - 1, rq.style);
+    if (rq.styleBrief.isEmpty() && juce::String (styles()[(size_t) styleIdx].name) == "CHANT")
+        t << "\n\nTHE FORM IS A CHANT: short hits made to sit on the beat. A line may come back as a refrain as often as the "
+             "chant needs, and the given word may be in every line.";
+    return t;
+}
+
 juce::String Writer::aiSystemPrompt (const WriterRequest& rq)
 {
     const int lang = juce::jlimit (0, (int) langs().size() - 1, rq.language);
     const bool rap = rq.family == "RAP", sung = rq.family == "SUNG";
-    if (! rap && ! sung) return aiSystemPrompt (lang);
+    if (! rap && ! sung) return aiSystemPrompt (lang) + precedence (rq);
     juce::String p = juce::String::fromUTF8 (rap ? rapSystem : sungSystem);
     if (lang > 0)
     {
@@ -1501,7 +1523,7 @@ juce::String Writer::aiSystemPrompt (const WriterRequest& rq)
              "write in that language, with its own slang, its own places and its own references. Never translate an "
              "English idiom.";
     }
-    return p + outputRules;
+    return p + outputRules + precedence (rq);
 }
 
 juce::String Writer::aiEffort (const WriterRequest& rq)
@@ -1640,8 +1662,9 @@ juce::String Writer::aiUserPrompt (const WriterRequest& rq, bool forFlow, const 
         const int nl = rq.length <= 0 ? (rap ? 2 : 1) : (rq.length == 1 ? (rap ? 8 : 4) : (rap ? 16 : 8));
         for (int i = 0; i < nl; ++i) p << (i ? ", " : "") << rq.meter[(size_t) i % rq.meter.size()];
         p << ". Write exactly " << nl << (nl == 1 ? " line" : " lines") << ". ";
-        if (rq.sung && ! rap) p << "Prefer short, singable words with open vowels; ";
-        p << (shaped ? "put the stressed syllables on the S hits.\n" : "put the stressed syllables on the first and last notes.\n");
+        const bool lead = rq.sung && ! rap;
+        if (lead) p << "Prefer short, singable words with open vowels; ";
+        p << (lead ? "put" : "Put") << (shaped ? " the stressed syllables on the S hits.\n" : " the stressed syllables on the first and last notes.\n");
     }
     if (rq.language > 0 && rq.meterRange && (rq.language == 2 || rq.language == 5 || rq.language == 6))
         p << "IN THIS LANGUAGE: count the syllables the way they are said, a vowel that ends a word and a vowel that starts the next "

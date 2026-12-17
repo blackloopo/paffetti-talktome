@@ -1,4 +1,4 @@
-TALKTOME  –  versione 0.6.3
+TALKTOME  –  versione 0.6.4
 Paffetti / powered by Black Loops
 
 Scrivi una parola: TALKTOME scrive un testo (sermone, radio notturna, spoken word,
@@ -18,7 +18,7 @@ a cambiarlo: è quello che è successo passando alla 0.5.0.
    Lo trovi negli strumenti (Plug-Ins) sotto Black Loops: TALKTOME.
    Va caricato su una traccia MIDI.
 4. Per sapere quale versione sta girando: in alto a destra nel plugin, accanto a SETUP,
-   c'è scritto V0.6.3. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
+   c'è scritto V0.6.4. Se leggi un numero più vecchio, Live non è stato chiuso e riaperto.
 
 
 LA CHIAVE ELEVENLABS (una volta sola)
@@ -88,6 +88,67 @@ IN TRE MOSSE
                scala vengono intonate anche loro. Con la voce B accesa le dice lei.
                Nello stesso menu: usare come ad-lib il take selezionato, o toglierli.
 Sotto il copione vedi quanti crediti costa: un carattere = circa un credito.
+
+
+LA 0.6.4: SI VEDE CHI HA SCRITTO, E L'AI PARTE ACCESA
+Il 17 dicembre i prompt scritti in TRACK non davano niente di quello che chiedevano:
+uscivano righe come "Mi heart a beat pon di one drop". Quelle righe sono dello scrittore
+interno del plugin. In ogni plugin nuovo (un progetto nuovo, una traccia nuova) il
+pulsante AI partiva spento; con AI spento WRITE usa lo scrittore interno, che le note di
+TRACK non le legge, e non si vedeva da nessuna parte. Può essere successo anche altre
+volte, ogni volta che lavoravi in un progetto nuovo.
+
+CHE COSA CAMBIA
+- AI PARTE ACCESO. Se in SETUP c'è una chiave Anthropic, in ogni plugin nuovo AI è già
+  acceso. Anche i progetti salvati con le versioni vecchie si riaprono con AI acceso.
+  Se lo spegni tu e salvi il progetto, resta spento.
+- CHI HA SCRITTO. Accanto a "2 THE SCRIPT" c'è scritto di chi è il testo nel riquadro:
+  BY CLAUDE (azzurro), BUILT-IN WRITER (arancione), YOUR TEXT. Se lo ritocchi a mano
+  diventa "BY CLAUDE, EDITED". Lo dice anche COPY LOG.
+- SE CLAUDE NON RISPONDE NON SCRIVE NESSUNO. Il testo resta com'era e la riga rossa dice
+  perché (chiave rifiutata, credito finito, rete). Prima scriveva lo scrittore interno
+  al suo posto, e nel riquadro finivano righe fatte in casa che sembravano di Claude.
+- CON AI SPENTO la riga di stato comincia con BUILT-IN WRITER. Se in TRACK hai scritto
+  qualcosa è rossa, e dice che le note non sono state lette.
+- WRITE MENTRE IL PLUGIN LAVORA. Appena aperto il plugin carica account e voci: se premi
+  WRITE in quel momento adesso lo dice. Prima non faceva niente.
+- IL TONO VALE ANCHE PER IL TUO TESTO. Il tono scelto (LOW & SLOW, WARM, DEADPAN...) arriva
+  alla voce anche con un testo scritto o incollato da te: TALK lo mette in testa da solo.
+  Prima ci arrivava solo passando da WRITE, che però riscrive il testo. Se il tuo testo
+  apre già con un [tag], resta il tuo: per una lettura senza indicazioni mettine uno
+  neutro in testa, per esempio [neutral]. Senza uno stile, scegliere un tono imposta
+  anche INTENSITY sul valore di quel tono.
+- LE NOTE DI TRACK DECIDONO IL SOGGETTO. Fra le cose che lo scrittore evita perché suonano
+  cheesy c'erano "il DJ" e "la pista": se chiedevi una scena col DJ in consolle, le
+  regole gli dicevano il contrario. Adesso a Claude viene detto che quelle liste vietano i
+  luoghi comuni, non gli argomenti che scegli tu; che con METER le righe tutte uguali sono
+  quello che serve; e che in un CHANT una riga può tornare quante volte vuole.
+
+PER UN PEZZO FUORI DAI DODICI STILI
+Esempio: un canto techno in giamaicano, otto colpi uguali per battuta.
+1. AI acceso, STYLE OFF, tipo di testo CHANT, lingua PATOIS, lunghezza VERSE o SPEECH.
+2. FLOW, metrica STRAIGHT 8, WORD.
+3. METER acceso (fascia SING).
+4. In TRACK la scena: chi parla, cosa succede, cosa evitare. Poi WRITE e TALK.
+La cadenza non va descritta nelle note: con METER acceso lo scrittore conta le sillabe
+sui pallini della metrica. Per un'altra cadenza cambia metrica, o clicca i pallini
+(CUSTOM). Per suonarlo dritto: BREATH su OFF, WHOLE WORDS spento, STRETCH acceso.
+
+DA SAPERE
+- Con AUTO e la lingua su PATOIS lo stile scelto è quasi sempre DUB VOICE, che porta i
+  suoi temi (acqua, strada, sound system). Per altro, STYLE OFF.
+- SYLLABLE taglia ancora male certe parole: può spezzare in due "one" o "wide" e
+  accorciare "dimension". Per una metrica esatta oggi è più sicuro WORD, con parole di
+  una sillaba. È un difetto del plugin, da correggere.
+
+CHE COSA È STATO VERIFICATO
+462 prove automatiche superate contro un finto server. Fra queste: l'AI accesa in
+un'istanza nuova e in un progetto salvato con la 0.6.3; il testo che resta com'era se
+Claude non risponde; il tono in testa al testo scritto a mano (una volta per voce nei
+dialoghi, mai con un modello di voce che non legge i tag); che cosa arriva a Claude con
+la ricetta del canto (forma, lingua, scena, metrica, otto sillabe per riga).
+Non verificato: i testi veri di Claude, che dal finto server non si vedono; il plugin
+dentro il tuo Live.
 
 
 LA 0.6.3: SPEED E WORD, LA VELOCITÀ DELLA VOCE SOTTO LE DITA
@@ -597,6 +658,8 @@ SETUP viene salvato anche se chiudi senza premere niente.
 
 USARLO
 AI      (accanto a WRITE) acceso = WRITE chiede a Claude; spento = scrittore interno.
+        Dalla 0.6.4 con una chiave salvata parte acceso, e accanto a "2 THE SCRIPT"
+        c'è scritto chi ha scritto il testo.
 TRACK   (accanto ad AI) qui racconti il pezzo a parole tue, anche in italiano: di cosa
         parla, l'atmosfera, chi parla, immagini o parole che vuoi, cosa evitare. Resta
         nel set di Live. Quando c'è scritto qualcosa il pulsante TRACK resta acceso.
