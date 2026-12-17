@@ -1,0 +1,2 @@
+build/TalkToMe_artefacts/Release/VST3/TALKTOME.vst3: replacing existing signature
+Architectures in the fat file: build/TalkToMe_artefacts/Release/VST3/TALKTOME.vst3/Contents/MacOS/TALKTOME are: x86_64 arm64 
